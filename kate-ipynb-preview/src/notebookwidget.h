@@ -70,6 +70,7 @@ private:
     QCompleter *m_completer = nullptr;
     QStringListModel *m_completerModel = nullptr;
     bool m_autocompleteEnabled = false;
+    bool m_lastHadHScroll = false;
     QString m_lastRequestedExpr;
 };
 

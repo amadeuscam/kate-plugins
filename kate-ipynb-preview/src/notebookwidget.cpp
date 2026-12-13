@@ -244,14 +244,22 @@ public:
         setStyleSheet(QStringLiteral("QTextBrowser { background: transparent; border: none; }"));
         connect(document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
                 this, &AutoSizedTextBrowser::syncHeight);
-        connect(horizontalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int) {
-            QTimer::singleShot(0, this, &AutoSizedTextBrowser::syncHeight);
+        connect(document(), &QTextDocument::contentsChanged, this, [this]() {
+            m_cachedIdealWidth = -1.0;
+        });
+        connect(horizontalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int maxVal) {
+            const bool hasHScroll = (maxVal > 0);
+            if (!m_syncingHeight && hasHScroll != m_lastHadHScroll) {
+                m_lastHadHScroll = hasHScroll;
+                QTimer::singleShot(0, this, &AutoSizedTextBrowser::syncHeight);
+            }
         });
     }
 
     void setAllowHorizontalExpansion(bool allow)
     {
         m_allowHorizontalExpansion = allow;
+        m_cachedIdealWidth = -1.0;
     }
 
     void syncHeight()
@@ -263,9 +271,16 @@ public:
         const int vw = viewport()->width();
         if (vw > 20) {
             if (m_allowHorizontalExpansion) {
-                document()->setTextWidth(qMax(vw, 2400));
-                const qreal ideal = document()->idealWidth();
-                document()->setTextWidth(qMax(static_cast<qreal>(vw), ideal));
+                if (m_cachedIdealWidth < 0.0) {
+                    const QSignalBlocker docBlocker(document());
+                    const QSignalBlocker sbBlocker(horizontalScrollBar());
+                    document()->setTextWidth(qMax(vw, 2400));
+                    m_cachedIdealWidth = document()->idealWidth();
+                }
+                const qreal targetW = qMax(static_cast<qreal>(vw), m_cachedIdealWidth);
+                if (!qFuzzyCompare(document()->textWidth(), targetW)) {
+                    document()->setTextWidth(targetW);
+                }
             } else if (!qFuzzyCompare(document()->textWidth(), static_cast<qreal>(vw))) {
                 document()->setTextWidth(vw);
             }
@@ -273,6 +288,7 @@ public:
         const bool needHScroll = (horizontalScrollBarPolicy() != Qt::ScrollBarAlwaysOff)
             && (horizontalScrollBar()->maximum() > 0 || horizontalScrollBar()->isVisible()
                 || (vw > 20 && document()->idealWidth() > vw));
+        m_lastHadHScroll = needHScroll;
         const int hScrollH = needHScroll
             ? (qMax(horizontalScrollBar()->height(), horizontalScrollBar()->sizeHint().height()) + 4)
             : 0;
@@ -301,6 +317,8 @@ protected:
 private:
     bool m_allowHorizontalExpansion = false;
     bool m_syncingHeight = false;
+    bool m_lastHadHScroll = false;
+    qreal m_cachedIdealWidth = -1.0;
 };
 
 CellCodeEditor::CellCodeEditor(QWidget *parent)
@@ -323,8 +341,12 @@ CellCodeEditor::CellCodeEditor(QWidget *parent)
     connect(this, &QPlainTextEdit::textChanged, this, &CellCodeEditor::updateAutoHeight);
     connect(document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
             this, &CellCodeEditor::updateAutoHeight);
-    connect(horizontalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int) {
-        QTimer::singleShot(0, this, &CellCodeEditor::updateAutoHeight);
+    connect(horizontalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int maxVal) {
+        const bool hasHScroll = (maxVal > 0);
+        if (hasHScroll != m_lastHadHScroll) {
+            m_lastHadHScroll = hasHScroll;
+            QTimer::singleShot(0, this, &CellCodeEditor::updateAutoHeight);
+        }
     });
     connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int val) {
         if (val != 0) {
@@ -342,6 +364,7 @@ void CellCodeEditor::updateAutoHeight()
     const int docMargin = qCeil(document()->documentMargin() * 2.0);
     const int chrome = cm.top() + cm.bottom() + frameWidth() * 2 + docMargin + 22;
     const bool needHScroll = horizontalScrollBar()->maximum() > 0 || horizontalScrollBar()->isVisible();
+    m_lastHadHScroll = needHScroll;
     const int hScrollH = needHScroll
         ? (qMax(horizontalScrollBar()->height(), horizontalScrollBar()->sizeHint().height()) + 4)
         : 0;
@@ -1234,10 +1257,10 @@ void CellCardWidget::rebuildOutputs()
                 const QString html = joinJsonStr(data.value(QStringLiteral("text/html")));
                 if (!html.trimmed().isEmpty()) {
                     auto *tb = new AutoSizedTextBrowser(box);
-                    tb->setAllowHorizontalExpansion(true);
                     tb->document()->setDefaultFont(m_uiFont);
                     tb->setHtml(sanitizeRichHtml(html, m_pal));
                     MarkdownRenderer::styleTablesRecursive(tb->document(), m_pal);
+                    tb->setAllowHorizontalExpansion(true);
                     tb->syncHeight();
                     box->layout()->addWidget(tb);
                     rendered = true;
