@@ -92,6 +92,69 @@ This builds & tests all 4 plugins, installs `.so` modules to `~/.local/lib64/plu
 
 ---
 
+## Installing Plugins or Theme Separately
+
+### Option A — Using `./install.sh --only`
+
+Install only the component(s) you want (combine with `--user`, `--system`, or `--test-only`):
+
+```sh
+# Only the Jupyter Notebook plugin
+./install.sh --only kate-ipynb-preview
+
+# Only the Markdown Preview plugin
+./install.sh --only kate-markdown-preview
+
+# Only Git Blame or Inline Diagnostics
+./install.sh --only kate-git-blame
+./install.sh --only kate-inline-diagnostics
+
+# Only the Cobalt2 color theme
+./install.sh --only theme
+
+# Multiple components at once (system-wide)
+./install.sh --system --only kate-ipynb-preview,kate-markdown-preview,theme
+```
+
+### Option B — Manual Build per Component
+
+**1. Any single plugin (system-wide install):**
+```sh
+# Replace <plugin-dir> with:
+#   kate-ipynb-preview | kate-markdown-preview | kate-git-blame | kate-inline-diagnostics
+cd <plugin-dir>
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j"$(nproc)"
+QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+
+# Install .so into Qt6/Kate's plugin directory
+PLUGIN_DIR="$(qtpaths6 --plugin-dir)/kf6/ktexteditor"
+sudo mkdir -p "$PLUGIN_DIR"
+sudo install -m 755 "$(find build -name '*.so' | head -n1)" "$PLUGIN_DIR/"
+```
+
+**2. Any single plugin (user-local install without `sudo`):**
+```sh
+cd <plugin-dir>
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j"$(nproc)"
+mkdir -p ~/.local/lib64/plugins/kf6/ktexteditor
+install -m 755 "$(find build -name '*.so' | head -n1)" ~/.local/lib64/plugins/kf6/ktexteditor/
+
+# Ensure Qt/Kate discovers ~/.local plugins
+mkdir -p ~/.config/environment.d
+echo "QT_PLUGIN_PATH=$HOME/.local/lib64/plugins:$(qtpaths6 --plugin-dir)" > ~/.config/environment.d/qt-local-plugins.conf
+systemctl --user set-environment "QT_PLUGIN_PATH=$HOME/.local/lib64/plugins:$(qtpaths6 --plugin-dir)"
+```
+
+**3. Only the Cobalt2 theme:**
+```sh
+mkdir -p ~/.local/share/org.kde.syntax-highlighting/themes
+cp themes/Cobalt2.theme ~/.local/share/org.kde.syntax-highlighting/themes/
+```
+
+---
+
 ## Enabling in Kate
 
 1. Restart Kate so it picks up the installed plugins.
