@@ -214,9 +214,14 @@ QString sanitizeRichHtml(QString html, const RenderPalette &pal)
         QStringLiteral("\\s+on[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)"),
         QRegularExpression::CaseInsensitiveOption);
 
+    static const QRegularExpression tableBorderRe(
+        QStringLiteral("(<table\\b[^>]*?)\\s+border\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)"),
+        QRegularExpression::CaseInsensitiveOption);
+
     html.remove(scriptRe);
     html.remove(styleRe);
     html.remove(eventAttrRe);
+    html.replace(tableBorderRe, QStringLiteral("\\1"));
     return QStringLiteral("<div style=\"color:%1;\">%2</div>").arg(pal.foreground.name(QColor::HexRgb), html);
 }
 
@@ -258,7 +263,7 @@ public:
         const int vw = viewport()->width();
         if (vw > 20) {
             if (m_allowHorizontalExpansion) {
-                document()->setTextWidth(-1);
+                document()->setTextWidth(qMax(vw, 2400));
                 const qreal ideal = document()->idealWidth();
                 document()->setTextWidth(qMax(static_cast<qreal>(vw), ideal));
             } else if (!qFuzzyCompare(document()->textWidth(), static_cast<qreal>(vw))) {

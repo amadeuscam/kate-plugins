@@ -79,6 +79,7 @@ void styleTableFrameRecursive(QTextFrame *frame, const RenderPalette &pal)
         if (auto *table = qobject_cast<QTextTable *>(child)) {
             QTextTableFormat tf = table->format();
             tf.setBorder(0.0);
+            tf.setBorderStyle(QTextFrameFormat::BorderStyle_None);
             tf.setBorderCollapse(true);
             tf.setCellPadding(0.0);
             tf.setCellSpacing(0.0);
@@ -87,31 +88,57 @@ void styleTableFrameRecursive(QTextFrame *frame, const RenderPalette &pal)
             if (table->rows() > 0) {
                 tf.setHeaderRowCount(1);
             }
+
+            if (table->columns() >= 4) {
+                QList<QTextLength> constraints;
+                constraints.reserve(table->columns());
+                for (int c = 0; c < table->columns(); ++c) {
+                    int maxLen = 0;
+                    for (int r = 1; r < table->rows(); ++r) {
+                        const QTextTableCell cell = table->cellAt(r, c);
+                        const QString cellText = cell.firstCursorPosition().block().text();
+                        maxLen = qMax(maxLen, cellText.size());
+                    }
+                    if (maxLen > 28) {
+                        constraints.append(QTextLength(QTextLength::FixedLength, 180.0));
+                    } else {
+                        constraints.append(QTextLength(QTextLength::VariableLength, 0));
+                    }
+                }
+                tf.setColumnWidthConstraints(constraints);
+            }
             table->setFormat(tf);
 
+            const QColor headerBg = pal.isDark ? pal.background.darker(135) : pal.tableHeaderBackground;
+            const QColor altRowBg = pal.isDark ? pal.background.lighter(118) : pal.tableAltRowBackground;
             QColor subtleBorder = pal.borderColor;
-            subtleBorder.setAlpha(110);
+            subtleBorder.setAlpha(70);
 
             for (int r = 0; r < table->rows(); ++r) {
                 for (int c = 0; c < table->columns(); ++c) {
                     QTextTableCell cell = table->cellAt(r, c);
                     QTextTableCellFormat cellFmt = cell.format().toTableCellFormat();
-                    cellFmt.setTopPadding(14.0);
-                    cellFmt.setBottomPadding(14.0);
-                    cellFmt.setLeftPadding(14.0);
-                    cellFmt.setRightPadding(14.0);
+                    cellFmt.setTopPadding(r == 0 ? 12.0 : 16.0);
+                    cellFmt.setBottomPadding(r == 0 ? 12.0 : 16.0);
+                    cellFmt.setLeftPadding(16.0);
+                    cellFmt.setRightPadding(16.0);
                     cellFmt.setVerticalAlignment(QTextCharFormat::AlignMiddle);
                     cellFmt.setTopBorder(0.0);
+                    cellFmt.setTopBorderStyle(QTextFrameFormat::BorderStyle_None);
                     cellFmt.setLeftBorder(0.0);
+                    cellFmt.setLeftBorderStyle(QTextFrameFormat::BorderStyle_None);
                     cellFmt.setRightBorder(0.0);
-                    cellFmt.setBottomBorder(r == 0 ? 1.5 : 0.8);
+                    cellFmt.setRightBorderStyle(QTextFrameFormat::BorderStyle_None);
+                    cellFmt.setBottomBorder(r == 0 ? 1.5 : 0.7);
                     cellFmt.setBottomBorderBrush(r == 0 ? pal.borderColor : subtleBorder);
                     cellFmt.setBottomBorderStyle(QTextFrameFormat::BorderStyle_Solid);
                     if (r == 0) {
-                        cellFmt.setBackground(pal.tableHeaderBackground);
+                        cellFmt.setBackground(headerBg);
                         cellFmt.setFontWeight(QFont::Bold);
                     } else if (r % 2 == 1) {
-                        cellFmt.setBackground(pal.tableAltRowBackground);
+                        cellFmt.setBackground(altRowBg);
+                    } else {
+                        cellFmt.setBackground(pal.background);
                     }
                     cell.setFormat(cellFmt);
                 }
