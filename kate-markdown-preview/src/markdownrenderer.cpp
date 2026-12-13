@@ -219,10 +219,11 @@ void styleTableRecursive(QTextFrame *frame, const RenderPalette &pal)
                 for (int c = 0; c < table->columns(); ++c) {
                     QTextTableCell cell = table->cellAt(r, c);
                     QTextTableCellFormat cellFmt = cell.format().toTableCellFormat();
-                    cellFmt.setTopPadding(8.0);
-                    cellFmt.setBottomPadding(8.0);
-                    cellFmt.setLeftPadding(13.0);
-                    cellFmt.setRightPadding(13.0);
+                    cellFmt.setTopPadding(14.0);
+                    cellFmt.setBottomPadding(14.0);
+                    cellFmt.setLeftPadding(14.0);
+                    cellFmt.setRightPadding(14.0);
+                    cellFmt.setVerticalAlignment(QTextCharFormat::AlignMiddle);
                     cellFmt.setTopBorder(0.0);
                     cellFmt.setLeftBorder(0.0);
                     cellFmt.setRightBorder(0.0);
