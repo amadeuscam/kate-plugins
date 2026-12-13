@@ -519,6 +519,17 @@ CellCardWidget::CellCardWidget(int index,
     m_executionCount = execVal.isDouble() ? execVal.toInt() : -1;
     m_outputs = cellObj.value(QStringLiteral("outputs")).toArray();
 
+    if (m_executionCount >= 0) {
+        bool hasErr = false;
+        for (const QJsonValue &ov : m_outputs) {
+            if (ov.toObject().value(QStringLiteral("output_type")).toString() == QStringLiteral("error")) {
+                hasErr = true;
+                break;
+            }
+        }
+        m_runState = hasErr ? RunState::Error : RunState::Success;
+    }
+
     const QString metaLang = cellObj.value(QStringLiteral("metadata")).toObject().value(QStringLiteral("language")).toString();
     m_cellLang = metaLang.isEmpty() ? notebookLang : metaLang;
     if (m_cellLang.isEmpty()) {
@@ -538,7 +549,7 @@ CellCardWidget::CellCardWidget(int index,
 
     // Left VS Code gutter
     auto *gutter = new QWidget(this);
-    gutter->setFixedWidth(54);
+    gutter->setFixedWidth(64);
     auto *gutterLayout = new QVBoxLayout(gutter);
     gutterLayout->setContentsMargins(0, 6, 0, 4);
     gutterLayout->setSpacing(4);
@@ -559,6 +570,10 @@ CellCardWidget::CellCardWidget(int index,
         m_promptLabel = new QLabel(gutter);
         m_promptLabel->setAlignment(Qt::AlignCenter);
         gutterLayout->addWidget(m_promptLabel, 0, Qt::AlignHCenter);
+
+        m_execBadge = new QLabel(gutter);
+        m_execBadge->setAlignment(Qt::AlignCenter);
+        gutterLayout->addWidget(m_execBadge, 0, Qt::AlignHCenter);
     } else {
         m_editMdBtn = new QToolButton(gutter);
         m_editMdBtn->setIcon(QIcon::fromTheme(QStringLiteral("document-edit")));
@@ -657,6 +672,11 @@ CellCardWidget::CellCardWidget(int index,
         m_editor->setAutocompleteEnabled(m_cellType == QStringLiteral("code"));
         connect(m_editor, &QPlainTextEdit::textChanged, this, [this]() {
             m_source = m_editor->toPlainText();
+            if (m_cellType == QStringLiteral("code")
+                && (m_runState == RunState::Success || m_runState == RunState::Error)) {
+                m_runState = RunState::Stale;
+                updateActiveStyle();
+            }
             Q_EMIT sourceEdited(m_index, m_source);
         });
         bodyLayout->addWidget(m_editor);
@@ -728,11 +748,21 @@ QString CellCardWidget::source() const
     return m_source;
 }
 
-void CellCardWidget::setOutputs(int executionCount, const QJsonArray &outputs)
+void CellCardWidget::setOutputs(int executionCount, const QJsonArray &outputs, bool hadError, qint64 elapsedMs)
 {
     m_executionCount = executionCount;
     m_outputs = outputs;
     m_running = false;
+    m_elapsedMs = elapsedMs;
+    if (!hadError) {
+        for (const QJsonValue &ov : outputs) {
+            if (ov.toObject().value(QStringLiteral("output_type")).toString() == QStringLiteral("error")) {
+                hadError = true;
+                break;
+            }
+        }
+    }
+    m_runState = hadError ? RunState::Error : RunState::Success;
     updateActiveStyle();
     rebuildOutputs();
 }
@@ -740,6 +770,11 @@ void CellCardWidget::setOutputs(int executionCount, const QJsonArray &outputs)
 void CellCardWidget::setRunning(bool running)
 {
     m_running = running;
+    if (running) {
+        m_runState = RunState::Running;
+    } else if (m_runState == RunState::Running) {
+        m_runState = (m_executionCount >= 0) ? RunState::Success : RunState::Idle;
+    }
     updateActiveStyle();
 }
 
@@ -897,14 +932,49 @@ void CellCardWidget::updateActiveStyle()
                 .arg(accent == Qt::transparent ? QStringLiteral("transparent") : accent.name(QColor::HexRgb)));
     }
 
+    const QColor okGreen(m_pal.isDark ? QStringLiteral("#3AD900") : QStringLiteral("#2B8A3E"));
+    const QColor staleAmber(m_pal.isDark ? QStringLiteral("#FFC600") : QStringLiteral("#B86E00"));
+
     if (m_runBtn) {
-        m_runBtn->setText(m_running ? QStringLiteral("●") : QStringLiteral("▶"));
+        QString btnIcon = QStringLiteral("▶");
+        QColor btnColor = m_pal.promptInColor;
+        QColor btnBorder = m_pal.borderColor;
+        QString btnTip = i18n("Run cell (Ctrl+Enter)");
+
+        switch (m_runState) {
+        case RunState::Running:
+            btnIcon = QStringLiteral("●");
+            btnColor = m_pal.promptOutColor;
+            btnBorder = m_pal.promptOutColor;
+            btnTip = i18n("Running...");
+            break;
+        case RunState::Success:
+            btnColor = okGreen;
+            btnBorder = okGreen;
+            btnTip = i18n("Executed successfully — click to re-run (Ctrl+Enter)");
+            break;
+        case RunState::Error:
+            btnColor = m_pal.errorForeground;
+            btnBorder = m_pal.errorForeground;
+            btnTip = i18n("Failed with error — click to re-run (Ctrl+Enter)");
+            break;
+        case RunState::Stale:
+            btnColor = staleAmber;
+            btnBorder = staleAmber;
+            btnTip = i18n("Modified since last run — click to re-run (Ctrl+Enter)");
+            break;
+        case RunState::Idle:
+            break;
+        }
+
+        m_runBtn->setText(btnIcon);
+        m_runBtn->setToolTip(btnTip);
         m_runBtn->setStyleSheet(
             QStringLiteral(
                 "QPushButton {"
                 "  background-color: %1;"
                 "  color: %2;"
-                "  border: 1px solid %3;"
+                "  border: 1.5px solid %3;"
                 "  border-radius: 14px;"
                 "  font-size: 11px;"
                 "  font-weight: bold;"
@@ -914,8 +984,8 @@ void CellCardWidget::updateActiveStyle()
                 "  border-color: %2;"
                 "}")
                 .arg(m_pal.codeBackground.name(QColor::HexRgb),
-                     (m_running ? m_pal.promptOutColor : m_pal.promptInColor).name(QColor::HexRgb),
-                     m_pal.borderColor.name(QColor::HexRgb),
+                     btnColor.name(QColor::HexRgb),
+                     btnBorder.name(QColor::HexRgb),
                      m_pal.tableHeaderBackground.name(QColor::HexRgb)));
     }
 
@@ -927,6 +997,45 @@ void CellCardWidget::updateActiveStyle()
         m_promptLabel->setStyleSheet(
             QStringLiteral("color: %1; font-family: monospace; font-size: 11px;")
                 .arg((m_running ? m_pal.promptOutColor : m_pal.quoteText).name(QColor::HexRgb)));
+    }
+
+    if (m_execBadge) {
+        auto formatDuration = [](qint64 ms) -> QString {
+            if (ms < 0) {
+                return {};
+            }
+            if (ms < 1000) {
+                return QStringLiteral(" %1ms").arg(ms);
+            }
+            return QStringLiteral(" %1s").arg(QString::number(ms / 1000.0, 'f', 1));
+        };
+
+        switch (m_runState) {
+        case RunState::Idle:
+            m_execBadge->clear();
+            m_execBadge->hide();
+            break;
+        case RunState::Running:
+            m_execBadge->setText(QStringLiteral("···"));
+            m_execBadge->setStyleSheet(QStringLiteral("color: %1; font-size: 10px; font-weight: bold;").arg(m_pal.promptOutColor.name(QColor::HexRgb)));
+            m_execBadge->show();
+            break;
+        case RunState::Success:
+            m_execBadge->setText(QStringLiteral("✓") + formatDuration(m_elapsedMs));
+            m_execBadge->setStyleSheet(QStringLiteral("color: %1; font-size: 10px; font-weight: bold;").arg(okGreen.name(QColor::HexRgb)));
+            m_execBadge->show();
+            break;
+        case RunState::Error:
+            m_execBadge->setText(QStringLiteral("✗") + formatDuration(m_elapsedMs));
+            m_execBadge->setStyleSheet(QStringLiteral("color: %1; font-size: 10px; font-weight: bold;").arg(m_pal.errorForeground.name(QColor::HexRgb)));
+            m_execBadge->show();
+            break;
+        case RunState::Stale:
+            m_execBadge->setText(QStringLiteral("• mod"));
+            m_execBadge->setStyleSheet(QStringLiteral("color: %1; font-size: 10px;").arg(staleAmber.name(QColor::HexRgb)));
+            m_execBadge->show();
+            break;
+        }
     }
 }
 
@@ -1722,15 +1831,20 @@ void NotebookWidget::onKernelStateChanged(bool, bool busy, const QString &info)
 
 void NotebookWidget::onCellStarted(int index)
 {
+    m_cellTimers[index].start();
     if (index >= 0 && index < m_cellCards.size()) {
         m_cellCards.at(index)->setRunning(true);
     }
 }
 
-void NotebookWidget::onCellFinished(int index, int executionCount, const QJsonArray &outputs, bool)
+void NotebookWidget::onCellFinished(int index, int executionCount, const QJsonArray &outputs, bool hadError)
 {
+    qint64 elapsedMs = -1;
+    if (m_cellTimers.contains(index)) {
+        elapsedMs = m_cellTimers.take(index).elapsed();
+    }
     if (index >= 0 && index < m_cellCards.size()) {
-        m_cellCards.at(index)->setOutputs(executionCount, outputs);
+        m_cellCards.at(index)->setOutputs(executionCount, outputs, hadError, elapsedMs);
     }
 
     QJsonArray cells = m_rootObj.value(QStringLiteral("cells")).toArray();

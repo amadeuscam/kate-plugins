@@ -12,6 +12,8 @@
 #include <KSyntaxHighlighting/Theme>
 #include <KTextEditor/Document>
 
+#include <QElapsedTimer>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPlainTextEdit>
@@ -94,7 +96,7 @@ public:
     void setIndex(int idx);
     QString cellType() const { return m_cellType; }
     QString source() const;
-    void setOutputs(int executionCount, const QJsonArray &outputs);
+    void setOutputs(int executionCount, const QJsonArray &outputs, bool hadError = false, qint64 elapsedMs = -1);
     void setRunning(bool running);
     void setActive(bool active);
     void focusEditor();
@@ -125,6 +127,14 @@ private:
     void renderMarkdownPreview();
     void updateActiveStyle();
 
+    enum class RunState {
+        Idle,
+        Running,
+        Success,
+        Error,
+        Stale,
+    };
+
     int m_index = 0;
     QString m_cellType;
     QString m_cellLang;
@@ -132,6 +142,8 @@ private:
     QString m_source;
     int m_executionCount = -1;
     QJsonArray m_outputs;
+    RunState m_runState = RunState::Idle;
+    qint64 m_elapsedMs = -1;
     bool m_running = false;
     bool m_active = false;
     bool m_markdownEditing = false;
@@ -147,6 +159,7 @@ private:
     QFrame *m_accentBar = nullptr;
     QPushButton *m_runBtn = nullptr;
     QLabel *m_promptLabel = nullptr;
+    QLabel *m_execBadge = nullptr;
     QLabel *m_langLabel = nullptr;
     QWidget *m_actionsBar = nullptr;
     QToolButton *m_editMdBtn = nullptr;
@@ -218,6 +231,7 @@ private:
     int m_activeCellIndex = 0;
 
     QTimer m_docSyncTimer;
+    QHash<int, QElapsedTimer> m_cellTimers;
 
     QWidget *m_toolbar = nullptr;
     QPushButton *m_runAllBtn = nullptr;
