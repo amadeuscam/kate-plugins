@@ -40,6 +40,7 @@
 #include <QTextDocument>
 #include <QTextStream>
 #include <QToolButton>
+#include <QToolTip>
 #include <QVBoxLayout>
 #include <QtMath>
 
@@ -385,8 +386,16 @@ void CellCodeEditor::setAutocompleteEnabled(bool enabled)
     }
 }
 
+void CellCodeEditor::setSmartPythonEnabled(bool enabled)
+{
+    m_smartPython = enabled;
+}
+
 void CellCodeEditor::setCompleterPalette(const RenderPalette &pal)
 {
+    m_errorColor = pal.errorForeground;
+    m_warningColor = pal.promptOutColor;
+    refreshExtraSelections();
     if (!m_completer || !m_completer->popup()) {
         return;
     }
@@ -456,8 +465,9 @@ void CellCodeEditor::triggerCompletion(bool forceManual)
         return;
     }
 
+    const QTextCursor tc = textCursor();
     m_lastRequestedExpr = expr;
-    Q_EMIT completionRequested(expr);
+    Q_EMIT completionRequested(expr, tc.blockNumber(), tc.positionInBlock());
 }
 
 void CellCodeEditor::showCompletions(const QString &expr, const QStringList &items)
@@ -488,6 +498,298 @@ void CellCodeEditor::showCompletions(const QString &expr, const QStringList &ite
     m_completer->complete(cr);
 }
 
+void CellCodeEditor::setDiagnostics(const QList<LspDiagnostic> &diagnostics)
+{
+    m_diagnostics = diagnostics;
+    refreshExtraSelections();
+}
+
+void CellCodeEditor::refreshExtraSelections()
+{
+    QList<QTextEdit::ExtraSelection> sels;
+    sels.reserve(m_diagnostics.size());
+
+    for (const LspDiagnostic &d : m_diagnostics) {
+        const QTextBlock blk = document()->findBlockByNumber(d.line);
+        if (!blk.isValid()) {
+            continue;
+        }
+        const int lineLen = blk.text().size();
+        const int sCol = qBound(0, d.startCol, lineLen);
+        int eCol = qBound(sCol, d.endCol, lineLen);
+        if (eCol == sCol && lineLen > sCol) {
+            eCol = sCol + 1;
+        }
+
+        QTextCursor tc(blk);
+        tc.setPosition(blk.position() + sCol);
+        tc.setPosition(blk.position() + eCol, QTextCursor::KeepAnchor);
+
+        QTextEdit::ExtraSelection sel;
+        sel.cursor = tc;
+        QTextCharFormat fmt;
+        fmt.setUnderlineStyle(QTextCharFormat::WaveUnderline);
+        fmt.setUnderlineColor(d.severity <= 1 ? m_errorColor : m_warningColor);
+        sel.format = fmt;
+        sels.append(sel);
+    }
+
+    setExtraSelections(sels);
+}
+
+void CellCodeEditor::showHoverTooltip(const QPoint &globalPos, const QString &text)
+{
+    if (text.isEmpty() || !underMouse()) {
+        return;
+    }
+    QToolTip::showText(globalPos, text, this);
+}
+
+bool CellCodeEditor::event(QEvent *event)
+{
+    if (event->type() == QEvent::ToolTip) {
+        auto *he = static_cast<QHelpEvent *>(event);
+        const QTextCursor tc = cursorForPosition(he->pos());
+        const int line = tc.blockNumber();
+        const int col = tc.positionInBlock();
+
+        QStringList diagMsgs;
+        for (const LspDiagnostic &d : m_diagnostics) {
+            if (d.line == line && col >= qMax(0, d.startCol - 1) && col <= d.endCol + 1) {
+                diagMsgs << d.message;
+            }
+        }
+        if (!diagMsgs.isEmpty()) {
+            QToolTip::showText(he->globalPos(), diagMsgs.join(QStringLiteral("\n")), this);
+            return true;
+        }
+        if (m_smartPython) {
+            Q_EMIT hoverRequested(line, col, he->globalPos());
+            return true;
+        }
+    }
+    return QPlainTextEdit::event(event);
+}
+
+void CellCodeEditor::handleSmartEnter()
+{
+    QTextCursor tc = textCursor();
+    const QString lineText = tc.block().text();
+    const int posInBlock = tc.positionInBlock();
+    const QString beforeCursor = lineText.left(posInBlock);
+
+    int indentLen = 0;
+    while (indentLen < lineText.size() && lineText.at(indentLen) == QLatin1Char(' ')) {
+        ++indentLen;
+    }
+    QString indent = lineText.left(indentLen);
+
+    if (m_smartPython) {
+        QString codePart = beforeCursor.trimmed();
+        // Strip trailing inline comment when checking for ':'
+        bool inSingle = false;
+        bool inDouble = false;
+        for (int i = 0; i < codePart.size(); ++i) {
+            const QChar ch = codePart.at(i);
+            if (ch == QLatin1Char('\\')) {
+                ++i;
+                continue;
+            }
+            if (ch == QLatin1Char('\'') && !inDouble) {
+                inSingle = !inSingle;
+            } else if (ch == QLatin1Char('"') && !inSingle) {
+                inDouble = !inDouble;
+            } else if (ch == QLatin1Char('#') && !inSingle && !inDouble) {
+                codePart = codePart.left(i).trimmed();
+                break;
+            }
+        }
+
+        if (codePart.endsWith(QLatin1Char(':'))) {
+            indent.append(QStringLiteral("    "));
+        } else {
+            static const QRegularExpression dedentRe(QStringLiteral("^(return|pass|break|continue|raise)(\\s|$)"));
+            if (dedentRe.match(codePart).hasMatch() && indent.size() >= 4) {
+                indent.chop(4);
+            }
+        }
+    }
+
+    tc.beginEditBlock();
+    tc.insertText(QLatin1Char('\n') + indent);
+    tc.endEditBlock();
+    setTextCursor(tc);
+}
+
+void CellCodeEditor::handleTab(bool unindent)
+{
+    QTextCursor tc = textCursor();
+    if (tc.hasSelection()) {
+        const int startPos = tc.selectionStart();
+        const int endPos = tc.selectionEnd();
+        QTextCursor work(document());
+        work.setPosition(startPos);
+        const int firstBlock = work.blockNumber();
+        work.setPosition(endPos);
+        int lastBlock = work.blockNumber();
+        if (work.positionInBlock() == 0 && lastBlock > firstBlock) {
+            --lastBlock;
+        }
+
+        work.beginEditBlock();
+        for (int b = firstBlock; b <= lastBlock; ++b) {
+            const QTextBlock blk = document()->findBlockByNumber(b);
+            if (!blk.isValid()) {
+                continue;
+            }
+            work.setPosition(blk.position());
+            if (!unindent) {
+                work.insertText(QStringLiteral("    "));
+            } else {
+                const QString txt = blk.text();
+                int spaces = 0;
+                while (spaces < 4 && spaces < txt.size() && txt.at(spaces) == QLatin1Char(' ')) {
+                    ++spaces;
+                }
+                if (spaces > 0) {
+                    work.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, spaces);
+                    work.removeSelectedText();
+                }
+            }
+        }
+        work.endEditBlock();
+        return;
+    }
+
+    if (!unindent) {
+        const int col = tc.positionInBlock();
+        const int spaces = 4 - (col % 4);
+        tc.insertText(QString(spaces, QLatin1Char(' ')));
+    } else {
+        const QString line = tc.block().text();
+        const int col = tc.positionInBlock();
+        int leading = 0;
+        while (leading < line.size() && line.at(leading) == QLatin1Char(' ')) {
+            ++leading;
+        }
+        if (leading > 0) {
+            const int del = qMin(4, leading);
+            tc.beginEditBlock();
+            tc.setPosition(tc.block().position());
+            tc.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, del);
+            tc.removeSelectedText();
+            tc.setPosition(tc.block().position() + qMax(0, col - del));
+            tc.endEditBlock();
+            setTextCursor(tc);
+        }
+    }
+}
+
+bool CellCodeEditor::handleSmartBackspace()
+{
+    QTextCursor tc = textCursor();
+    if (tc.hasSelection()) {
+        return false;
+    }
+    const QString line = tc.block().text();
+    const int col = tc.positionInBlock();
+
+    if (m_smartPython && col > 0 && col < line.size()) {
+        const QChar prev = line.at(col - 1);
+        const QChar next = line.at(col);
+        const bool isPair = (prev == QLatin1Char('(') && next == QLatin1Char(')'))
+            || (prev == QLatin1Char('[') && next == QLatin1Char(']'))
+            || (prev == QLatin1Char('{') && next == QLatin1Char('}'))
+            || (prev == QLatin1Char('"') && next == QLatin1Char('"'))
+            || (prev == QLatin1Char('\'') && next == QLatin1Char('\''));
+        if (isPair) {
+            tc.beginEditBlock();
+            tc.movePosition(QTextCursor::Left, QTextCursor::KeepAnchor, 1);
+            tc.removeSelectedText();
+            tc.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, 1);
+            tc.removeSelectedText();
+            tc.endEditBlock();
+            setTextCursor(tc);
+            return true;
+        }
+    }
+
+    if (col >= 4) {
+        bool onlySpacesBefore = true;
+        for (int i = 0; i < col; ++i) {
+            if (line.at(i) != QLatin1Char(' ')) {
+                onlySpacesBefore = false;
+                break;
+            }
+        }
+        if (onlySpacesBefore) {
+            const int del = ((col - 1) % 4) + 1;
+            tc.movePosition(QTextCursor::Left, QTextCursor::KeepAnchor, del);
+            tc.removeSelectedText();
+            setTextCursor(tc);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool CellCodeEditor::handleAutoPair(QKeyEvent *event)
+{
+    if (!m_smartPython || event->text().size() != 1) {
+        return false;
+    }
+    const QChar ch = event->text().at(0);
+    QChar closeCh;
+    if (ch == QLatin1Char('(')) closeCh = QLatin1Char(')');
+    else if (ch == QLatin1Char('[')) closeCh = QLatin1Char(']');
+    else if (ch == QLatin1Char('{')) closeCh = QLatin1Char('}');
+    else if (ch == QLatin1Char('"')) closeCh = QLatin1Char('"');
+    else if (ch == QLatin1Char('\'')) closeCh = QLatin1Char('\'');
+
+    QTextCursor tc = textCursor();
+    const QString line = tc.block().text();
+    const int col = tc.positionInBlock();
+
+    if ((ch == QLatin1Char(')') || ch == QLatin1Char(']') || ch == QLatin1Char('}')
+         || ch == QLatin1Char('"') || ch == QLatin1Char('\''))
+        && !tc.hasSelection() && col < line.size() && line.at(col) == ch) {
+        tc.movePosition(QTextCursor::Right);
+        setTextCursor(tc);
+        return true;
+    }
+
+    if (closeCh.isNull()) {
+        return false;
+    }
+
+    if (tc.hasSelection()) {
+        const QString sel = tc.selectedText();
+        tc.beginEditBlock();
+        tc.insertText(QString(ch) + sel + closeCh);
+        tc.endEditBlock();
+        setTextCursor(tc);
+        return true;
+    }
+
+    // Do not auto-close quotes right after identifier/quote (e.g. f" or triple """)
+    if ((ch == QLatin1Char('"') || ch == QLatin1Char('\'')) && col > 0) {
+        const QChar prev = line.at(col - 1);
+        if (prev == ch || prev.isLetterOrNumber() || prev == QLatin1Char('_')) {
+            return false;
+        }
+    }
+    if (col < line.size() && (line.at(col).isLetterOrNumber() || line.at(col) == QLatin1Char('_'))) {
+        return false;
+    }
+
+    tc.beginEditBlock();
+    tc.insertText(QString(ch) + closeCh);
+    tc.movePosition(QTextCursor::Left);
+    tc.endEditBlock();
+    setTextCursor(tc);
+    return true;
+}
+
 void CellCodeEditor::keyPressEvent(QKeyEvent *event)
 {
     if (m_completer && m_completer->popup()->isVisible()) {
@@ -515,8 +817,30 @@ void CellCodeEditor::keyPressEvent(QKeyEvent *event)
         Q_EMIT runRequested(advance);
         return;
     }
+
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+        && event->modifiers() == Qt::NoModifier) {
+        handleSmartEnter();
+        return;
+    }
+
     if (event->key() == Qt::Key_Tab && event->modifiers() == Qt::NoModifier) {
-        insertPlainText(QStringLiteral("    "));
+        handleTab(false);
+        return;
+    }
+
+    if (event->key() == Qt::Key_Backtab) {
+        handleTab(true);
+        return;
+    }
+
+    if (event->key() == Qt::Key_Backspace && event->modifiers() == Qt::NoModifier) {
+        if (handleSmartBackspace()) {
+            return;
+        }
+    }
+
+    if (handleAutoPair(event)) {
         return;
     }
 
@@ -721,23 +1045,27 @@ CellCardWidget::CellCardWidget(int index,
 
     if (m_cellType == QStringLiteral("code") || m_cellType == QStringLiteral("raw")) {
         m_editor = new CellCodeEditor(body);
-        m_editor->setPlainText(m_source);
-        auto *hl = new KSyntaxHighlighting::SyntaxHighlighter(m_editor->document());
+        m_highlighter = new KSyntaxHighlighting::SyntaxHighlighter(m_editor->document());
         if (m_theme.isValid()) {
-            hl->setTheme(m_theme);
+            m_highlighter->setTheme(m_theme);
         }
-        hl->setDefinition(m_cellType == QStringLiteral("code")
-                              ? MarkdownRenderer::resolveDefinition(m_repo, m_cellLang)
-                              : KSyntaxHighlighting::Definition());
+        m_highlighter->setDefinition(m_cellType == QStringLiteral("code")
+                                           ? MarkdownRenderer::resolveDefinition(m_repo, m_cellLang)
+                                           : KSyntaxHighlighting::Definition());
+        m_editor->setPlainText(m_source);
 
         connect(m_editor, &CellCodeEditor::focusEntered, this, [this]() { Q_EMIT activated(m_index); });
         connect(m_editor, &CellCodeEditor::runRequested, this, [this](bool advance) {
             Q_EMIT runRequested(m_index, advance);
         });
-        connect(m_editor, &CellCodeEditor::completionRequested, this, [this](const QString &expr) {
-            Q_EMIT completionRequested(m_index, expr);
+        connect(m_editor, &CellCodeEditor::completionRequested, this, [this](const QString &expr, int line, int col) {
+            Q_EMIT completionRequested(m_index, expr, line, col);
+        });
+        connect(m_editor, &CellCodeEditor::hoverRequested, this, [this](int line, int col, const QPoint &globalPos) {
+            Q_EMIT hoverRequested(m_index, line, col, globalPos);
         });
         m_editor->setAutocompleteEnabled(m_cellType == QStringLiteral("code"));
+        m_editor->setSmartPythonEnabled(m_cellType == QStringLiteral("code"));
         connect(m_editor, &QPlainTextEdit::textChanged, this, [this]() {
             m_source = m_editor->toPlainText();
             if (m_cellType == QStringLiteral("code")
@@ -767,12 +1095,12 @@ CellCardWidget::CellCardWidget(int index,
         bodyLayout->addWidget(m_mdPreview);
 
         m_editor = new CellCodeEditor(body);
-        m_editor->setPlainText(m_source);
-        auto *hl = new KSyntaxHighlighting::SyntaxHighlighter(m_editor->document());
+        m_highlighter = new KSyntaxHighlighting::SyntaxHighlighter(m_editor->document());
         if (m_theme.isValid()) {
-            hl->setTheme(m_theme);
+            m_highlighter->setTheme(m_theme);
         }
-        hl->setDefinition(MarkdownRenderer::resolveDefinition(m_repo, QStringLiteral("Markdown")));
+        m_highlighter->setDefinition(MarkdownRenderer::resolveDefinition(m_repo, QStringLiteral("Markdown")));
+        m_editor->setPlainText(m_source);
         m_editor->hide();
 
         connect(m_editor, &CellCodeEditor::focusEntered, this, [this]() { Q_EMIT activated(m_index); });
@@ -809,6 +1137,25 @@ void CellCardWidget::showCompletions(const QString &expr, const QStringList &ite
     if (m_editor) {
         m_editor->showCompletions(expr, items);
     }
+}
+
+void CellCardWidget::setDiagnostics(const QList<LspDiagnostic> &diagnostics)
+{
+    if (m_editor) {
+        m_editor->setDiagnostics(diagnostics);
+    }
+}
+
+void CellCardWidget::showHoverTooltip(const QPoint &globalPos, const QString &text)
+{
+    if (m_editor) {
+        m_editor->showHoverTooltip(globalPos, text);
+    }
+}
+
+int CellCardWidget::lineCount() const
+{
+    return m_editor ? qMax(1, m_editor->document()->blockCount()) : 1;
 }
 
 QString CellCardWidget::source() const
@@ -937,6 +1284,18 @@ void CellCardWidget::applyTheme(const RenderPalette &pal,
         scaledMono.setPointSizeF(qMax(7.0, scaledMono.pointSizeF() + zoomOffset));
     }
     scaledMono.setFixedPitch(true);
+
+    if (m_highlighter) {
+        if (m_theme.isValid()) {
+            m_highlighter->setTheme(m_theme);
+        }
+        if (m_cellType == QStringLiteral("code")) {
+            m_highlighter->setDefinition(MarkdownRenderer::resolveDefinition(m_repo, m_cellLang));
+        } else if (m_cellType == QStringLiteral("markdown")) {
+            m_highlighter->setDefinition(MarkdownRenderer::resolveDefinition(m_repo, QStringLiteral("Markdown")));
+        }
+        m_highlighter->rehighlight();
+    }
 
     if (m_editor) {
         m_editor->setFont(scaledMono);
@@ -1307,6 +1666,7 @@ NotebookWidget::NotebookWidget(KTextEditor::Document *doc,
     , m_mdRenderer(repo)
     , m_notebookRenderer(repo)
     , m_kernel(new NotebookKernel(this))
+    , m_lsp(new NotebookLspClient(this))
 {
     m_monoFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     m_theme = m_repo.defaultTheme(KSyntaxHighlighting::Repository::DarkTheme);
@@ -1350,6 +1710,10 @@ NotebookWidget::NotebookWidget(KTextEditor::Document *doc,
     m_docSyncTimer.setInterval(120);
     connect(&m_docSyncTimer, &QTimer::timeout, this, &NotebookWidget::syncDocumentFromCells);
 
+    m_lspSyncTimer.setSingleShot(true);
+    m_lspSyncTimer.setInterval(250);
+    connect(&m_lspSyncTimer, &QTimer::timeout, this, &NotebookWidget::syncLspDocument);
+
     auto *saveShortcut = new QShortcut(QKeySequence::Save, this);
     connect(saveShortcut, &QShortcut::activated, this, [this]() {
         syncDocumentFromCells();
@@ -1362,7 +1726,21 @@ NotebookWidget::NotebookWidget(KTextEditor::Document *doc,
     connect(m_kernel, &NotebookKernel::cellStarted, this, &NotebookWidget::onCellStarted);
     connect(m_kernel, &NotebookKernel::cellFinished, this, &NotebookWidget::onCellFinished);
     connect(m_kernel, &NotebookKernel::completionsReady, this, [this](int cellIdx, const QString &expr, const QStringList &items) {
-        if (cellIdx >= 0 && cellIdx < m_cellCards.size()) {
+        if (cellIdx < 0 || cellIdx >= m_cellCards.size()) {
+            return;
+        }
+        auto pending = m_pendingCompMerge.value(cellIdx);
+        if (pending.first == expr && !pending.second.isEmpty()) {
+            QStringList merged = pending.second;
+            for (const QString &it : items) {
+                if (!merged.contains(it)) {
+                    merged.append(it);
+                }
+            }
+            m_pendingCompMerge[cellIdx] = {expr, merged};
+            m_cellCards.at(cellIdx)->showCompletions(expr, merged);
+        } else {
+            m_pendingCompMerge[cellIdx] = {expr, items};
             m_cellCards.at(cellIdx)->showCompletions(expr, items);
         }
     });
@@ -1371,12 +1749,52 @@ NotebookWidget::NotebookWidget(KTextEditor::Document *doc,
         updateStatusLabel();
     });
 
-    if (m_doc) {
-        if (m_doc->url().isLocalFile()) {
-            const QString dir = QFileInfo(m_doc->url().toLocalFile()).absolutePath();
-            m_kernel->setWorkingDirectory(dir);
-            m_kernel->setPythonExecutable(NotebookKernel::detectPython(dir));
+    connect(m_lsp, &NotebookLspClient::serverStateChanged, this, [this](bool running, const QString &name) {
+        m_lspName = running ? name : QString();
+        updateStatusLabel();
+        if (running) {
+            syncLspDocument();
         }
+    });
+    connect(m_lsp, &NotebookLspClient::diagnosticsReceived, this, &NotebookWidget::onLspDiagnostics);
+    connect(m_lsp, &NotebookLspClient::completionReceived, this, [this](int cellIdx, const QString &expr, const QStringList &items) {
+        if (cellIdx < 0 || cellIdx >= m_cellCards.size()) {
+            return;
+        }
+        auto pending = m_pendingCompMerge.value(cellIdx);
+        QStringList merged = items;
+        if (pending.first == expr) {
+            for (const QString &it : pending.second) {
+                if (!merged.contains(it)) {
+                    merged.append(it);
+                }
+            }
+        }
+        m_pendingCompMerge[cellIdx] = {expr, merged};
+        m_cellCards.at(cellIdx)->showCompletions(expr, merged);
+    });
+    connect(m_lsp, &NotebookLspClient::hoverReceived, this, [this](int cellIdx, const QPoint &globalPos, const QString &text) {
+        if (cellIdx >= 0 && cellIdx < m_cellCards.size()) {
+            m_cellCards.at(cellIdx)->showHoverTooltip(globalPos, text);
+        }
+    });
+
+    if (m_doc) {
+        QString workDir;
+        QString docUri;
+        QString pyExe = m_kernel->pythonExecutable();
+        if (m_doc->url().isLocalFile()) {
+            const QFileInfo fi(m_doc->url().toLocalFile());
+            workDir = fi.absolutePath();
+            pyExe = NotebookKernel::detectPython(workDir);
+            m_kernel->setWorkingDirectory(workDir);
+            m_kernel->setPythonExecutable(pyExe);
+            docUri = QUrl::fromLocalFile(workDir + QStringLiteral("/._kate_") + fi.completeBaseName() + QStringLiteral(".py")).toString();
+        } else {
+            workDir = QDir::tempPath();
+            docUri = QUrl::fromLocalFile(workDir + QStringLiteral("/._kate_notebook_%1.py").arg(reinterpret_cast<quintptr>(this))).toString();
+        }
+        m_lsp->configure(workDir, docUri, pyExe);
         connect(m_doc, &KTextEditor::Document::textChanged, this, [this]() {
             if (!m_updatingDoc) {
                 reloadFromDocument(false);
@@ -1394,6 +1812,9 @@ NotebookWidget::NotebookWidget(KTextEditor::Document *doc,
 NotebookWidget::~NotebookWidget()
 {
     syncDocumentFromCells();
+    if (m_lsp) {
+        m_lsp->shutdown();
+    }
     if (m_kernel) {
         m_kernel->shutdown();
     }
@@ -1532,8 +1953,11 @@ void NotebookWidget::updateStatusLabel()
     }
 
     if (m_statusLabel) {
-        m_statusLabel->setText(
-            QStringLiteral("%1 cells · %2").arg(m_cellCards.size()).arg(m_kernelInfo));
+        QString txt = QStringLiteral("%1 cells · %2").arg(m_cellCards.size()).arg(m_kernelInfo);
+        if (!m_lspName.isEmpty()) {
+            txt.append(QStringLiteral(" · LSP: %1").arg(m_lspName));
+        }
+        m_statusLabel->setText(txt);
     }
 }
 
@@ -1638,12 +2062,20 @@ void NotebookWidget::rebuildCells()
         connect(card, &CellCardWidget::sourceEdited, this, [this](int idx, const QString &) {
             Q_UNUSED(idx);
             m_docSyncTimer.start();
+            m_lspSyncTimer.start();
         });
         connect(card, &CellCardWidget::runRequested, this, &NotebookWidget::onRunCell);
         connect(card, &CellCardWidget::moveRequested, this, &NotebookWidget::onMoveCell);
         connect(card, &CellCardWidget::deleteRequested, this, &NotebookWidget::onDeleteCell);
         connect(card, &CellCardWidget::addBelowRequested, this, &NotebookWidget::onAddCell);
-        connect(card, &CellCardWidget::completionRequested, this, [this](int idx, const QString &expr) {
+        connect(card, &CellCardWidget::completionRequested, this, [this](int idx, const QString &expr, int line, int col) {
+            m_pendingCompMerge.remove(idx);
+            if (m_lsp && m_lsp->isReady()) {
+                syncLspDocument();
+                if (m_cellVirtualStartLines.contains(idx)) {
+                    m_lsp->requestCompletion(m_cellVirtualStartLines.value(idx) + line, col, idx, expr);
+                }
+            }
             QString allCode;
             for (const CellCardWidget *c : m_cellCards) {
                 if (c->cellType() == QStringLiteral("code")) {
@@ -1652,6 +2084,14 @@ void NotebookWidget::rebuildCells()
                 }
             }
             m_kernel->requestCompletions(idx, expr, allCode);
+        });
+        connect(card, &CellCardWidget::hoverRequested, this, [this](int idx, int line, int col, const QPoint &globalPos) {
+            if (m_lsp && m_lsp->isReady()) {
+                syncLspDocument();
+                if (m_cellVirtualStartLines.contains(idx)) {
+                    m_lsp->requestHover(m_cellVirtualStartLines.value(idx) + line, col, idx, globalPos);
+                }
+            }
         });
 
         m_cellsLayout->addWidget(card);
@@ -1662,7 +2102,69 @@ void NotebookWidget::rebuildCells()
         m_activeCellIndex = qBound(0, m_activeCellIndex, m_cellCards.size() - 1);
         m_cellCards.at(m_activeCellIndex)->setActive(true);
     }
+    syncLspDocument();
     updateStatusLabel();
+}
+
+void NotebookWidget::syncLspDocument()
+{
+    if (!m_lsp || !m_lsp->isAvailable()) {
+        return;
+    }
+    m_cellVirtualStartLines.clear();
+    QString virtualText;
+    int currentLine = 0;
+
+    for (int i = 0; i < m_cellCards.size(); ++i) {
+        const CellCardWidget *c = m_cellCards.at(i);
+        if (c->cellType() != QStringLiteral("code")) {
+            continue;
+        }
+        const QString src = c->source();
+        const QString trimmed = src.trimmed();
+        // Comment out IPython magics/shell escapes in the virtual .py so LSP doesn't flag syntax errors on %pwd / !pip
+        QStringList sanitizedLines = src.split(QLatin1Char('\n'));
+        for (QString &ln : sanitizedLines) {
+            const QString t = ln.trimmed();
+            if (t.startsWith(QLatin1Char('%')) || t.startsWith(QLatin1Char('!'))) {
+                ln = QStringLiteral("# ") + ln;
+            }
+        }
+        m_cellVirtualStartLines.insert(i, currentLine);
+        virtualText.append(sanitizedLines.join(QLatin1Char('\n')));
+        virtualText.append(QStringLiteral("\n\n"));
+        currentLine += sanitizedLines.size() + 1;
+        Q_UNUSED(trimmed);
+    }
+
+    m_lsp->updateDocument(virtualText);
+}
+
+void NotebookWidget::onLspDiagnostics(const QList<LspDiagnostic> &diagnostics)
+{
+    QHash<int, QList<LspDiagnostic>> perCell;
+    for (const LspDiagnostic &d : diagnostics) {
+        for (auto it = m_cellVirtualStartLines.cbegin(); it != m_cellVirtualStartLines.cend(); ++it) {
+            const int cellIdx = it.key();
+            const int startLine = it.value();
+            if (cellIdx < 0 || cellIdx >= m_cellCards.size()) {
+                continue;
+            }
+            const int linesInCell = m_cellCards.at(cellIdx)->lineCount();
+            if (d.line >= startLine && d.line < startLine + linesInCell) {
+                LspDiagnostic local = d;
+                local.line = d.line - startLine;
+                perCell[cellIdx].append(local);
+                break;
+            }
+        }
+    }
+
+    for (int i = 0; i < m_cellCards.size(); ++i) {
+        if (m_cellCards.at(i)->cellType() == QStringLiteral("code")) {
+            m_cellCards.at(i)->setDiagnostics(perCell.value(i));
+        }
+    }
 }
 
 void NotebookWidget::syncDocumentFromCells()

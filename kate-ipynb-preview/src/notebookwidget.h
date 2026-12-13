@@ -6,9 +6,11 @@
 
 #include "markdownrenderer.h"
 #include "notebookkernel.h"
+#include "notebooklsp.h"
 #include "notebookrenderer.h"
 
 #include <KSyntaxHighlighting/Repository>
+#include <KSyntaxHighlighting/SyntaxHighlighter>
 #include <KSyntaxHighlighting/Theme>
 #include <KTextEditor/Document>
 
@@ -47,15 +49,20 @@ public:
 
     void updateAutoHeight();
     void setAutocompleteEnabled(bool enabled);
+    void setSmartPythonEnabled(bool enabled);
     void setCompleterPalette(const RenderPalette &pal);
     void showCompletions(const QString &expr, const QStringList &items);
+    void setDiagnostics(const QList<LspDiagnostic> &diagnostics);
+    void showHoverTooltip(const QPoint &globalPos, const QString &text);
 
 Q_SIGNALS:
     void runRequested(bool advanceNext);
     void focusEntered();
-    void completionRequested(const QString &expr);
+    void completionRequested(const QString &expr, int line, int column);
+    void hoverRequested(int line, int column, const QPoint &globalPos);
 
 protected:
+    bool event(QEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void focusInEvent(QFocusEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
@@ -66,12 +73,21 @@ private:
     QString trailingWord(const QString &expr) const;
     void insertCompletion(const QString &completion);
     void triggerCompletion(bool forceManual);
+    void handleSmartEnter();
+    void handleTab(bool unindent);
+    bool handleSmartBackspace();
+    bool handleAutoPair(QKeyEvent *event);
+    void refreshExtraSelections();
 
     QCompleter *m_completer = nullptr;
     QStringListModel *m_completerModel = nullptr;
     bool m_autocompleteEnabled = false;
+    bool m_smartPython = false;
     bool m_lastHadHScroll = false;
     QString m_lastRequestedExpr;
+    QList<LspDiagnostic> m_diagnostics;
+    QColor m_errorColor = QColor(QStringLiteral("#F44542"));
+    QColor m_warningColor = QColor(QStringLiteral("#FFC600"));
 };
 
 class AutoSizedTextBrowser;
@@ -109,6 +125,9 @@ public:
                     const QFont &monoFont,
                     int zoomOffset);
     void showCompletions(const QString &expr, const QStringList &items);
+    void setDiagnostics(const QList<LspDiagnostic> &diagnostics);
+    void showHoverTooltip(const QPoint &globalPos, const QString &text);
+    int lineCount() const;
 
 Q_SIGNALS:
     void activated(int index);
@@ -117,7 +136,8 @@ Q_SIGNALS:
     void moveRequested(int index, int delta);
     void deleteRequested(int index);
     void addBelowRequested(int index, const QString &cellType);
-    void completionRequested(int index, const QString &expr);
+    void completionRequested(int index, const QString &expr, int line, int column);
+    void hoverRequested(int index, int line, int column, const QPoint &globalPos);
 
 protected:
     void mousePressEvent(QMouseEvent *event) override;
@@ -165,6 +185,7 @@ private:
     QWidget *m_actionsBar = nullptr;
     QToolButton *m_editMdBtn = nullptr;
     CellCodeEditor *m_editor = nullptr;
+    KSyntaxHighlighting::SyntaxHighlighter *m_highlighter = nullptr;
     AutoSizedTextBrowser *m_mdPreview = nullptr;
     QWidget *m_outputContainer = nullptr;
     QVBoxLayout *m_outputLayout = nullptr;
@@ -209,12 +230,19 @@ private:
 
     void updateStatusLabel();
     void updateThemeStyles();
+    void syncLspDocument();
+    void onLspDiagnostics(const QList<LspDiagnostic> &diagnostics);
 
     QPointer<KTextEditor::Document> m_doc;
     KSyntaxHighlighting::Repository &m_repo;
     MarkdownRenderer m_mdRenderer;
     NotebookRenderer m_notebookRenderer;
     NotebookKernel *m_kernel = nullptr;
+    NotebookLspClient *m_lsp = nullptr;
+    QString m_lspName;
+    QHash<int, int> m_cellVirtualStartLines;
+    QTimer m_lspSyncTimer;
+    QHash<int, QPair<QString, QStringList>> m_pendingCompMerge;
 
     KSyntaxHighlighting::Theme m_theme;
     QFont m_monoFont;

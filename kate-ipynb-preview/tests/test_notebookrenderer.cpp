@@ -3,6 +3,7 @@
 */
 
 #include "notebookkernel.h"
+#include "notebooklsp.h"
 #include "notebookrenderer.h"
 #include "notebookwidget.h"
 
@@ -39,6 +40,8 @@ private Q_SLOTS:
     void keepsMultilineCodeEditorVisibleAndCompletesPython();
     void usesIpykernelWhenAvailableInVenv();
     void wideHtmlTableDoesNotClipBottomLine();
+    void smartPythonIndentAndPairsWork();
+    void lspProvidesDiagnosticsAndCompletions();
 
 private:
     KSyntaxHighlighting::Repository m_repo;
@@ -420,6 +423,62 @@ void TestNotebookRenderer::wideHtmlTableDoesNotClipBottomLine()
     QVERIFY(tb->viewport()->height() >= tb->document()->size().height());
 
     delete doc;
+}
+
+void TestNotebookRenderer::smartPythonIndentAndPairsWork()
+{
+    CellCodeEditor editor;
+    editor.setSmartPythonEnabled(true);
+    editor.show();
+
+    QTest::keyClicks(&editor, QStringLiteral("def f(x"));
+    QCOMPARE(editor.toPlainText(), QStringLiteral("def f(x)"));
+    QTest::keyClick(&editor, Qt::Key_Right);
+    QTest::keyClicks(&editor, QStringLiteral(":"));
+    QTest::keyClick(&editor, Qt::Key_Return);
+    QTest::keyClicks(&editor, QStringLiteral("return x"));
+    QTest::keyClick(&editor, Qt::Key_Return);
+    QTest::keyClicks(&editor, QStringLiteral("y = 1"));
+
+    const QStringList lines = editor.toPlainText().split(QLatin1Char('\n'));
+    QCOMPARE(lines.size(), 3);
+    QCOMPARE(lines.at(0), QStringLiteral("def f(x):"));
+    QCOMPARE(lines.at(1), QStringLiteral("    return x"));
+    QCOMPARE(lines.at(2), QStringLiteral("y = 1"));
+}
+
+void TestNotebookRenderer::lspProvidesDiagnosticsAndCompletions()
+{
+    const QString workDir = QStringLiteral("/home/lucian/Documents/repos/datascience/lang");
+    if (NotebookLspClient::detectServer(workDir).isEmpty()) {
+        QSKIP("Python LSP server (ty/pyright/pylsp) not available");
+    }
+
+    NotebookLspClient lsp;
+    QSignalSpy readySpy(&lsp, &NotebookLspClient::serverStateChanged);
+    QSignalSpy diagSpy(&lsp, &NotebookLspClient::diagnosticsReceived);
+    QSignalSpy compSpy(&lsp, &NotebookLspClient::completionReceived);
+
+    lsp.configure(workDir, QUrl::fromLocalFile(workDir + QStringLiteral("/._kate_test.py")).toString());
+    QVERIFY(readySpy.wait(5000));
+    QVERIFY(lsp.isReady());
+
+    lsp.updateDocument(QStringLiteral(
+        "from langgraph.graph import StateGraph\n"
+        "g = StateGraph(dict)\n"
+        "g.add_\n"
+        "unknown_symbol_xyz\n"));
+
+    lsp.requestCompletion(2, 6, 0, QStringLiteral("g.add_"));
+    QVERIFY(compSpy.wait(5000));
+    const QStringList items = compSpy.at(0).at(2).toStringList();
+    QVERIFY2(items.contains(QStringLiteral("add_node")), qPrintable(items.join(QLatin1Char(','))));
+
+    if (diagSpy.isEmpty()) {
+        QVERIFY(diagSpy.wait(5000));
+    }
+    const auto diags = diagSpy.last().at(0).value<QList<LspDiagnostic>>();
+    QVERIFY(!diags.isEmpty());
 }
 
 QTEST_MAIN(TestNotebookRenderer)

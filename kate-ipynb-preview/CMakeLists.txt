@@ -28,6 +28,8 @@ add_library(notebookrenderer STATIC
     src/markdownrenderer.h
     src/notebookkernel.cpp
     src/notebookkernel.h
+    src/notebooklsp.cpp
+    src/notebooklsp.h
     src/notebookrenderer.cpp
     src/notebookrenderer.h
     src/notebookwidget.cpp
