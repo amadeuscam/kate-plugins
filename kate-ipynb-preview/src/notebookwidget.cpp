@@ -239,16 +239,46 @@ public:
         setStyleSheet(QStringLiteral("QTextBrowser { background: transparent; border: none; }"));
         connect(document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
                 this, &AutoSizedTextBrowser::syncHeight);
+        connect(horizontalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int) {
+            QTimer::singleShot(0, this, &AutoSizedTextBrowser::syncHeight);
+        });
+    }
+
+    void setAllowHorizontalExpansion(bool allow)
+    {
+        m_allowHorizontalExpansion = allow;
     }
 
     void syncHeight()
     {
+        if (m_syncingHeight) {
+            return;
+        }
+        m_syncingHeight = true;
         const int vw = viewport()->width();
         if (vw > 20) {
-            document()->setTextWidth(vw);
+            if (m_allowHorizontalExpansion) {
+                document()->setTextWidth(-1);
+                const qreal ideal = document()->idealWidth();
+                document()->setTextWidth(qMax(static_cast<qreal>(vw), ideal));
+            } else if (!qFuzzyCompare(document()->textWidth(), static_cast<qreal>(vw))) {
+                document()->setTextWidth(vw);
+            }
         }
-        const int h = qCeil(document()->size().height()) + 6;
-        setFixedHeight(qMax(24, h));
+        const bool needHScroll = (horizontalScrollBarPolicy() != Qt::ScrollBarAlwaysOff)
+            && (horizontalScrollBar()->maximum() > 0 || horizontalScrollBar()->isVisible()
+                || (vw > 20 && document()->idealWidth() > vw));
+        const int hScrollH = needHScroll
+            ? (qMax(horizontalScrollBar()->height(), horizontalScrollBar()->sizeHint().height()) + 4)
+            : 0;
+        const int h = qCeil(document()->size().height()) + hScrollH + frameWidth() * 2 + 10;
+        if (height() != qMax(24, h)) {
+            setFixedHeight(qMax(24, h));
+        }
+        if (verticalScrollBar()->value() != 0) {
+            verticalScrollBar()->setValue(0);
+        }
+        m_syncingHeight = false;
     }
 
 protected:
@@ -262,6 +292,10 @@ protected:
     {
         event->ignore();
     }
+
+private:
+    bool m_allowHorizontalExpansion = false;
+    bool m_syncingHeight = false;
 };
 
 CellCodeEditor::CellCodeEditor(QWidget *parent)
@@ -284,6 +318,9 @@ CellCodeEditor::CellCodeEditor(QWidget *parent)
     connect(this, &QPlainTextEdit::textChanged, this, &CellCodeEditor::updateAutoHeight);
     connect(document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
             this, &CellCodeEditor::updateAutoHeight);
+    connect(horizontalScrollBar(), &QScrollBar::rangeChanged, this, [this](int, int) {
+        QTimer::singleShot(0, this, &CellCodeEditor::updateAutoHeight);
+    });
     connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int val) {
         if (val != 0) {
             verticalScrollBar()->setValue(0);
@@ -299,7 +336,10 @@ void CellCodeEditor::updateAutoHeight()
     const QMargins cm = contentsMargins();
     const int docMargin = qCeil(document()->documentMargin() * 2.0);
     const int chrome = cm.top() + cm.bottom() + frameWidth() * 2 + docMargin + 22;
-    const int hScrollH = horizontalScrollBar()->isVisible() ? horizontalScrollBar()->sizeHint().height() : 0;
+    const bool needHScroll = horizontalScrollBar()->maximum() > 0 || horizontalScrollBar()->isVisible();
+    const int hScrollH = needHScroll
+        ? (qMax(horizontalScrollBar()->height(), horizontalScrollBar()->sizeHint().height()) + 4)
+        : 0;
     const int targetH = visualLines * lineH + chrome + hScrollH;
     if (height() != targetH) {
         setFixedHeight(targetH);
@@ -1189,6 +1229,7 @@ void CellCardWidget::rebuildOutputs()
                 const QString html = joinJsonStr(data.value(QStringLiteral("text/html")));
                 if (!html.trimmed().isEmpty()) {
                     auto *tb = new AutoSizedTextBrowser(box);
+                    tb->setAllowHorizontalExpansion(true);
                     tb->document()->setDefaultFont(m_uiFont);
                     tb->setHtml(sanitizeRichHtml(html, m_pal));
                     MarkdownRenderer::styleTablesRecursive(tb->document(), m_pal);

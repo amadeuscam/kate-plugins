@@ -18,6 +18,7 @@
 #include <QSet>
 #include <QSignalSpy>
 #include <QTextBlock>
+#include <QTextBrowser>
 #include <QTextDocument>
 #include <QTextFrame>
 #include <QTextTable>
@@ -37,6 +38,7 @@ private Q_SLOTS:
     void buildsInteractiveNotebookWidget();
     void keepsMultilineCodeEditorVisibleAndCompletesPython();
     void usesIpykernelWhenAvailableInVenv();
+    void wideHtmlTableDoesNotClipBottomLine();
 
 private:
     KSyntaxHighlighting::Repository m_repo;
@@ -368,6 +370,56 @@ void TestNotebookRenderer::usesIpykernelWhenAvailableInVenv()
     kernel.requestCompletions(0, QStringLiteral("df.col_"), QString());
     QVERIFY(compSpy.wait(5000));
     QVERIFY(compSpy.at(0).at(2).toStringList().contains(QStringLiteral("col_alpha")));
+}
+
+void TestNotebookRenderer::wideHtmlTableDoesNotClipBottomLine()
+{
+    QString html = QStringLiteral("<div><table><thead><tr>");
+    for (int c = 0; c < 25; ++c) {
+        html += QStringLiteral("<th>column_%1_header</th>").arg(c);
+    }
+    html += QStringLiteral("</tr></thead><tbody><tr>");
+    for (int c = 0; c < 25; ++c) {
+        html += QStringLiteral("<td>value_%1_long</td>").arg(c);
+    }
+    html += QStringLiteral("</tr></tbody></table><p>5 rows x 25 columns</p></div>");
+
+    QJsonObject out{
+        {QStringLiteral("output_type"), QStringLiteral("execute_result")},
+        {QStringLiteral("execution_count"), 1},
+        {QStringLiteral("data"), QJsonObject{{QStringLiteral("text/html"), html}}},
+    };
+    QJsonObject cell{
+        {QStringLiteral("cell_type"), QStringLiteral("code")},
+        {QStringLiteral("execution_count"), 1},
+        {QStringLiteral("metadata"), QJsonObject()},
+        {QStringLiteral("source"), QStringLiteral("df.head()")},
+        {QStringLiteral("outputs"), QJsonArray{out}},
+    };
+    QJsonObject root{
+        {QStringLiteral("nbformat"), 4},
+        {QStringLiteral("nbformat_minor"), 5},
+        {QStringLiteral("cells"), QJsonArray{cell}},
+    };
+
+    auto *ed = KTextEditor::Editor::instance();
+    auto *doc = ed->createDocument(nullptr);
+    doc->setText(QString::fromUtf8(QJsonDocument(root).toJson()));
+
+    NotebookWidget widget(doc, m_repo);
+    widget.resize(700, 600);
+    widget.show();
+    QCoreApplication::processEvents();
+    QCoreApplication::processEvents();
+
+    auto *tb = widget.findChild<QTextBrowser *>();
+    QVERIFY(tb != nullptr);
+    QVERIFY(tb->horizontalScrollBar()->maximum() > 0);
+    QCOMPARE(tb->verticalScrollBar()->value(), 0);
+    QCOMPARE(tb->verticalScrollBar()->maximum(), 0);
+    QVERIFY(tb->viewport()->height() >= tb->document()->size().height());
+
+    delete doc;
 }
 
 QTEST_MAIN(TestNotebookRenderer)
