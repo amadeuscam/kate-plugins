@@ -128,7 +128,12 @@ QString ansiToHtml(const QString &raw, const QColor &defaultFg, bool isDark)
         }
         QString escaped = chunk.toHtmlEscaped();
         escaped.replace(QLatin1Char('\n'), QStringLiteral("<br/>"));
-        escaped.replace(QLatin1Char(' '), QStringLiteral("&nbsp;"));
+        // Preserve alignment on runs of spaces while keeping single spaces breakable for wrapping
+        escaped.replace(QStringLiteral("  "), QStringLiteral(" &nbsp;"));
+        if (escaped.startsWith(QLatin1Char(' '))) {
+            escaped.replace(0, 1, QStringLiteral("&nbsp;"));
+        }
+        escaped.replace(QStringLiteral("<br/> "), QStringLiteral("<br/>&nbsp;"));
         QString style = QStringLiteral("color:%1;").arg(curFg.name(QColor::HexRgb));
         if (curBold) {
             style.append(QStringLiteral("font-weight:bold;"));
@@ -226,6 +231,7 @@ public:
         setFrameShape(QFrame::NoFrame);
         setOpenLinks(false);
         setOpenExternalLinks(false);
+        setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
         setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -989,15 +995,31 @@ void CellCardWidget::rebuildOutputs()
 
     auto makeOutputBox = [this](const QColor &accentColor, const QColor &bgColor) {
         auto *box = new QFrame(m_outputContainer);
+        box->setObjectName(QStringLiteral("OutputBox"));
         box->setFrameShape(QFrame::NoFrame);
         box->setStyleSheet(
-            QStringLiteral("QFrame { background-color: %1; border: none; border-left: 3px solid %2; border-radius: 0px; }")
+            QStringLiteral("QFrame#OutputBox { background-color: %1; border: none; border-left: 3px solid %2; border-radius: 0px; }")
                 .arg(bgColor == Qt::transparent ? QStringLiteral("transparent") : bgColor.name(QColor::HexRgb),
                      accentColor.name(QColor::HexRgb)));
         auto *l = new QVBoxLayout(box);
         l->setContentsMargins(10, 6, 8, 6);
         l->setSpacing(4);
         return box;
+    };
+
+    auto makeOutputTextBrowser = [&outMono](QWidget *parent, const QString &html) {
+        auto *tb = new AutoSizedTextBrowser(parent);
+        tb->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        tb->document()->setDefaultFont(outMono);
+        tb->document()->setDocumentMargin(2.0);
+        tb->setHtml(html);
+        tb->syncHeight();
+        QObject::connect(tb, &QTextBrowser::anchorClicked, tb, [](const QUrl &url) {
+            if (url.isValid() && !url.scheme().isEmpty()) {
+                QDesktopServices::openUrl(url);
+            }
+        });
+        return tb;
     };
 
     for (const QJsonValue &ov : m_outputs) {
@@ -1009,13 +1031,8 @@ void CellCardWidget::rebuildOutputs()
             const QString raw = joinJsonStr(outObj.value(QStringLiteral("text")));
             auto *box = makeOutputBox(isErr ? m_pal.errorForeground : m_pal.borderColor,
                                       isErr ? m_pal.stderrBackground : Qt::transparent);
-            auto *lbl = new QLabel(box);
-            lbl->setTextFormat(Qt::RichText);
-            lbl->setText(ansiToHtml(raw, isErr ? m_pal.stderrForeground : m_pal.foreground, m_pal.isDark));
-            lbl->setFont(outMono);
-            lbl->setWordWrap(true);
-            lbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            box->layout()->addWidget(lbl);
+            box->layout()->addWidget(
+                makeOutputTextBrowser(box, ansiToHtml(raw, isErr ? m_pal.stderrForeground : m_pal.foreground, m_pal.isDark)));
             m_outputLayout->addWidget(box);
         } else if (outType == QStringLiteral("error")) {
             const QString ename = outObj.value(QStringLiteral("ename")).toString();
@@ -1026,13 +1043,8 @@ void CellCardWidget::rebuildOutputs()
                 full.append(QLatin1Char('\n') + tb);
             }
             auto *box = makeOutputBox(m_pal.errorForeground, m_pal.errorBackground);
-            auto *lbl = new QLabel(box);
-            lbl->setTextFormat(Qt::RichText);
-            lbl->setText(ansiToHtml(full, m_pal.errorForeground, m_pal.isDark));
-            lbl->setFont(outMono);
-            lbl->setWordWrap(true);
-            lbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            box->layout()->addWidget(lbl);
+            box->layout()->addWidget(
+                makeOutputTextBrowser(box, ansiToHtml(full, m_pal.errorForeground, m_pal.isDark)));
             m_outputLayout->addWidget(box);
         } else if (outType == QStringLiteral("execute_result") || outType == QStringLiteral("display_data")) {
             const QJsonObject data = outObj.value(QStringLiteral("data")).toObject();
@@ -1094,13 +1106,8 @@ void CellCardWidget::rebuildOutputs()
 
             if (!rendered && data.contains(QStringLiteral("text/plain"))) {
                 const QString plain = joinJsonStr(data.value(QStringLiteral("text/plain")));
-                auto *lbl = new QLabel(box);
-                lbl->setTextFormat(Qt::RichText);
-                lbl->setText(ansiToHtml(plain, m_pal.foreground, m_pal.isDark));
-                lbl->setFont(outMono);
-                lbl->setWordWrap(true);
-                lbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
-                box->layout()->addWidget(lbl);
+                box->layout()->addWidget(
+                    makeOutputTextBrowser(box, ansiToHtml(plain, m_pal.foreground, m_pal.isDark)));
                 rendered = true;
             }
 
@@ -1316,7 +1323,8 @@ void NotebookWidget::updateThemeStyles()
     setAutoFillBackground(true);
 
     m_scrollArea->setStyleSheet(QStringLiteral("QScrollArea { background-color: %1; border: none; }").arg(m_pal.background.name(QColor::HexRgb)));
-    m_cellsHost->setStyleSheet(QStringLiteral("background-color: %1;").arg(m_pal.background.name(QColor::HexRgb)));
+    m_cellsHost->setObjectName(QStringLiteral("CellsHost"));
+    m_cellsHost->setStyleSheet(QStringLiteral("QWidget#CellsHost { background-color: %1; }").arg(m_pal.background.name(QColor::HexRgb)));
 
     if (m_errorBanner) {
         m_errorBanner->setStyleSheet(
