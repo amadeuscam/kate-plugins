@@ -42,6 +42,8 @@ private Q_SLOTS:
     void wideHtmlTableDoesNotClipBottomLine();
     void smartPythonIndentAndPairsWork();
     void lspProvidesDiagnosticsAndCompletions();
+    void formatsPythonCellsCleanly();
+    void savesLocalNotebookWithoutDialog();
 
 private:
     KSyntaxHighlighting::Repository m_repo;
@@ -479,6 +481,71 @@ void TestNotebookRenderer::lspProvidesDiagnosticsAndCompletions()
     }
     const auto diags = diagSpy.last().at(0).value<QList<LspDiagnostic>>();
     QVERIFY(!diags.isEmpty());
+}
+
+void TestNotebookRenderer::formatsPythonCellsCleanly()
+{
+    NotebookKernel kernel;
+    if (kernel.pythonExecutable().isEmpty()) {
+        QSKIP("Python 3 not available");
+    }
+    kernel.warmUp();
+    QSignalSpy readySpy(&kernel, &NotebookKernel::kernelStateChanged);
+    QVERIFY(readySpy.wait(5000));
+
+    QSignalSpy fmtSpy(&kernel, &NotebookKernel::formatReady);
+    const QString messy = QStringLiteral(
+        "from typing import Dict,TypedDict\n"
+        "def thrid_node(state:AgentState)-> AgentState:\n"
+        "    state[\"final\"]+=  f\"You are {state['age']} years old!\"\n"
+        "    graph.add_edge(\"first_node\",\"second_node\")\n"
+        "    return state");
+    kernel.requestFormat(0, messy);
+    QVERIFY(fmtSpy.wait(5000));
+    QCOMPARE(fmtSpy.count(), 1);
+    const QString out = fmtSpy.at(0).at(1).toString();
+    QVERIFY(out.contains(QStringLiteral("from typing import Dict, TypedDict")));
+    QVERIFY(out.contains(QStringLiteral("def thrid_node(state: AgentState) -> AgentState:")));
+    QVERIFY(out.contains(QStringLiteral("state[\"final\"] += f\"You are {state['age']} years old!\"")));
+    QVERIFY(out.contains(QStringLiteral("graph.add_edge(\"first_node\", \"second_node\")")));
+}
+
+void TestNotebookRenderer::savesLocalNotebookWithoutDialog()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString path = tmpDir.filePath(QStringLiteral("sample.ipynb"));
+    {
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[{\"cell_type\":\"code\",\"execution_count\":null,\"metadata\":{},\"outputs\":[],\"source\":[\"x = 1\"]}]}");
+    }
+
+    auto *ed = KTextEditor::Editor::instance();
+    auto *doc = ed->createDocument(nullptr);
+    QVERIFY(doc->openUrl(QUrl::fromLocalFile(path)));
+
+    NotebookWidget widget(doc, m_repo);
+    widget.show();
+    QCoreApplication::processEvents();
+
+    auto *editor = widget.findChild<CellCodeEditor *>();
+    QVERIFY(editor != nullptr);
+    editor->setFocus();
+    QTest::keyClick(editor, Qt::Key_Return);
+    QTest::keyClicks(editor, QStringLiteral("y = 2"));
+    QTest::qWait(160);
+    QVERIFY(doc->isModified());
+
+    QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+    QCoreApplication::processEvents();
+    QVERIFY(!doc->isModified());
+
+    QFile saved(path);
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    QVERIFY(saved.readAll().contains("y = 2"));
+
+    delete doc;
 }
 
 QTEST_MAIN(TestNotebookRenderer)

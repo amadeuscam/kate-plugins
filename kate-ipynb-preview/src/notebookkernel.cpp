@@ -375,6 +375,195 @@ def _complete_ipykernel(expr, all_code):
     except Exception:
         return _complete_builtin(expr, all_code)
 
+def _format_python_builtin(code):
+    import tokenize
+    if not code.strip():
+        return code
+    lines = code.replace("\r\n", "\n").splitlines()
+    code_norm = "\n".join(l.rstrip() for l in lines)
+    if code.endswith("\n"):
+        code_norm += "\n"
+    try:
+        ast.parse(code_norm)
+    except SyntaxError:
+        return code_norm
+
+    fstring_start_tok = getattr(tokenize, "FSTRING_START", None)
+    fstring_end_tok = getattr(tokenize, "FSTRING_END", None)
+    raw_lines = code_norm.splitlines(keepends=True)
+
+    def slice_src(start, end):
+        sr, sc = start
+        er, ec = end
+        if sr == er:
+            return raw_lines[sr - 1][sc:ec]
+        parts = [raw_lines[sr - 1][sc:]]
+        for r in range(sr + 1, er):
+            parts.append(raw_lines[r - 1])
+        parts.append(raw_lines[er - 1][:ec])
+        return "".join(parts)
+
+    tokens = list(tokenize.generate_tokens(io.StringIO(code_norm).readline))
+    buf = []
+    cur_row = 1
+    cur_col = 0
+    depth = 0
+    prev_meaningful = None
+    fstring_depth = 0
+    fstring_start_pos = None
+
+    BIN_OPS = {
+        "+=", "-=", "*=", "/=", "//=", "%=", "**=", "&=", "|=", "^=", ">>=", "<<=", ":=",
+        "==", "!=", "<=", ">=", "<", ">", "+", "-", "*", "/", "//", "%", "**", "&", "|", "^", "@"
+    }
+
+    for tok in tokens:
+        ttype, tstr, (srow, scol), (erow, ecol), _ = tok
+        if ttype in (tokenize.ENCODING, tokenize.ENDMARKER):
+            continue
+
+        if fstring_start_tok is not None and ttype == fstring_start_tok:
+            if fstring_depth == 0:
+                if srow > cur_row:
+                    buf.append("\n" * (srow - cur_row))
+                    cur_row = srow
+                    cur_col = 0
+                    prev_meaningful = None
+                if prev_meaningful is None:
+                    buf.append(" " * scol)
+                elif prev_meaningful[1] not in ("(", "[", "{", ".") and prev_meaningful[1] != ",":
+                    if prev_meaningful[1] in BIN_OPS or prev_meaningful[1] in ("=", ":", "->") or prev_meaningful[0] == tokenize.NAME:
+                        if prev_meaningful[1] != "=" or depth == 0:
+                            buf.append(" ")
+                elif prev_meaningful[1] == ",":
+                    buf.append(" ")
+                fstring_start_pos = (srow, scol)
+            fstring_depth += 1
+            continue
+
+        if fstring_depth > 0:
+            if fstring_end_tok is not None and ttype == fstring_end_tok:
+                fstring_depth -= 1
+                if fstring_depth == 0:
+                    raw_fstr = slice_src(fstring_start_pos, (erow, ecol))
+                    buf.append(raw_fstr)
+                    cur_row = erow
+                    cur_col = ecol
+                    prev_meaningful = (tokenize.STRING, raw_fstr, fstring_start_pos[0], fstring_start_pos[1])
+            continue
+
+        if ttype in (tokenize.NL, tokenize.NEWLINE):
+            buf.append("\n")
+            cur_row += 1
+            cur_col = 0
+            prev_meaningful = None
+            continue
+        if ttype in (tokenize.INDENT, tokenize.DEDENT):
+            continue
+
+        if srow > cur_row:
+            buf.append("\n" * (srow - cur_row))
+            cur_row = srow
+            cur_col = 0
+            prev_meaningful = None
+
+        if prev_meaningful is None:
+            buf.append(" " * scol)
+        else:
+            ptype, pstr, _, _ = prev_meaningful
+            need_space = False
+            no_space = False
+
+            if pstr in ("(", "[", "{", ".", "@") or tstr in (")", "]", "}", ",", ".", ";"):
+                no_space = True
+            elif tstr in ("(", "[") and pstr not in ("return", "yield", "if", "elif", "while", "assert", "not", "and", "or", "in", "is", "=", "->", ":", ",") and pstr not in BIN_OPS:
+                no_space = True
+            elif ttype == tokenize.COMMENT:
+                spaces = max(2, scol - cur_col)
+                buf.append(" " * spaces)
+                no_space = True
+            elif tstr == ":":
+                no_space = True
+            elif pstr == ":":
+                need_space = not (depth > 0 and ptype == tokenize.OP and tstr in ("]", ","))
+                if depth > 0 and (ttype == tokenize.NUMBER or pstr == ":"):
+                    need_space = (scol > cur_col) or (ttype != tokenize.NUMBER)
+                if depth > 0 and prev_meaningful is not None:
+                    need_space = (scol > cur_col) if tstr in ("-", "1", "0") else True
+            elif tstr == "->" or pstr == "->":
+                need_space = True
+            elif pstr == ",":
+                need_space = True
+            elif tstr == "=" or pstr == "=":
+                if depth > 0 and (tstr == "=" and ptype == tokenize.NAME or pstr == "="):
+                    no_space = True
+                else:
+                    need_space = True
+            elif tstr in BIN_OPS or pstr in BIN_OPS:
+                if tstr in ("+", "-", "*", "**") and ptype == tokenize.OP and pstr in ("(", "[", "{", ",", ":", "=", "->", "return", "yield") or (pstr in ("+", "-") and ttype in (tokenize.NUMBER, tokenize.NAME) and scol == cur_col):
+                    no_space = True
+                else:
+                    need_space = True
+            elif ptype in (tokenize.NAME, tokenize.NUMBER, tokenize.STRING) and ttype in (tokenize.NAME, tokenize.NUMBER, tokenize.STRING):
+                need_space = True
+
+            if not no_space and need_space:
+                buf.append(" ")
+            elif not no_space and not need_space:
+                if scol > cur_col:
+                    buf.append(" ")
+
+        buf.append(tstr)
+        cur_row = erow
+        cur_col = ecol
+        if ttype != tokenize.COMMENT:
+            prev_meaningful = (ttype, tstr, srow, scol)
+            if tstr in ("(", "[", "{"):
+                depth += 1
+            elif tstr in (")", "]", "}") and depth > 0:
+                depth -= 1
+
+    out = "".join(buf)
+    final_lines = []
+    blank_run = 0
+    for ln in out.splitlines():
+        if not ln.strip():
+            blank_run += 1
+            if blank_run <= 2:
+                final_lines.append("")
+        else:
+            blank_run = 0
+            final_lines.append(ln.rstrip())
+    res = "\n".join(final_lines)
+    if code.endswith("\n") and not res.endswith("\n"):
+        res += "\n"
+    try:
+        ast.parse(res)
+        return res
+    except SyntaxError:
+        return code_norm
+
+def _format_python(code):
+    import shutil
+    env_bin = os.path.dirname(sys.executable)
+    for cmd_name, args in (
+        ("ruff", ["format", "--stdin-filename", "cell.py", "-"]),
+        ("black", ["-q", "-"]),
+        ("autopep8", ["-"]),
+    ):
+        exe = os.path.join(env_bin, cmd_name)
+        if not os.path.isfile(exe):
+            exe = shutil.which(cmd_name) or ""
+        if exe:
+            try:
+                p = subprocess.run([exe] + args, input=code, capture_output=True, text=True, timeout=5)
+                if p.returncode == 0 and p.stdout:
+                    return p.stdout.rstrip("\n") if not code.endswith("\n") else p.stdout
+            except Exception:
+                pass
+    res = _format_python_builtin(code)
+    return res.rstrip("\n") if not code.endswith("\n") else res
+
 _send({
     "type": "ready",
     "python": ".".join(map(str, sys.version_info[:3])),
@@ -404,6 +593,12 @@ while True:
         all_code = req.get("all_code", "")
         items = _complete_ipykernel(expr, all_code) if _USE_IPYKERNEL else _complete_builtin(expr, all_code)
         _send({"type": "completions", "id": req_id, "items": items})
+        continue
+    if rtype == "format":
+        req_id = req.get("id")
+        cell_idx = req.get("cell", -1)
+        code = req.get("code", "")
+        _send({"type": "formatted", "id": req_id, "cell": cell_idx, "code": _format_python(code)})
         continue
     if rtype == "execute":
         req_id = req.get("id")
@@ -570,6 +765,21 @@ void NotebookKernel::requestCompletions(int cellIndex, const QString &expr, cons
     m_process->write(QJsonDocument(req).toJson(QJsonDocument::Compact) + '\n');
 }
 
+void NotebookKernel::requestFormat(int cellIndex, const QString &code)
+{
+    ensureStarted();
+    if (!m_ready || !isRunning()) {
+        return;
+    }
+    const int reqId = m_nextRequestId++;
+    QJsonObject req;
+    req.insert(QStringLiteral("type"), QStringLiteral("format"));
+    req.insert(QStringLiteral("id"), reqId);
+    req.insert(QStringLiteral("cell"), cellIndex);
+    req.insert(QStringLiteral("code"), code);
+    m_process->write(QJsonDocument(req).toJson(QJsonDocument::Compact) + '\n');
+}
+
 void NotebookKernel::dispatchNext()
 {
     if (!m_ready || m_busy || m_queue.isEmpty() || !isRunning()) {
@@ -631,6 +841,10 @@ void NotebookKernel::onReadyReadStdout()
                 items.append(v.toString());
             }
             Q_EMIT completionsReady(m_activeCompleteCell, m_activeCompleteExpr, items);
+        } else if (type == QStringLiteral("formatted")) {
+            const int cellIdx = obj.value(QStringLiteral("cell")).toInt(-1);
+            const QString formattedCode = obj.value(QStringLiteral("code")).toString();
+            Q_EMIT formatReady(cellIdx, formattedCode);
         } else if (type == QStringLiteral("result")) {
             const int id = obj.value(QStringLiteral("id")).toInt(-1);
             if (id != m_activeRequestId) {

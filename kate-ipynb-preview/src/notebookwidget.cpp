@@ -547,6 +547,13 @@ void CellCodeEditor::showHoverTooltip(const QPoint &globalPos, const QString &te
 
 bool CellCodeEditor::event(QEvent *event)
 {
+    if (event->type() == QEvent::ShortcutOverride) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if (ke->matches(QKeySequence::Save)) {
+            ke->accept();
+            return true;
+        }
+    }
     if (event->type() == QEvent::ToolTip) {
         auto *he = static_cast<QHelpEvent *>(event);
         const QTextCursor tc = cursorForPosition(he->pos());
@@ -811,6 +818,17 @@ void CellCodeEditor::keyPressEvent(QKeyEvent *event)
         return;
     }
 
+    if (event->matches(QKeySequence::Save)) {
+        Q_EMIT saveRequested();
+        return;
+    }
+
+    if (m_smartPython && ((event->key() == Qt::Key_F && (event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) == (Qt::ControlModifier | Qt::ShiftModifier))
+                          || (event->key() == Qt::Key_L && (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) == (Qt::ControlModifier | Qt::AltModifier)))) {
+        Q_EMIT formatRequested();
+        return;
+    }
+
     if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
         && (event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier))) {
         const bool advance = (event->modifiers() & Qt::ShiftModifier);
@@ -1020,6 +1038,15 @@ CellCardWidget::CellCardWidget(int index,
 
     auto *upBtn = makeMiniBtn(QStringLiteral("go-up"), QStringLiteral("↑"), i18n("Move cell up"));
     auto *downBtn = makeMiniBtn(QStringLiteral("go-down"), QStringLiteral("↓"), i18n("Move cell down"));
+    QToolButton *formatBtn = nullptr;
+    if (m_cellType == QStringLiteral("code")) {
+        formatBtn = makeMiniBtn(QStringLiteral("format-text-code"), QStringLiteral("Fmt"), i18n("Format Python cell (Ctrl+Shift+F)"));
+        if (formatBtn->icon().isNull()) {
+            formatBtn->setText(QStringLiteral("Fmt"));
+        }
+        formatBtn->setFixedWidth(28);
+        connect(formatBtn, &QToolButton::clicked, this, [this]() { Q_EMIT formatRequested(m_index); });
+    }
     auto *addCodeBtn = makeMiniBtn(QStringLiteral("list-add"), QStringLiteral("+"), i18n("Add code cell below"));
     auto *addMdBtn = new QToolButton(m_actionsBar);
     addMdBtn->setText(QStringLiteral("+MD"));
@@ -1035,6 +1062,9 @@ CellCardWidget::CellCardWidget(int index,
     connect(addMdBtn, &QToolButton::clicked, this, [this]() { Q_EMIT addBelowRequested(m_index, QStringLiteral("markdown")); });
     connect(delBtn, &QToolButton::clicked, this, [this]() { Q_EMIT deleteRequested(m_index); });
 
+    if (formatBtn) {
+        actLayout->addWidget(formatBtn);
+    }
     actLayout->addWidget(upBtn);
     actLayout->addWidget(downBtn);
     actLayout->addWidget(addCodeBtn);
@@ -1064,6 +1094,10 @@ CellCardWidget::CellCardWidget(int index,
         connect(m_editor, &CellCodeEditor::hoverRequested, this, [this](int line, int col, const QPoint &globalPos) {
             Q_EMIT hoverRequested(m_index, line, col, globalPos);
         });
+        connect(m_editor, &CellCodeEditor::formatRequested, this, [this]() {
+            Q_EMIT formatRequested(m_index);
+        });
+        connect(m_editor, &CellCodeEditor::saveRequested, this, &CellCardWidget::saveRequested);
         m_editor->setAutocompleteEnabled(m_cellType == QStringLiteral("code"));
         m_editor->setSmartPythonEnabled(m_cellType == QStringLiteral("code"));
         connect(m_editor, &QPlainTextEdit::textChanged, this, [this]() {
@@ -1104,6 +1138,7 @@ CellCardWidget::CellCardWidget(int index,
         m_editor->hide();
 
         connect(m_editor, &CellCodeEditor::focusEntered, this, [this]() { Q_EMIT activated(m_index); });
+        connect(m_editor, &CellCodeEditor::saveRequested, this, &CellCardWidget::saveRequested);
         connect(m_editor, &CellCodeEditor::runRequested, this, [this](bool advance) {
             exitMarkdownEditMode();
             if (advance) {
@@ -1150,6 +1185,26 @@ void CellCardWidget::showHoverTooltip(const QPoint &globalPos, const QString &te
 {
     if (m_editor) {
         m_editor->showHoverTooltip(globalPos, text);
+    }
+}
+
+void CellCardWidget::applyFormattedSource(const QString &formatted)
+{
+    if (!m_editor || formatted == m_editor->toPlainText()) {
+        return;
+    }
+    const QTextCursor oldTc = m_editor->textCursor();
+    const int oldBlock = oldTc.blockNumber();
+    const int oldCol = oldTc.positionInBlock();
+
+    m_editor->setPlainText(formatted);
+
+    const int targetBlock = qBound(0, oldBlock, m_editor->document()->blockCount() - 1);
+    const QTextBlock blk = m_editor->document()->findBlockByNumber(targetBlock);
+    if (blk.isValid()) {
+        QTextCursor newTc(blk);
+        newTc.setPosition(blk.position() + qBound(0, oldCol, blk.text().size()));
+        m_editor->setTextCursor(newTc);
     }
 }
 
@@ -1715,16 +1770,17 @@ NotebookWidget::NotebookWidget(KTextEditor::Document *doc,
     connect(&m_lspSyncTimer, &QTimer::timeout, this, &NotebookWidget::syncLspDocument);
 
     auto *saveShortcut = new QShortcut(QKeySequence::Save, this);
-    connect(saveShortcut, &QShortcut::activated, this, [this]() {
-        syncDocumentFromCells();
-        if (m_doc) {
-            m_doc->documentSave();
-        }
-    });
+    saveShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(saveShortcut, &QShortcut::activated, this, &NotebookWidget::saveNotebook);
 
     connect(m_kernel, &NotebookKernel::kernelStateChanged, this, &NotebookWidget::onKernelStateChanged);
     connect(m_kernel, &NotebookKernel::cellStarted, this, &NotebookWidget::onCellStarted);
     connect(m_kernel, &NotebookKernel::cellFinished, this, &NotebookWidget::onCellFinished);
+    connect(m_kernel, &NotebookKernel::formatReady, this, [this](int cellIdx, const QString &formatted) {
+        if (cellIdx >= 0 && cellIdx < m_cellCards.size()) {
+            m_cellCards.at(cellIdx)->applyFormattedSource(formatted);
+        }
+    });
     connect(m_kernel, &NotebookKernel::completionsReady, this, [this](int cellIdx, const QString &expr, const QStringList &items) {
         if (cellIdx < 0 || cellIdx >= m_cellCards.size()) {
             return;
@@ -1836,12 +1892,14 @@ void NotebookWidget::buildToolbar()
         return b;
     };
 
+    m_saveBtn = makeBtn(QStringLiteral("document-save"), i18n("Save"), i18n("Save notebook (Ctrl+S)"));
     auto *addCodeBtn = makeBtn(QStringLiteral("list-add"), i18n("+ Code"), i18n("Add Python code cell"));
     auto *addMdBtn = makeBtn(QStringLiteral("list-add"), i18n("+ Markdown"), i18n("Add Markdown cell"));
     m_runAllBtn = makeBtn(QStringLiteral("media-playback-start"), i18n("Run All"), i18n("Run all code cells"));
     m_interruptBtn = makeBtn(QStringLiteral("media-playback-stop"), i18n("Stop"), i18n("Interrupt running execution"));
     m_interruptBtn->setEnabled(false);
     auto *restartBtn = makeBtn(QStringLiteral("system-reboot"), i18n("Restart"), i18n("Restart kernel"));
+    auto *formatAllBtn = makeBtn(QStringLiteral("format-text-code"), i18n("Format"), i18n("Format all Python code cells (Ctrl+Shift+F in cell)"));
     auto *clearBtn = makeBtn(QStringLiteral("edit-clear"), i18n("Clear Outputs"), i18n("Clear all cell outputs"));
     m_pythonBtn = makeBtn(QStringLiteral("applications-development"), i18n("Python"), i18n("Select Python / virtualenv"));
 
@@ -1852,6 +1910,7 @@ void NotebookWidget::buildToolbar()
 
     m_statusLabel = new QLabel(m_toolbar);
 
+    connect(m_saveBtn, &QPushButton::clicked, this, &NotebookWidget::saveNotebook);
     connect(addCodeBtn, &QPushButton::clicked, this, [this]() { onAddCell(m_activeCellIndex, QStringLiteral("code")); });
     connect(addMdBtn, &QPushButton::clicked, this, [this]() { onAddCell(m_activeCellIndex, QStringLiteral("markdown")); });
     connect(m_runAllBtn, &QPushButton::clicked, this, &NotebookWidget::onRunAll);
@@ -1862,6 +1921,7 @@ void NotebookWidget::buildToolbar()
             c->setRunning(false);
         }
     });
+    connect(formatAllBtn, &QPushButton::clicked, this, &NotebookWidget::onFormatAll);
     connect(clearBtn, &QPushButton::clicked, this, &NotebookWidget::onClearOutputs);
     connect(m_pythonBtn, &QPushButton::clicked, this, &NotebookWidget::onSelectPython);
     connect(zoomOutBtn, &QPushButton::clicked, this, [this]() {
@@ -1875,11 +1935,13 @@ void NotebookWidget::buildToolbar()
     connect(exportBtn, &QPushButton::clicked, this, &NotebookWidget::onExportHtml);
     connect(jsonBtn, &QPushButton::clicked, this, &NotebookWidget::viewJsonRequested);
 
+    tb->addWidget(m_saveBtn);
     tb->addWidget(addCodeBtn);
     tb->addWidget(addMdBtn);
     tb->addWidget(m_runAllBtn);
     tb->addWidget(m_interruptBtn);
     tb->addWidget(restartBtn);
+    tb->addWidget(formatAllBtn);
     tb->addWidget(clearBtn);
     tb->addWidget(m_pythonBtn);
     tb->addStretch(1);
@@ -1945,6 +2007,9 @@ void NotebookWidget::updateStatusLabel()
     }
     const QString docName = m_doc->documentName().isEmpty() ? QStringLiteral("Notebook.ipynb") : m_doc->documentName();
     setWindowTitle(m_doc->isModified() ? QString(docName + QStringLiteral(" *")) : docName);
+    if (m_saveBtn) {
+        m_saveBtn->setText(m_doc->isModified() ? i18n("Save *") : i18n("Save"));
+    }
 
     if (m_pythonBtn) {
         const QString pyName = QFileInfo(m_kernel->pythonExecutable()).fileName();
@@ -2093,6 +2158,8 @@ void NotebookWidget::rebuildCells()
                 }
             }
         });
+        connect(card, &CellCardWidget::formatRequested, this, &NotebookWidget::onFormatCell);
+        connect(card, &CellCardWidget::saveRequested, this, &NotebookWidget::saveNotebook);
 
         m_cellsLayout->addWidget(card);
         m_cellCards.append(card);
@@ -2194,6 +2261,59 @@ void NotebookWidget::syncDocumentFromCells()
     m_lastSyncedText = serialized;
     m_doc->setText(serialized);
     m_updatingDoc = false;
+}
+
+bool NotebookWidget::event(QEvent *event)
+{
+    if (event->type() == QEvent::ShortcutOverride) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if (ke->matches(QKeySequence::Save)) {
+            ke->accept();
+            return true;
+        }
+    } else if (event->type() == QEvent::KeyPress) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if (ke->matches(QKeySequence::Save)) {
+            saveNotebook();
+            return true;
+        }
+    }
+    return QWidget::event(event);
+}
+
+void NotebookWidget::saveNotebook()
+{
+    syncDocumentFromCells();
+    if (!m_doc) {
+        return;
+    }
+    if (m_doc->url().isLocalFile() && !m_doc->url().toLocalFile().isEmpty()) {
+        if (m_doc->isModified()) {
+            m_doc->save();
+        }
+    } else {
+        m_doc->documentSave();
+    }
+    updateStatusLabel();
+}
+
+void NotebookWidget::onFormatCell(int index)
+{
+    if (index < 0 || index >= m_cellCards.size()) {
+        return;
+    }
+    if (m_cellCards.at(index)->cellType() == QStringLiteral("code")) {
+        m_kernel->requestFormat(index, m_cellCards.at(index)->source());
+    }
+}
+
+void NotebookWidget::onFormatAll()
+{
+    for (int i = 0; i < m_cellCards.size(); ++i) {
+        if (m_cellCards.at(i)->cellType() == QStringLiteral("code")) {
+            m_kernel->requestFormat(i, m_cellCards.at(i)->source());
+        }
+    }
 }
 
 void NotebookWidget::setActiveCell(int index)
@@ -2357,6 +2477,13 @@ void NotebookWidget::onSelectPython()
     }
     m_customPythonChosen = true;
     m_kernel->setPythonExecutable(chosen);
+    if (m_lsp && m_doc) {
+        const QString workDir = m_kernel->workingDirectory();
+        const QString docUri = m_doc->url().isLocalFile()
+            ? QUrl::fromLocalFile(workDir + QStringLiteral("/._kate_") + QFileInfo(m_doc->url().toLocalFile()).completeBaseName() + QStringLiteral(".py")).toString()
+            : QUrl::fromLocalFile(QDir::tempPath() + QStringLiteral("/._kate_notebook_%1.py").arg(reinterpret_cast<quintptr>(this))).toString();
+        m_lsp->configure(workDir, docUri, chosen);
+    }
     updateStatusLabel();
 }
 

@@ -60,6 +60,8 @@ Q_SIGNALS:
     void focusEntered();
     void completionRequested(const QString &expr, int line, int column);
     void hoverRequested(int line, int column, const QPoint &globalPos);
+    void formatRequested();
+    void saveRequested();
 
 protected:
     bool event(QEvent *event) override;
@@ -127,6 +129,7 @@ public:
     void showCompletions(const QString &expr, const QStringList &items);
     void setDiagnostics(const QList<LspDiagnostic> &diagnostics);
     void showHoverTooltip(const QPoint &globalPos, const QString &text);
+    void applyFormattedSource(const QString &formatted);
     int lineCount() const;
 
 Q_SIGNALS:
@@ -138,6 +141,8 @@ Q_SIGNALS:
     void addBelowRequested(int index, const QString &cellType);
     void completionRequested(int index, const QString &expr, int line, int column);
     void hoverRequested(int index, int line, int column, const QPoint &globalPos);
+    void formatRequested(int index);
+    void saveRequested();
 
 protected:
     void mousePressEvent(QMouseEvent *event) override;
@@ -209,14 +214,20 @@ public:
 Q_SIGNALS:
     void viewJsonRequested();
 
+protected:
+    bool event(QEvent *event) override;
+
 private:
     void buildToolbar();
     void rebuildCells();
     void syncDocumentFromCells();
+    void saveNotebook();
     void setActiveCell(int index);
 
     void onRunAll();
     void onRunCell(int index, bool advanceNext);
+    void onFormatAll();
+    void onFormatCell(int index);
     void onAddCell(int afterIndex, const QString &cellType);
     void onMoveCell(int index, int delta);
     void onDeleteCell(int index);
@@ -263,6 +274,7 @@ private:
     QHash<int, QElapsedTimer> m_cellTimers;
 
     QWidget *m_toolbar = nullptr;
+    QPushButton *m_saveBtn = nullptr;
     QPushButton *m_runAllBtn = nullptr;
     QPushButton *m_interruptBtn = nullptr;
     QPushButton *m_pythonBtn = nullptr;

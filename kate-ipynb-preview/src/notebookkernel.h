@@ -35,6 +35,7 @@ public:
     void warmUp();
     void enqueueCell(int cellIndex, const QString &code);
     void requestCompletions(int cellIndex, const QString &expr, const QString &allCode);
+    void requestFormat(int cellIndex, const QString &code);
     void interrupt();
     void restart();
     void shutdown();
@@ -44,6 +45,7 @@ Q_SIGNALS:
     void cellStarted(int cellIndex);
     void cellFinished(int cellIndex, int executionCount, const QJsonArray &outputs, bool hadError);
     void completionsReady(int cellIndex, const QString &expr, const QStringList &items);
+    void formatReady(int cellIndex, const QString &formattedCode);
     void kernelError(const QString &message);
 
 private:
