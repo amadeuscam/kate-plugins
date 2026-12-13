@@ -2,35 +2,31 @@
     "custom-styles": {
         "Markdown": {
             "Blockquote": {
-                "italic": true,
-                "text-color": "#9EFFFF"
+                "text-color": "#9effff"
             },
             "Code": {
-                "background-color": "#15232D",
-                "text-color": "#9EFFFF"
+                "background-color": "#15232d",
+                "text-color": "#9effff"
             },
             "Code Block": {
                 "background-color": "#15232D",
                 "text-color": "#9EFFFF"
             },
             "Emphasis Text": {
-                "italic": true,
-                "text-color": "#9EFFFF"
+                "text-color": "#9effff"
             },
             "Header": {
                 "bold": true,
                 "text-color": "#FFC600"
             },
             "Link": {
-                "text-color": "#9EFFFF",
-                "underline": true
+                "text-color": "#9effff"
             },
             "List": {
-                "text-color": "#FFC600"
+                "text-color": "#ffc600"
             },
             "Strong Text": {
-                "bold": true,
-                "text-color": "#9EFFFF"
+                "text-color": "#9effff"
             }
         }
     },

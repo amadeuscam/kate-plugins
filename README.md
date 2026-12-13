@@ -5,12 +5,15 @@ A collection of native **Qt 6 / KDE Frameworks 6** plugins and themes for the **
 ## Included
 
 ### 1. `kate-ipynb-preview` — Interactive Jupyter Notebook Editor & Runner
-- Opens `.ipynb` files directly in a **VS Code-style visual notebook tab** (with `{ } JSON` toggle when you want to inspect the raw JSON).
-- **Live Python execution** via a persistent Python kernel worker:
+- Opens `.ipynb` files directly in a **VS Code-style visual notebook tab** (automatically hiding the underlying raw JSON tab, with `{ } JSON` toggle and `*` unsaved indicator).
+- **Live Python execution** via hybrid kernel worker:
+  - Uses real **`ipykernel` + `jupyter_client`** automatically when available in your `.venv` / Python environment (supporting IPython `%magics`, `!commands`, Jedi completion, and inline figures).
+  - Seamlessly falls back to a built-in zero-dependency Python runner (`ast` + `exec`/`eval`) when `ipykernel` is not installed.
   - Run individual cells (`▶` / `Ctrl+Enter`), run and advance (`Shift+Enter`), `Run All`, `Stop` (`SIGINT`), `Restart`, `Clear Outputs`.
+  - Visual per-cell execution status & duration badges (`✓ 120ms`, `✗`, `• mod` when edited).
   - Preserves variables across cells, evaluates trailing expressions (`Out[n]:`), captures `stdout`/`stderr` & tracebacks with ANSI color decoding, renders `matplotlib` figures (`PNG`/`JPEG`/`SVG`/`WEBP`), HTML tables (pandas DataFrames), and `%%bash` cells.
   - Auto-detects `.venv` / `venv` next to the notebook or lets you pick any Python interpreter.
-- **Python Autocomplete**: live kernel introspection (`dir()` on active objects/modules like `df.` or `pd.`) + builtins, keywords, and notebook identifiers (`Ctrl+Space` or automatic).
+- **Python Autocomplete**: live `ipykernel`/Jedi or `dir()` introspection on active objects/modules (`df.`, `pd.`) + builtins, keywords, and notebook identifiers (`Ctrl+Space` or automatic).
 - **Theme-aware** (adapts to Cobalt2, Tokyo Night, Breeze Light/Dark, etc.) and supports HTML export.
 
 ### 2. `kate-markdown-preview` — Live Markdown Renderer
