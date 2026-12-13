@@ -20,6 +20,7 @@
 #include <QTextFrame>
 #include <QTextTable>
 #include <QTextTableCell>
+#include <QTextTableCellFormat>
 #include <QTextTableFormat>
 
 namespace KateMarkdown
@@ -200,10 +201,9 @@ void styleTableRecursive(QTextFrame *frame, const RenderPalette &pal)
     for (QTextFrame *child : children) {
         if (auto *table = qobject_cast<QTextTable *>(child)) {
             QTextTableFormat tf = table->format();
-            tf.setBorder(1.0);
-            tf.setBorderBrush(pal.borderColor);
-            tf.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
-            tf.setCellPadding(6.0);
+            tf.setBorder(0.0);
+            tf.setBorderCollapse(true);
+            tf.setCellPadding(0.0);
             tf.setCellSpacing(0.0);
             tf.setTopMargin(10.0);
             tf.setBottomMargin(10.0);
@@ -212,10 +212,23 @@ void styleTableRecursive(QTextFrame *frame, const RenderPalette &pal)
             }
             table->setFormat(tf);
 
+            QColor subtleBorder = pal.borderColor;
+            subtleBorder.setAlpha(110);
+
             for (int r = 0; r < table->rows(); ++r) {
                 for (int c = 0; c < table->columns(); ++c) {
                     QTextTableCell cell = table->cellAt(r, c);
-                    QTextCharFormat cellFmt = cell.format();
+                    QTextTableCellFormat cellFmt = cell.format().toTableCellFormat();
+                    cellFmt.setTopPadding(8.0);
+                    cellFmt.setBottomPadding(8.0);
+                    cellFmt.setLeftPadding(13.0);
+                    cellFmt.setRightPadding(13.0);
+                    cellFmt.setTopBorder(0.0);
+                    cellFmt.setLeftBorder(0.0);
+                    cellFmt.setRightBorder(0.0);
+                    cellFmt.setBottomBorder(r == 0 ? 1.5 : 0.8);
+                    cellFmt.setBottomBorderBrush(r == 0 ? pal.borderColor : subtleBorder);
+                    cellFmt.setBottomBorderStyle(QTextFrameFormat::BorderStyle_Solid);
                     if (r == 0) {
                         cellFmt.setBackground(pal.tableHeaderBackground);
                         cellFmt.setFontWeight(QFont::Bold);
