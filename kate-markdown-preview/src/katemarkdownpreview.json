@@ -1,0 +1,18 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Kate Markdown Preview Contributors"
+            }
+        ],
+        "Category": "Tools",
+        "Description": "Fast live Markdown renderer with Kate syntax highlighting and scroll sync",
+        "Description[es]": "Renderizador de Markdown en tiempo real con resaltado de sintaxis de Kate y sincronización de desplazamiento",
+        "EnabledByDefault": true,
+        "Icon": "text-markdown",
+        "License": "LGPL-2.0-or-later",
+        "Name": "Markdown Preview",
+        "Name[es]": "Vista previa de Markdown",
+        "Version": "1.0.0"
+    }
+}

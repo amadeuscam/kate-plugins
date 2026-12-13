@@ -1,0 +1,7 @@
+{
+    "KPlugin": {
+        "Name": "Git Blame por linea",
+        "Description": "Muestra el autor, la fecha y el commit junto a cada linea.",
+        "Version": "1.0"
+    }
+}

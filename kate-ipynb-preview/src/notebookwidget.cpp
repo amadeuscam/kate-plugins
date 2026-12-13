@@ -1,0 +1,1748 @@
+/*
+    SPDX-License-Identifier: LGPL-2.0-or-later
+*/
+
+#include "notebookwidget.h"
+
+#include <KLocalizedString>
+#include <KSyntaxHighlighting/SyntaxHighlighter>
+#include <KTextEditor/Document>
+
+#include <QAbstractItemView>
+#include <QAbstractTextDocumentLayout>
+#include <QApplication>
+#include <QCompleter>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QImage>
+#include <QJsonDocument>
+#include <QJsonParseError>
+#include <QKeyEvent>
+#include <QKeySequence>
+#include <QLabel>
+#include <QMouseEvent>
+#include <QPixmap>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QResizeEvent>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QShortcut>
+#include <QSignalBlocker>
+#include <QStringListModel>
+#include <QTextBrowser>
+#include <QTextDocument>
+#include <QTextStream>
+#include <QToolButton>
+#include <QVBoxLayout>
+#include <QtMath>
+
+namespace KateNotebook
+{
+
+namespace
+{
+
+QString joinJsonStr(const QJsonValue &val, const QString &sep = QString())
+{
+    if (val.isString()) {
+        return val.toString();
+    }
+    if (!val.isArray()) {
+        return {};
+    }
+    const QJsonArray arr = val.toArray();
+    QString out;
+    for (int i = 0; i < arr.size(); ++i) {
+        if (i > 0 && !sep.isEmpty()) {
+            out.append(sep);
+        }
+        out.append(arr.at(i).toString());
+    }
+    return out;
+}
+
+QJsonArray splitToJsonLines(const QString &source)
+{
+    QJsonArray arr;
+    if (source.isEmpty()) {
+        return arr;
+    }
+    const QStringList lines = source.split(QLatin1Char('\n'));
+    for (int i = 0; i < lines.size(); ++i) {
+        if (i < lines.size() - 1) {
+            arr.append(QString(lines.at(i) + QLatin1Char('\n')));
+        } else if (!lines.at(i).isEmpty()) {
+            arr.append(lines.at(i));
+        }
+    }
+    return arr;
+}
+
+QString ansiToHtml(const QString &raw, const QColor &defaultFg, bool isDark)
+{
+    QString s = raw;
+    s.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    if (s.contains(QLatin1Char('\r'))) {
+        const QStringList lines = s.split(QLatin1Char('\n'));
+        QStringList out;
+        out.reserve(lines.size());
+        for (const QString &line : lines) {
+            const int lastCr = line.lastIndexOf(QLatin1Char('\r'));
+            out.append(lastCr >= 0 ? line.mid(lastCr + 1) : line);
+        }
+        s = out.join(QLatin1Char('\n'));
+    }
+
+    auto colorForIdx = [isDark](int code, bool bright) -> QColor {
+        switch (code) {
+        case 0: return QColor(isDark ? QStringLiteral("#7F8C98") : QStringLiteral("#444444"));
+        case 1: return QColor(isDark ? QStringLiteral("#FF628C") : QStringLiteral("#C92A2A"));
+        case 2: return QColor(isDark ? QStringLiteral("#3AD900") : QStringLiteral("#2B8A3E"));
+        case 3: return QColor(isDark ? QStringLiteral("#FFC600") : QStringLiteral("#B86E00"));
+        case 4: return QColor(isDark ? QStringLiteral("#4DABF7") : QStringLiteral("#1864AB"));
+        case 5: return QColor(isDark ? QStringLiteral("#FB94FF") : QStringLiteral("#862E9C"));
+        case 6: return QColor(isDark ? QStringLiteral("#80FCFF") : QStringLiteral("#0B7285"));
+        case 7: return QColor(isDark ? QStringLiteral("#FFFFFF") : QStringLiteral("#222222"));
+        default: Q_UNUSED(bright); return {};
+        }
+    };
+
+    static const QRegularExpression escRe(QStringLiteral("\x1b\\[([0-9;]*)([A-Za-z])"));
+    QString html;
+    html.reserve(s.size() * 2);
+
+    QColor curFg = defaultFg;
+    bool curBold = false;
+    int pos = 0;
+
+    auto appendSpan = [&html, &curFg, &curBold](const QString &chunk) {
+        if (chunk.isEmpty()) {
+            return;
+        }
+        QString escaped = chunk.toHtmlEscaped();
+        escaped.replace(QLatin1Char('\n'), QStringLiteral("<br/>"));
+        escaped.replace(QLatin1Char(' '), QStringLiteral("&nbsp;"));
+        QString style = QStringLiteral("color:%1;").arg(curFg.name(QColor::HexRgb));
+        if (curBold) {
+            style.append(QStringLiteral("font-weight:bold;"));
+        }
+        html.append(QStringLiteral("<span style=\"%1\">%2</span>").arg(style, escaped));
+    };
+
+    auto it = escRe.globalMatch(s);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        if (m.capturedStart() > pos) {
+            appendSpan(s.mid(pos, m.capturedStart() - pos));
+        }
+        pos = m.capturedEnd();
+        if (m.captured(2) != QStringLiteral("m")) {
+            continue;
+        }
+        const QString params = m.captured(1);
+        if (params.isEmpty()) {
+            curFg = defaultFg;
+            curBold = false;
+            continue;
+        }
+        const QStringList parts = params.split(QLatin1Char(';'));
+        for (const QString &p : parts) {
+            bool ok = false;
+            const int code = p.toInt(&ok);
+            if (!ok) {
+                continue;
+            }
+            if (code == 0) {
+                curFg = defaultFg;
+                curBold = false;
+            } else if (code == 1) {
+                curBold = true;
+            } else if (code == 22) {
+                curBold = false;
+            } else if (code == 39) {
+                curFg = defaultFg;
+            } else if (code >= 30 && code <= 37) {
+                curFg = colorForIdx(code - 30, false);
+            } else if (code >= 90 && code <= 97) {
+                curFg = colorForIdx(code - 90, true);
+            }
+        }
+    }
+    if (pos < s.size()) {
+        appendSpan(s.mid(pos));
+    }
+    return html;
+}
+
+QImage decodeImage(const QString &mime, const QJsonValue &val)
+{
+    const QString text = joinJsonStr(val).trimmed();
+    if (text.isEmpty()) {
+        return {};
+    }
+    if (mime == QStringLiteral("image/svg+xml")) {
+        QByteArray svgBytes = text.toUtf8();
+        if (!svgBytes.trimmed().startsWith('<')) {
+            svgBytes = QByteArray::fromBase64(svgBytes);
+        }
+        return QImage::fromData(svgBytes, "SVG");
+    }
+    return QImage::fromData(QByteArray::fromBase64(text.toLatin1()));
+}
+
+QString sanitizeRichHtml(QString html, const RenderPalette &pal)
+{
+    static const QRegularExpression scriptRe(
+        QStringLiteral("<script\\b[^>]*>.*?</script>"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression styleRe(
+        QStringLiteral("<style\\b[^>]*>.*?</style>"),
+        QRegularExpression::CaseInsensitiveOption | QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression eventAttrRe(
+        QStringLiteral("\\s+on[a-z]+\\s*=\\s*(\"[^\"]*\"|'[^']*'|[^\\s>]+)"),
+        QRegularExpression::CaseInsensitiveOption);
+
+    html.remove(scriptRe);
+    html.remove(styleRe);
+    html.remove(eventAttrRe);
+    return QStringLiteral("<div style=\"color:%1;\">%2</div>").arg(pal.foreground.name(QColor::HexRgb), html);
+}
+
+} // namespace
+
+class AutoSizedTextBrowser final : public QTextBrowser
+{
+public:
+    explicit AutoSizedTextBrowser(QWidget *parent = nullptr)
+        : QTextBrowser(parent)
+    {
+        setFrameShape(QFrame::NoFrame);
+        setOpenLinks(false);
+        setOpenExternalLinks(false);
+        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        viewport()->setAutoFillBackground(false);
+        setStyleSheet(QStringLiteral("QTextBrowser { background: transparent; border: none; }"));
+        connect(document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
+                this, &AutoSizedTextBrowser::syncHeight);
+    }
+
+    void syncHeight()
+    {
+        const int vw = viewport()->width();
+        if (vw > 20) {
+            document()->setTextWidth(vw);
+        }
+        const int h = qCeil(document()->size().height()) + 6;
+        setFixedHeight(qMax(24, h));
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QTextBrowser::resizeEvent(event);
+        syncHeight();
+    }
+
+    void wheelEvent(QWheelEvent *event) override
+    {
+        event->ignore();
+    }
+};
+
+CellCodeEditor::CellCodeEditor(QWidget *parent)
+    : QPlainTextEdit(parent)
+{
+    setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    setContentsMargins(0, 0, 0, 0);
+    setTabStopDistance(fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 4);
+
+    m_completerModel = new QStringListModel(this);
+    m_completer = new QCompleter(m_completerModel, this);
+    m_completer->setWidget(this);
+    m_completer->setCompletionMode(QCompleter::PopupCompletion);
+    m_completer->setCaseSensitivity(Qt::CaseInsensitive);
+    connect(m_completer, QOverload<const QString &>::of(&QCompleter::activated),
+            this, &CellCodeEditor::insertCompletion);
+
+    connect(this, &QPlainTextEdit::textChanged, this, &CellCodeEditor::updateAutoHeight);
+    connect(document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
+            this, &CellCodeEditor::updateAutoHeight);
+    connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int val) {
+        if (val != 0) {
+            verticalScrollBar()->setValue(0);
+        }
+    });
+    updateAutoHeight();
+}
+
+void CellCodeEditor::updateAutoHeight()
+{
+    const int visualLines = qMax(1, qMax(document()->blockCount(), qCeil(document()->size().height())));
+    const int lineH = fontMetrics().lineSpacing();
+    const QMargins cm = contentsMargins();
+    const int docMargin = qCeil(document()->documentMargin() * 2.0);
+    const int chrome = cm.top() + cm.bottom() + frameWidth() * 2 + docMargin + 22;
+    const int hScrollH = horizontalScrollBar()->isVisible() ? horizontalScrollBar()->sizeHint().height() : 0;
+    const int targetH = visualLines * lineH + chrome + hScrollH;
+    if (height() != targetH) {
+        setFixedHeight(targetH);
+    }
+    if (verticalScrollBar()->value() != 0) {
+        verticalScrollBar()->setValue(0);
+    }
+}
+
+void CellCodeEditor::setAutocompleteEnabled(bool enabled)
+{
+    m_autocompleteEnabled = enabled;
+    if (!enabled && m_completer && m_completer->popup()) {
+        m_completer->popup()->hide();
+    }
+}
+
+void CellCodeEditor::setCompleterPalette(const RenderPalette &pal)
+{
+    if (!m_completer || !m_completer->popup()) {
+        return;
+    }
+    m_completer->popup()->setStyleSheet(
+        QStringLiteral(
+            "QListView {"
+            "  background-color: %1;"
+            "  color: %2;"
+            "  border: 1px solid %3;"
+            "  selection-background-color: %4;"
+            "  selection-color: %5;"
+            "  outline: 0;"
+            "}")
+            .arg(pal.codeBackground.name(QColor::HexRgb),
+                 pal.foreground.name(QColor::HexRgb),
+                 pal.borderColor.name(QColor::HexRgb),
+                 pal.promptInColor.name(QColor::HexRgb),
+                 pal.background.name(QColor::HexRgb)));
+}
+
+QString CellCodeEditor::expressionUnderCursor() const
+{
+    const QTextCursor tc = textCursor();
+    const QString lineText = tc.block().text().left(tc.positionInBlock());
+    static const QRegularExpression exprRe(QStringLiteral("([A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_0-9]*)*)$"));
+    const auto m = exprRe.match(lineText);
+    return m.hasMatch() ? m.captured(1) : QString();
+}
+
+QString CellCodeEditor::trailingWord(const QString &expr) const
+{
+    const int dot = expr.lastIndexOf(QLatin1Char('.'));
+    return (dot >= 0) ? expr.mid(dot + 1) : expr;
+}
+
+void CellCodeEditor::insertCompletion(const QString &completion)
+{
+    if (!m_completer || m_completer->widget() != this) {
+        return;
+    }
+    QTextCursor tc = textCursor();
+    const QString prefix = m_completer->completionPrefix();
+    if (!prefix.isEmpty()) {
+        tc.movePosition(QTextCursor::Left, QTextCursor::KeepAnchor, prefix.length());
+        tc.removeSelectedText();
+    }
+    tc.insertText(completion);
+    setTextCursor(tc);
+}
+
+void CellCodeEditor::triggerCompletion(bool forceManual)
+{
+    if (!m_autocompleteEnabled) {
+        return;
+    }
+    const QString expr = expressionUnderCursor();
+    const QString word = trailingWord(expr);
+    const bool afterDot = expr.contains(QLatin1Char('.'));
+
+    if (!forceManual && !afterDot && word.length() < 2) {
+        if (m_completer && m_completer->popup()) {
+            m_completer->popup()->hide();
+        }
+        return;
+    }
+    if (expr.isEmpty() && !forceManual) {
+        return;
+    }
+
+    m_lastRequestedExpr = expr;
+    Q_EMIT completionRequested(expr);
+}
+
+void CellCodeEditor::showCompletions(const QString &expr, const QStringList &items)
+{
+    if (!m_autocompleteEnabled || !m_completer || !hasFocus()) {
+        return;
+    }
+    if (expr != expressionUnderCursor()) {
+        return;
+    }
+    if (items.isEmpty()) {
+        m_completer->popup()->hide();
+        return;
+    }
+    const QString prefix = trailingWord(expr);
+    if (items.size() == 1 && items.first() == prefix) {
+        m_completer->popup()->hide();
+        return;
+    }
+
+    m_completerModel->setStringList(items);
+    m_completer->setCompletionPrefix(prefix);
+    m_completer->popup()->setCurrentIndex(m_completer->completionModel()->index(0, 0));
+
+    QRect cr = cursorRect();
+    cr.setWidth(qMax(220, m_completer->popup()->sizeHintForColumn(0)
+                              + m_completer->popup()->verticalScrollBar()->sizeHint().width() + 16));
+    m_completer->complete(cr);
+}
+
+void CellCodeEditor::keyPressEvent(QKeyEvent *event)
+{
+    if (m_completer && m_completer->popup()->isVisible()) {
+        switch (event->key()) {
+        case Qt::Key_Enter:
+        case Qt::Key_Return:
+        case Qt::Key_Tab:
+        case Qt::Key_Escape:
+        case Qt::Key_Backtab:
+            event->ignore();
+            return;
+        default:
+            break;
+        }
+    }
+
+    if (m_autocompleteEnabled && event->key() == Qt::Key_Space && (event->modifiers() & Qt::ControlModifier)) {
+        triggerCompletion(true);
+        return;
+    }
+
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)
+        && (event->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier))) {
+        const bool advance = (event->modifiers() & Qt::ShiftModifier);
+        Q_EMIT runRequested(advance);
+        return;
+    }
+    if (event->key() == Qt::Key_Tab && event->modifiers() == Qt::NoModifier) {
+        insertPlainText(QStringLiteral("    "));
+        return;
+    }
+
+    QPlainTextEdit::keyPressEvent(event);
+
+    if (m_autocompleteEnabled) {
+        const QString t = event->text();
+        const bool isTriggerChar = !t.isEmpty() && (t.at(0).isLetterOrNumber() || t.at(0) == QLatin1Char('_') || t.at(0) == QLatin1Char('.'));
+        if (isTriggerChar) {
+            triggerCompletion(false);
+        } else if (event->key() == Qt::Key_Backspace) {
+            if (m_completer && m_completer->popup()->isVisible()) {
+                triggerCompletion(false);
+            }
+        } else if (m_completer && m_completer->popup()->isVisible()
+                   && event->key() != Qt::Key_Shift && event->key() != Qt::Key_Control) {
+            m_completer->popup()->hide();
+        }
+    }
+}
+
+void CellCodeEditor::focusInEvent(QFocusEvent *event)
+{
+    QPlainTextEdit::focusInEvent(event);
+    Q_EMIT focusEntered();
+}
+
+void CellCodeEditor::resizeEvent(QResizeEvent *event)
+{
+    QPlainTextEdit::resizeEvent(event);
+    updateAutoHeight();
+}
+
+void CellCodeEditor::wheelEvent(QWheelEvent *event)
+{
+    event->ignore();
+}
+
+CellCardWidget::CellCardWidget(int index,
+                               const QJsonObject &cellObj,
+                               const QString &notebookLang,
+                               KSyntaxHighlighting::Repository &repo,
+                               MarkdownRenderer &mdRenderer,
+                               const RenderPalette &pal,
+                               const KSyntaxHighlighting::Theme &theme,
+                               const QFont &uiFont,
+                               const QFont &monoFont,
+                               int zoomOffset,
+                               QWidget *parent)
+    : QFrame(parent)
+    , m_index(index)
+    , m_cellObj(cellObj)
+    , m_repo(repo)
+    , m_mdRenderer(mdRenderer)
+    , m_pal(pal)
+    , m_theme(theme)
+    , m_uiFont(uiFont)
+    , m_monoFont(monoFont)
+    , m_zoomOffset(zoomOffset)
+{
+    m_cellType = cellObj.value(QStringLiteral("cell_type")).toString(QStringLiteral("code"));
+    m_source = joinJsonStr(cellObj.value(QStringLiteral("source")));
+    if (m_source.isEmpty() && cellObj.contains(QStringLiteral("input"))) {
+        m_source = joinJsonStr(cellObj.value(QStringLiteral("input")));
+    }
+
+    const QJsonValue execVal = cellObj.value(QStringLiteral("execution_count"));
+    m_executionCount = execVal.isDouble() ? execVal.toInt() : -1;
+    m_outputs = cellObj.value(QStringLiteral("outputs")).toArray();
+
+    const QString metaLang = cellObj.value(QStringLiteral("metadata")).toObject().value(QStringLiteral("language")).toString();
+    m_cellLang = metaLang.isEmpty() ? notebookLang : metaLang;
+    if (m_cellLang.isEmpty()) {
+        m_cellLang = QStringLiteral("python");
+    }
+
+    setObjectName(QStringLiteral("CellCard"));
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+
+    auto *outer = new QHBoxLayout(this);
+    outer->setContentsMargins(0, 4, 8, 4);
+    outer->setSpacing(8);
+
+    m_accentBar = new QFrame(this);
+    m_accentBar->setFixedWidth(3);
+    outer->addWidget(m_accentBar);
+
+    // Left VS Code gutter
+    auto *gutter = new QWidget(this);
+    gutter->setFixedWidth(54);
+    auto *gutterLayout = new QVBoxLayout(gutter);
+    gutterLayout->setContentsMargins(0, 6, 0, 4);
+    gutterLayout->setSpacing(4);
+    gutterLayout->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
+
+    if (m_cellType == QStringLiteral("code")) {
+        m_runBtn = new QPushButton(QStringLiteral("▶"), gutter);
+        m_runBtn->setFixedSize(28, 28);
+        m_runBtn->setCursor(Qt::PointingHandCursor);
+        m_runBtn->setFocusPolicy(Qt::NoFocus);
+        m_runBtn->setToolTip(i18n("Run cell (Ctrl+Enter)"));
+        connect(m_runBtn, &QPushButton::clicked, this, [this]() {
+            Q_EMIT activated(m_index);
+            Q_EMIT runRequested(m_index, false);
+        });
+        gutterLayout->addWidget(m_runBtn, 0, Qt::AlignHCenter);
+
+        m_promptLabel = new QLabel(gutter);
+        m_promptLabel->setAlignment(Qt::AlignCenter);
+        gutterLayout->addWidget(m_promptLabel, 0, Qt::AlignHCenter);
+    } else {
+        m_editMdBtn = new QToolButton(gutter);
+        m_editMdBtn->setIcon(QIcon::fromTheme(QStringLiteral("document-edit")));
+        m_editMdBtn->setAutoRaise(true);
+        m_editMdBtn->setFixedSize(26, 26);
+        m_editMdBtn->setToolTip(i18n("Edit Markdown (double-click)"));
+        connect(m_editMdBtn, &QToolButton::clicked, this, [this]() {
+            Q_EMIT activated(m_index);
+            if (m_markdownEditing) {
+                exitMarkdownEditMode();
+            } else {
+                enterMarkdownEditMode();
+            }
+        });
+        gutterLayout->addWidget(m_editMdBtn, 0, Qt::AlignHCenter);
+    }
+    gutterLayout->addStretch(1);
+    outer->addWidget(gutter);
+
+    // Right main cell body
+    auto *body = new QWidget(this);
+    body->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+    auto *bodyLayout = new QVBoxLayout(body);
+    bodyLayout->setContentsMargins(0, 2, 0, 2);
+    bodyLayout->setSpacing(4);
+
+    // Compact top action strip (VS Code style)
+    m_actionsBar = new QWidget(body);
+    auto *actLayout = new QHBoxLayout(m_actionsBar);
+    actLayout->setContentsMargins(2, 0, 2, 0);
+    actLayout->setSpacing(2);
+
+    m_langLabel = new QLabel(m_cellType == QStringLiteral("code") ? m_cellLang : m_cellType, m_actionsBar);
+    actLayout->addWidget(m_langLabel);
+    actLayout->addStretch(1);
+
+    auto makeMiniBtn = [this](const QString &iconName, const QString &fallbackText, const QString &tip) {
+        auto *b = new QToolButton(m_actionsBar);
+        const QIcon ic = QIcon::fromTheme(iconName);
+        if (!ic.isNull()) {
+            b->setIcon(ic);
+        } else {
+            b->setText(fallbackText);
+        }
+        b->setIconSize(QSize(13, 13));
+        b->setFixedSize(22, 20);
+        b->setAutoRaise(true);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setToolTip(tip);
+        return b;
+    };
+
+    auto *upBtn = makeMiniBtn(QStringLiteral("go-up"), QStringLiteral("↑"), i18n("Move cell up"));
+    auto *downBtn = makeMiniBtn(QStringLiteral("go-down"), QStringLiteral("↓"), i18n("Move cell down"));
+    auto *addCodeBtn = makeMiniBtn(QStringLiteral("list-add"), QStringLiteral("+"), i18n("Add code cell below"));
+    auto *addMdBtn = new QToolButton(m_actionsBar);
+    addMdBtn->setText(QStringLiteral("+MD"));
+    addMdBtn->setAutoRaise(true);
+    addMdBtn->setFocusPolicy(Qt::NoFocus);
+    addMdBtn->setFixedHeight(20);
+    addMdBtn->setToolTip(i18n("Add Markdown cell below"));
+    auto *delBtn = makeMiniBtn(QStringLiteral("edit-delete"), QStringLiteral("×"), i18n("Delete cell"));
+
+    connect(upBtn, &QToolButton::clicked, this, [this]() { Q_EMIT moveRequested(m_index, -1); });
+    connect(downBtn, &QToolButton::clicked, this, [this]() { Q_EMIT moveRequested(m_index, 1); });
+    connect(addCodeBtn, &QToolButton::clicked, this, [this]() { Q_EMIT addBelowRequested(m_index, QStringLiteral("code")); });
+    connect(addMdBtn, &QToolButton::clicked, this, [this]() { Q_EMIT addBelowRequested(m_index, QStringLiteral("markdown")); });
+    connect(delBtn, &QToolButton::clicked, this, [this]() { Q_EMIT deleteRequested(m_index); });
+
+    actLayout->addWidget(upBtn);
+    actLayout->addWidget(downBtn);
+    actLayout->addWidget(addCodeBtn);
+    actLayout->addWidget(addMdBtn);
+    actLayout->addWidget(delBtn);
+
+    bodyLayout->addWidget(m_actionsBar);
+
+    if (m_cellType == QStringLiteral("code") || m_cellType == QStringLiteral("raw")) {
+        m_editor = new CellCodeEditor(body);
+        m_editor->setPlainText(m_source);
+        auto *hl = new KSyntaxHighlighting::SyntaxHighlighter(m_editor->document());
+        if (m_theme.isValid()) {
+            hl->setTheme(m_theme);
+        }
+        hl->setDefinition(m_cellType == QStringLiteral("code")
+                              ? MarkdownRenderer::resolveDefinition(m_repo, m_cellLang)
+                              : KSyntaxHighlighting::Definition());
+
+        connect(m_editor, &CellCodeEditor::focusEntered, this, [this]() { Q_EMIT activated(m_index); });
+        connect(m_editor, &CellCodeEditor::runRequested, this, [this](bool advance) {
+            Q_EMIT runRequested(m_index, advance);
+        });
+        connect(m_editor, &CellCodeEditor::completionRequested, this, [this](const QString &expr) {
+            Q_EMIT completionRequested(m_index, expr);
+        });
+        m_editor->setAutocompleteEnabled(m_cellType == QStringLiteral("code"));
+        connect(m_editor, &QPlainTextEdit::textChanged, this, [this]() {
+            m_source = m_editor->toPlainText();
+            Q_EMIT sourceEdited(m_index, m_source);
+        });
+        bodyLayout->addWidget(m_editor);
+
+        if (m_cellType == QStringLiteral("code")) {
+            m_outputContainer = new QWidget(body);
+            m_outputLayout = new QVBoxLayout(m_outputContainer);
+            m_outputLayout->setContentsMargins(0, 4, 0, 0);
+            m_outputLayout->setSpacing(4);
+            bodyLayout->addWidget(m_outputContainer);
+        }
+    } else {
+        m_mdPreview = new AutoSizedTextBrowser(body);
+        m_mdPreview->installEventFilter(this);
+        connect(m_mdPreview, &QTextBrowser::anchorClicked, this, [](const QUrl &url) {
+            if (url.isValid() && !url.scheme().isEmpty()) {
+                QDesktopServices::openUrl(url);
+            }
+        });
+        bodyLayout->addWidget(m_mdPreview);
+
+        m_editor = new CellCodeEditor(body);
+        m_editor->setPlainText(m_source);
+        auto *hl = new KSyntaxHighlighting::SyntaxHighlighter(m_editor->document());
+        if (m_theme.isValid()) {
+            hl->setTheme(m_theme);
+        }
+        hl->setDefinition(MarkdownRenderer::resolveDefinition(m_repo, QStringLiteral("Markdown")));
+        m_editor->hide();
+
+        connect(m_editor, &CellCodeEditor::focusEntered, this, [this]() { Q_EMIT activated(m_index); });
+        connect(m_editor, &CellCodeEditor::runRequested, this, [this](bool advance) {
+            exitMarkdownEditMode();
+            if (advance) {
+                Q_EMIT runRequested(m_index, true);
+            }
+        });
+        connect(m_editor, &QPlainTextEdit::textChanged, this, [this]() {
+            m_source = m_editor->toPlainText();
+            Q_EMIT sourceEdited(m_index, m_source);
+        });
+        bodyLayout->addWidget(m_editor);
+    }
+
+    outer->addWidget(body, 1);
+
+    applyTheme(m_pal, m_theme, m_uiFont, m_monoFont, m_zoomOffset);
+    if (m_cellType == QStringLiteral("markdown")) {
+        renderMarkdownPreview();
+    } else if (m_cellType == QStringLiteral("code")) {
+        rebuildOutputs();
+    }
+}
+
+void CellCardWidget::setIndex(int idx)
+{
+    m_index = idx;
+}
+
+void CellCardWidget::showCompletions(const QString &expr, const QStringList &items)
+{
+    if (m_editor) {
+        m_editor->showCompletions(expr, items);
+    }
+}
+
+QString CellCardWidget::source() const
+{
+    return m_source;
+}
+
+void CellCardWidget::setOutputs(int executionCount, const QJsonArray &outputs)
+{
+    m_executionCount = executionCount;
+    m_outputs = outputs;
+    m_running = false;
+    updateActiveStyle();
+    rebuildOutputs();
+}
+
+void CellCardWidget::setRunning(bool running)
+{
+    m_running = running;
+    updateActiveStyle();
+}
+
+void CellCardWidget::setActive(bool active)
+{
+    if (m_active == active) {
+        return;
+    }
+    m_active = active;
+    if (!active && m_markdownEditing) {
+        exitMarkdownEditMode();
+    }
+    updateActiveStyle();
+}
+
+void CellCardWidget::focusEditor()
+{
+    if (m_cellType == QStringLiteral("markdown") && !m_markdownEditing) {
+        enterMarkdownEditMode();
+    }
+    if (m_editor) {
+        m_editor->setFocus();
+    }
+}
+
+void CellCardWidget::enterMarkdownEditMode()
+{
+    if (m_cellType != QStringLiteral("markdown") || !m_editor || !m_mdPreview) {
+        return;
+    }
+    m_markdownEditing = true;
+    m_mdPreview->hide();
+    m_editor->show();
+    m_editor->updateAutoHeight();
+    m_editor->setFocus();
+    if (m_editMdBtn) {
+        m_editMdBtn->setIcon(QIcon::fromTheme(QStringLiteral("dialog-ok-apply"), QIcon::fromTheme(QStringLiteral("view-preview"))));
+        m_editMdBtn->setToolTip(i18n("Render Markdown (Ctrl+Enter)"));
+    }
+}
+
+void CellCardWidget::exitMarkdownEditMode()
+{
+    if (m_cellType != QStringLiteral("markdown") || !m_editor || !m_mdPreview) {
+        return;
+    }
+    m_markdownEditing = false;
+    m_editor->hide();
+    renderMarkdownPreview();
+    m_mdPreview->show();
+    if (m_editMdBtn) {
+        m_editMdBtn->setIcon(QIcon::fromTheme(QStringLiteral("document-edit")));
+        m_editMdBtn->setToolTip(i18n("Edit Markdown (double-click)"));
+    }
+}
+
+void CellCardWidget::mousePressEvent(QMouseEvent *event)
+{
+    Q_EMIT activated(m_index);
+    QFrame::mousePressEvent(event);
+}
+
+bool CellCardWidget::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_mdPreview) {
+        if (event->type() == QEvent::MouseButtonDblClick) {
+            Q_EMIT activated(m_index);
+            enterMarkdownEditMode();
+            return true;
+        }
+        if (event->type() == QEvent::MouseButtonPress) {
+            Q_EMIT activated(m_index);
+        }
+    }
+    return QFrame::eventFilter(watched, event);
+}
+
+void CellCardWidget::applyTheme(const RenderPalette &pal,
+                                const KSyntaxHighlighting::Theme &theme,
+                                const QFont &uiFont,
+                                const QFont &monoFont,
+                                int zoomOffset)
+{
+    m_pal = pal;
+    m_theme = theme;
+    m_uiFont = uiFont;
+    m_monoFont = monoFont;
+    m_zoomOffset = zoomOffset;
+
+    QFont scaledMono = monoFont;
+    if (scaledMono.pointSizeF() > 0) {
+        scaledMono.setPointSizeF(qMax(7.0, scaledMono.pointSizeF() + zoomOffset));
+    }
+    scaledMono.setFixedPitch(true);
+
+    if (m_editor) {
+        m_editor->setFont(scaledMono);
+        m_editor->setTabStopDistance(m_editor->fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 4);
+        QColor edBg = m_pal.isDark ? m_pal.background.darker(122) : m_pal.codeBackground;
+        m_editor->setStyleSheet(
+            QStringLiteral(
+                "QPlainTextEdit {"
+                "  background-color: %1;"
+                "  color: %2;"
+                "  border: 1px solid %3;"
+                "  border-radius: 6px;"
+                "  padding: 6px 8px;"
+                "}"
+                "QPlainTextEdit:focus {"
+                "  border: 1px solid %4;"
+                "}")
+                .arg(edBg.name(QColor::HexRgb),
+                     m_pal.foreground.name(QColor::HexRgb),
+                     m_pal.borderColor.name(QColor::HexRgb),
+                     m_pal.promptInColor.name(QColor::HexRgb)));
+        m_editor->setCompleterPalette(m_pal);
+        m_editor->updateAutoHeight();
+    }
+
+    if (m_langLabel) {
+        m_langLabel->setStyleSheet(QStringLiteral("color: %1; font-size: 11px;").arg(m_pal.quoteText.name(QColor::HexRgb)));
+    }
+    if (m_actionsBar) {
+        m_actionsBar->setStyleSheet(
+            QStringLiteral("QToolButton { color: %1; font-size: 10px; border-radius: 4px; }"
+                           "QToolButton:hover { background-color: %2; }")
+                .arg(m_pal.quoteText.name(QColor::HexRgb),
+                     m_pal.tableHeaderBackground.name(QColor::HexRgb)));
+    }
+
+    updateActiveStyle();
+    if (m_cellType == QStringLiteral("markdown") && !m_markdownEditing) {
+        renderMarkdownPreview();
+    } else if (m_cellType == QStringLiteral("code")) {
+        rebuildOutputs();
+    }
+}
+
+void CellCardWidget::updateActiveStyle()
+{
+    const QColor cardBg = m_active
+        ? (m_pal.isDark ? m_pal.background.lighter(108) : m_pal.background.darker(102))
+        : Qt::transparent;
+    const QColor accent = m_running
+        ? m_pal.promptOutColor
+        : (m_active ? m_pal.promptInColor : Qt::transparent);
+
+    setStyleSheet(
+        QStringLiteral("QFrame#CellCard { background-color: %1; border-radius: 6px; }")
+            .arg(cardBg == Qt::transparent ? QStringLiteral("transparent") : cardBg.name(QColor::HexRgb)));
+
+    if (m_accentBar) {
+        m_accentBar->setStyleSheet(
+            QStringLiteral("background-color: %1; border-radius: 2px;")
+                .arg(accent == Qt::transparent ? QStringLiteral("transparent") : accent.name(QColor::HexRgb)));
+    }
+
+    if (m_runBtn) {
+        m_runBtn->setText(m_running ? QStringLiteral("●") : QStringLiteral("▶"));
+        m_runBtn->setStyleSheet(
+            QStringLiteral(
+                "QPushButton {"
+                "  background-color: %1;"
+                "  color: %2;"
+                "  border: 1px solid %3;"
+                "  border-radius: 14px;"
+                "  font-size: 11px;"
+                "  font-weight: bold;"
+                "}"
+                "QPushButton:hover {"
+                "  background-color: %4;"
+                "  border-color: %2;"
+                "}")
+                .arg(m_pal.codeBackground.name(QColor::HexRgb),
+                     (m_running ? m_pal.promptOutColor : m_pal.promptInColor).name(QColor::HexRgb),
+                     m_pal.borderColor.name(QColor::HexRgb),
+                     m_pal.tableHeaderBackground.name(QColor::HexRgb)));
+    }
+
+    if (m_promptLabel) {
+        const QString txt = m_running
+            ? QStringLiteral("[*]")
+            : (m_executionCount >= 0 ? QStringLiteral("[%1]").arg(m_executionCount) : QStringLiteral("[ ]"));
+        m_promptLabel->setText(txt);
+        m_promptLabel->setStyleSheet(
+            QStringLiteral("color: %1; font-family: monospace; font-size: 11px;")
+                .arg((m_running ? m_pal.promptOutColor : m_pal.quoteText).name(QColor::HexRgb)));
+    }
+}
+
+void CellCardWidget::renderMarkdownPreview()
+{
+    if (!m_mdPreview) {
+        return;
+    }
+    RenderOptions opts;
+    opts.theme = m_theme;
+    opts.fallbackPalette = QApplication::palette();
+    opts.uiFont = m_uiFont;
+    opts.monoFont = m_monoFont;
+    opts.zoomOffset = m_zoomOffset;
+
+    const QJsonObject attachments = m_cellObj.value(QStringLiteral("attachments")).toObject();
+    for (auto it = attachments.begin(); it != attachments.end(); ++it) {
+        const QJsonObject mimeObj = it.value().toObject();
+        for (auto mit = mimeObj.begin(); mit != mimeObj.end(); ++mit) {
+            if (!mit.key().startsWith(QStringLiteral("image/"))) {
+                continue;
+            }
+            const QImage img = decodeImage(mit.key(), mit.value());
+            if (!img.isNull()) {
+                m_mdPreview->document()->addResource(
+                    QTextDocument::ImageResource,
+                    QUrl(QStringLiteral("attachment:") + it.key()),
+                    img);
+                break;
+            }
+        }
+    }
+
+    const QString mdText = m_source.trimmed().isEmpty()
+        ? QStringLiteral("*Empty Markdown cell (double-click to edit)*")
+        : m_source;
+    m_mdRenderer.renderInto(m_mdPreview->document(), mdText, opts);
+    m_mdPreview->document()->setDocumentMargin(6.0);
+    m_mdPreview->syncHeight();
+}
+
+void CellCardWidget::rebuildOutputs()
+{
+    if (!m_outputContainer || !m_outputLayout) {
+        return;
+    }
+
+    while (QLayoutItem *item = m_outputLayout->takeAt(0)) {
+        if (QWidget *w = item->widget()) {
+            w->deleteLater();
+        }
+        delete item;
+    }
+
+    if (m_outputs.isEmpty()) {
+        m_outputContainer->hide();
+        return;
+    }
+    m_outputContainer->show();
+
+    QFont outMono = m_monoFont;
+    if (outMono.pointSizeF() > 0) {
+        outMono.setPointSizeF(qMax(7.0, outMono.pointSizeF() + m_zoomOffset - 1.0));
+    }
+    outMono.setFixedPitch(true);
+
+    auto makeOutputBox = [this](const QColor &accentColor, const QColor &bgColor) {
+        auto *box = new QFrame(m_outputContainer);
+        box->setFrameShape(QFrame::NoFrame);
+        box->setStyleSheet(
+            QStringLiteral("QFrame { background-color: %1; border: none; border-left: 3px solid %2; border-radius: 0px; }")
+                .arg(bgColor == Qt::transparent ? QStringLiteral("transparent") : bgColor.name(QColor::HexRgb),
+                     accentColor.name(QColor::HexRgb)));
+        auto *l = new QVBoxLayout(box);
+        l->setContentsMargins(10, 6, 8, 6);
+        l->setSpacing(4);
+        return box;
+    };
+
+    for (const QJsonValue &ov : m_outputs) {
+        const QJsonObject outObj = ov.toObject();
+        const QString outType = outObj.value(QStringLiteral("output_type")).toString();
+
+        if (outType == QStringLiteral("stream")) {
+            const bool isErr = (outObj.value(QStringLiteral("name")).toString() == QStringLiteral("stderr"));
+            const QString raw = joinJsonStr(outObj.value(QStringLiteral("text")));
+            auto *box = makeOutputBox(isErr ? m_pal.errorForeground : m_pal.borderColor,
+                                      isErr ? m_pal.stderrBackground : Qt::transparent);
+            auto *lbl = new QLabel(box);
+            lbl->setTextFormat(Qt::RichText);
+            lbl->setText(ansiToHtml(raw, isErr ? m_pal.stderrForeground : m_pal.foreground, m_pal.isDark));
+            lbl->setFont(outMono);
+            lbl->setWordWrap(true);
+            lbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            box->layout()->addWidget(lbl);
+            m_outputLayout->addWidget(box);
+        } else if (outType == QStringLiteral("error")) {
+            const QString ename = outObj.value(QStringLiteral("ename")).toString();
+            const QString evalue = outObj.value(QStringLiteral("evalue")).toString();
+            const QString tb = joinJsonStr(outObj.value(QStringLiteral("traceback")), QStringLiteral("\n"));
+            QString full = QStringLiteral("%1: %2").arg(ename, evalue);
+            if (!tb.isEmpty()) {
+                full.append(QLatin1Char('\n') + tb);
+            }
+            auto *box = makeOutputBox(m_pal.errorForeground, m_pal.errorBackground);
+            auto *lbl = new QLabel(box);
+            lbl->setTextFormat(Qt::RichText);
+            lbl->setText(ansiToHtml(full, m_pal.errorForeground, m_pal.isDark));
+            lbl->setFont(outMono);
+            lbl->setWordWrap(true);
+            lbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            box->layout()->addWidget(lbl);
+            m_outputLayout->addWidget(box);
+        } else if (outType == QStringLiteral("execute_result") || outType == QStringLiteral("display_data")) {
+            const QJsonObject data = outObj.value(QStringLiteral("data")).toObject();
+            auto *box = makeOutputBox(m_pal.promptOutColor, Qt::transparent);
+
+            bool rendered = false;
+            static const QStringList imgMimes = {
+                QStringLiteral("image/png"),
+                QStringLiteral("image/jpeg"),
+                QStringLiteral("image/webp"),
+                QStringLiteral("image/gif"),
+                QStringLiteral("image/svg+xml"),
+            };
+            for (const QString &mime : imgMimes) {
+                if (!data.contains(mime)) {
+                    continue;
+                }
+                const QImage img = decodeImage(mime, data.value(mime));
+                if (!img.isNull()) {
+                    auto *imgLabel = new QLabel(box);
+                    QPixmap pm = QPixmap::fromImage(img);
+                    if (pm.width() > 760) {
+                        pm = pm.scaledToWidth(760, Qt::SmoothTransformation);
+                    }
+                    imgLabel->setPixmap(pm);
+                    box->layout()->addWidget(imgLabel);
+                    rendered = true;
+                    break;
+                }
+            }
+
+            if (!rendered && data.contains(QStringLiteral("text/html"))) {
+                const QString html = joinJsonStr(data.value(QStringLiteral("text/html")));
+                if (!html.trimmed().isEmpty()) {
+                    auto *tb = new AutoSizedTextBrowser(box);
+                    tb->document()->setDefaultFont(m_uiFont);
+                    tb->setHtml(sanitizeRichHtml(html, m_pal));
+                    MarkdownRenderer::styleTablesRecursive(tb->document(), m_pal);
+                    tb->syncHeight();
+                    box->layout()->addWidget(tb);
+                    rendered = true;
+                }
+            }
+
+            if (!rendered && data.contains(QStringLiteral("text/markdown"))) {
+                const QString md = joinJsonStr(data.value(QStringLiteral("text/markdown")));
+                auto *tb = new AutoSizedTextBrowser(box);
+                RenderOptions ro;
+                ro.theme = m_theme;
+                ro.fallbackPalette = QApplication::palette();
+                ro.uiFont = m_uiFont;
+                ro.monoFont = m_monoFont;
+                ro.zoomOffset = m_zoomOffset;
+                m_mdRenderer.renderInto(tb->document(), md, ro);
+                tb->syncHeight();
+                box->layout()->addWidget(tb);
+                rendered = true;
+            }
+
+            if (!rendered && data.contains(QStringLiteral("text/plain"))) {
+                const QString plain = joinJsonStr(data.value(QStringLiteral("text/plain")));
+                auto *lbl = new QLabel(box);
+                lbl->setTextFormat(Qt::RichText);
+                lbl->setText(ansiToHtml(plain, m_pal.foreground, m_pal.isDark));
+                lbl->setFont(outMono);
+                lbl->setWordWrap(true);
+                lbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                box->layout()->addWidget(lbl);
+                rendered = true;
+            }
+
+            if (rendered) {
+                m_outputLayout->addWidget(box);
+            } else {
+                box->deleteLater();
+            }
+        }
+    }
+}
+
+NotebookWidget::NotebookWidget(KTextEditor::Document *doc,
+                               KSyntaxHighlighting::Repository &repo,
+                               QWidget *parent)
+    : QWidget(parent)
+    , m_doc(doc)
+    , m_repo(repo)
+    , m_mdRenderer(repo)
+    , m_notebookRenderer(repo)
+    , m_kernel(new NotebookKernel(this))
+{
+    m_monoFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    m_theme = m_repo.defaultTheme(KSyntaxHighlighting::Repository::DarkTheme);
+    m_pal = MarkdownRenderer::buildPalette(m_theme, QApplication::palette());
+
+    setWindowIcon(QIcon::fromTheme(QStringLiteral("application-x-ipynb+json"),
+                                   QIcon::fromTheme(QStringLiteral("text-x-python"))));
+
+    auto *mainLayout = new QVBoxLayout(this);
+    mainLayout->setContentsMargins(0, 0, 0, 0);
+    mainLayout->setSpacing(0);
+
+    buildToolbar();
+    mainLayout->addWidget(m_toolbar);
+
+    m_errorBanner = new QLabel(this);
+    m_errorBanner->setWordWrap(true);
+    m_errorBanner->setContentsMargins(14, 8, 14, 8);
+    m_errorBanner->hide();
+    mainLayout->addWidget(m_errorBanner);
+
+    m_scrollArea = new QScrollArea(this);
+    m_scrollArea->setWidgetResizable(true);
+    m_scrollArea->setFrameShape(QFrame::NoFrame);
+
+    m_cellsHost = new QWidget(m_scrollArea);
+    auto *hostLayout = new QVBoxLayout(m_cellsHost);
+    hostLayout->setContentsMargins(20, 14, 24, 32);
+    hostLayout->setSpacing(6);
+
+    m_cellsLayout = new QVBoxLayout();
+    m_cellsLayout->setContentsMargins(0, 0, 0, 0);
+    m_cellsLayout->setSpacing(8);
+    hostLayout->addLayout(m_cellsLayout);
+    hostLayout->addStretch(1);
+
+    m_scrollArea->setWidget(m_cellsHost);
+    mainLayout->addWidget(m_scrollArea, 1);
+
+    m_docSyncTimer.setSingleShot(true);
+    m_docSyncTimer.setInterval(120);
+    connect(&m_docSyncTimer, &QTimer::timeout, this, &NotebookWidget::syncDocumentFromCells);
+
+    auto *saveShortcut = new QShortcut(QKeySequence::Save, this);
+    connect(saveShortcut, &QShortcut::activated, this, [this]() {
+        syncDocumentFromCells();
+        if (m_doc) {
+            m_doc->documentSave();
+        }
+    });
+
+    connect(m_kernel, &NotebookKernel::kernelStateChanged, this, &NotebookWidget::onKernelStateChanged);
+    connect(m_kernel, &NotebookKernel::cellStarted, this, &NotebookWidget::onCellStarted);
+    connect(m_kernel, &NotebookKernel::cellFinished, this, &NotebookWidget::onCellFinished);
+    connect(m_kernel, &NotebookKernel::completionsReady, this, [this](int cellIdx, const QString &expr, const QStringList &items) {
+        if (cellIdx >= 0 && cellIdx < m_cellCards.size()) {
+            m_cellCards.at(cellIdx)->showCompletions(expr, items);
+        }
+    });
+    connect(m_kernel, &NotebookKernel::kernelError, this, [this](const QString &err) {
+        m_kernelInfo = err;
+        updateStatusLabel();
+    });
+
+    if (m_doc) {
+        if (m_doc->url().isLocalFile()) {
+            const QString dir = QFileInfo(m_doc->url().toLocalFile()).absolutePath();
+            m_kernel->setWorkingDirectory(dir);
+            m_kernel->setPythonExecutable(NotebookKernel::detectPython(dir));
+        }
+        connect(m_doc, &KTextEditor::Document::textChanged, this, [this]() {
+            if (!m_updatingDoc) {
+                reloadFromDocument(false);
+            }
+        });
+        connect(m_doc, &KTextEditor::Document::documentNameChanged, this, &NotebookWidget::updateStatusLabel);
+    }
+
+    updateThemeStyles();
+    reloadFromDocument(true);
+    m_kernel->warmUp();
+}
+
+NotebookWidget::~NotebookWidget()
+{
+    syncDocumentFromCells();
+    if (m_kernel) {
+        m_kernel->shutdown();
+    }
+}
+
+void NotebookWidget::buildToolbar()
+{
+    m_toolbar = new QWidget(this);
+    m_toolbar->setFixedHeight(38);
+    auto *tb = new QHBoxLayout(m_toolbar);
+    tb->setContentsMargins(12, 4, 12, 4);
+    tb->setSpacing(6);
+
+    auto makeBtn = [this](const QString &iconName, const QString &text, const QString &tip) {
+        auto *b = new QPushButton(QIcon::fromTheme(iconName), text, m_toolbar);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setToolTip(tip);
+        return b;
+    };
+
+    auto *addCodeBtn = makeBtn(QStringLiteral("list-add"), i18n("+ Code"), i18n("Add Python code cell"));
+    auto *addMdBtn = makeBtn(QStringLiteral("list-add"), i18n("+ Markdown"), i18n("Add Markdown cell"));
+    m_runAllBtn = makeBtn(QStringLiteral("media-playback-start"), i18n("Run All"), i18n("Run all code cells"));
+    m_interruptBtn = makeBtn(QStringLiteral("media-playback-stop"), i18n("Stop"), i18n("Interrupt running execution"));
+    m_interruptBtn->setEnabled(false);
+    auto *restartBtn = makeBtn(QStringLiteral("system-reboot"), i18n("Restart"), i18n("Restart kernel"));
+    auto *clearBtn = makeBtn(QStringLiteral("edit-clear"), i18n("Clear Outputs"), i18n("Clear all cell outputs"));
+    m_pythonBtn = makeBtn(QStringLiteral("applications-development"), i18n("Python"), i18n("Select Python / virtualenv"));
+
+    auto *zoomOutBtn = makeBtn(QStringLiteral("zoom-out"), QString(), i18n("Zoom out"));
+    auto *zoomInBtn = makeBtn(QStringLiteral("zoom-in"), QString(), i18n("Zoom in"));
+    auto *exportBtn = makeBtn(QStringLiteral("document-export"), i18n("HTML"), i18n("Export Notebook to HTML"));
+    auto *jsonBtn = makeBtn(QStringLiteral("code-context"), i18n("{ } JSON"), i18n("View raw .ipynb JSON in Kate"));
+
+    m_statusLabel = new QLabel(m_toolbar);
+
+    connect(addCodeBtn, &QPushButton::clicked, this, [this]() { onAddCell(m_activeCellIndex, QStringLiteral("code")); });
+    connect(addMdBtn, &QPushButton::clicked, this, [this]() { onAddCell(m_activeCellIndex, QStringLiteral("markdown")); });
+    connect(m_runAllBtn, &QPushButton::clicked, this, &NotebookWidget::onRunAll);
+    connect(m_interruptBtn, &QPushButton::clicked, m_kernel, &NotebookKernel::interrupt);
+    connect(restartBtn, &QPushButton::clicked, this, [this]() {
+        m_kernel->restart();
+        for (auto *c : m_cellCards) {
+            c->setRunning(false);
+        }
+    });
+    connect(clearBtn, &QPushButton::clicked, this, &NotebookWidget::onClearOutputs);
+    connect(m_pythonBtn, &QPushButton::clicked, this, &NotebookWidget::onSelectPython);
+    connect(zoomOutBtn, &QPushButton::clicked, this, [this]() {
+        m_zoomOffset = qMax(-5, m_zoomOffset - 1);
+        updateThemeStyles();
+    });
+    connect(zoomInBtn, &QPushButton::clicked, this, [this]() {
+        m_zoomOffset = qMin(10, m_zoomOffset + 1);
+        updateThemeStyles();
+    });
+    connect(exportBtn, &QPushButton::clicked, this, &NotebookWidget::onExportHtml);
+    connect(jsonBtn, &QPushButton::clicked, this, &NotebookWidget::viewJsonRequested);
+
+    tb->addWidget(addCodeBtn);
+    tb->addWidget(addMdBtn);
+    tb->addWidget(m_runAllBtn);
+    tb->addWidget(m_interruptBtn);
+    tb->addWidget(restartBtn);
+    tb->addWidget(clearBtn);
+    tb->addWidget(m_pythonBtn);
+    tb->addStretch(1);
+    tb->addWidget(m_statusLabel);
+    tb->addWidget(zoomOutBtn);
+    tb->addWidget(zoomInBtn);
+    tb->addWidget(exportBtn);
+    tb->addWidget(jsonBtn);
+}
+
+void NotebookWidget::applyAppearance(const KSyntaxHighlighting::Theme &theme, const QFont &monoFont)
+{
+    m_theme = theme.isValid() ? theme : m_repo.defaultTheme(KSyntaxHighlighting::Repository::DarkTheme);
+    if (!monoFont.family().isEmpty()) {
+        m_monoFont = monoFont;
+    }
+    m_pal = MarkdownRenderer::buildPalette(m_theme, QApplication::palette());
+    updateThemeStyles();
+}
+
+void NotebookWidget::updateThemeStyles()
+{
+    const QColor barBg = m_pal.isDark ? m_pal.background.darker(118) : m_pal.tableHeaderBackground;
+    m_toolbar->setStyleSheet(
+        QStringLiteral(
+            "QWidget { background-color: %1; color: %2; border-bottom: 1px solid %3; }"
+            "QPushButton { background-color: transparent; border: 1px solid transparent; border-radius: 5px; padding: 3px 8px; font-size: 11px; }"
+            "QPushButton:hover { background-color: %4; border-color: %3; }"
+            "QLabel { border: none; color: %5; font-size: 11px; }")
+            .arg(barBg.name(QColor::HexRgb),
+                 m_pal.foreground.name(QColor::HexRgb),
+                 m_pal.borderColor.name(QColor::HexRgb),
+                 m_pal.codeBackground.name(QColor::HexRgb),
+                 m_pal.quoteText.name(QColor::HexRgb)));
+
+    QPalette p = palette();
+    p.setColor(QPalette::Window, m_pal.background);
+    p.setColor(QPalette::Base, m_pal.background);
+    p.setColor(QPalette::Text, m_pal.foreground);
+    setPalette(p);
+    setAutoFillBackground(true);
+
+    m_scrollArea->setStyleSheet(QStringLiteral("QScrollArea { background-color: %1; border: none; }").arg(m_pal.background.name(QColor::HexRgb)));
+    m_cellsHost->setStyleSheet(QStringLiteral("background-color: %1;").arg(m_pal.background.name(QColor::HexRgb)));
+
+    if (m_errorBanner) {
+        m_errorBanner->setStyleSheet(
+            QStringLiteral("background-color: %1; color: %2; font-weight: bold;")
+                .arg(m_pal.errorBackground.name(QColor::HexRgb), m_pal.errorForeground.name(QColor::HexRgb)));
+    }
+
+    for (CellCardWidget *card : m_cellCards) {
+        card->applyTheme(m_pal, m_theme, QApplication::font(), m_monoFont, m_zoomOffset);
+    }
+    updateStatusLabel();
+}
+
+void NotebookWidget::updateStatusLabel()
+{
+    if (!m_doc) {
+        return;
+    }
+    const QString docName = m_doc->documentName().isEmpty() ? QStringLiteral("Notebook.ipynb") : m_doc->documentName();
+    setWindowTitle(docName);
+
+    if (m_pythonBtn) {
+        const QString pyName = QFileInfo(m_kernel->pythonExecutable()).fileName();
+        m_pythonBtn->setText(pyName.isEmpty() ? QStringLiteral("Python") : pyName);
+        m_pythonBtn->setToolTip(m_kernel->pythonExecutable());
+    }
+
+    if (m_statusLabel) {
+        m_statusLabel->setText(
+            QStringLiteral("%1 cells · %2").arg(m_cellCards.size()).arg(m_kernelInfo));
+    }
+}
+
+void NotebookWidget::reloadFromDocument(bool force)
+{
+    if (!m_doc) {
+        return;
+    }
+    const QString text = m_doc->text();
+    if (!force && text == m_lastSyncedText) {
+        return;
+    }
+    m_lastSyncedText = text;
+
+    if (text.trimmed().isEmpty()) {
+        m_validJson = true;
+        m_errorBanner->hide();
+        m_rootObj = QJsonObject{
+            {QStringLiteral("nbformat"), 4},
+            {QStringLiteral("nbformat_minor"), 5},
+            {QStringLiteral("metadata"), QJsonObject{
+                {QStringLiteral("kernelspec"), QJsonObject{
+                    {QStringLiteral("display_name"), QStringLiteral("Python 3")},
+                    {QStringLiteral("language"), QStringLiteral("python")},
+                    {QStringLiteral("name"), QStringLiteral("python3")},
+                }},
+            }},
+            {QStringLiteral("cells"), QJsonArray{
+                QJsonObject{
+                    {QStringLiteral("cell_type"), QStringLiteral("code")},
+                    {QStringLiteral("execution_count"), QJsonValue::Null},
+                    {QStringLiteral("metadata"), QJsonObject()},
+                    {QStringLiteral("outputs"), QJsonArray()},
+                    {QStringLiteral("source"), QJsonArray()},
+                },
+            }},
+        };
+        m_notebookLang = QStringLiteral("python");
+        rebuildCells();
+        syncDocumentFromCells();
+        return;
+    }
+
+    QJsonParseError err;
+    const QJsonDocument jdoc = QJsonDocument::fromJson(text.toUtf8(), &err);
+    if (err.error != QJsonParseError::NoError || !jdoc.isObject()) {
+        m_validJson = false;
+        m_parseError = err.errorString();
+        m_errorBanner->setText(
+            i18n("Invalid .ipynb JSON (offset %1): %2 — switch to { } JSON to fix or keep editing.",
+                 err.offset, err.errorString()));
+        m_errorBanner->show();
+        return;
+    }
+
+    m_validJson = true;
+    m_errorBanner->hide();
+    m_rootObj = jdoc.object();
+    const QJsonObject meta = m_rootObj.value(QStringLiteral("metadata")).toObject();
+    m_notebookLang = meta.value(QStringLiteral("kernelspec")).toObject().value(QStringLiteral("language")).toString();
+    if (m_notebookLang.isEmpty()) {
+        m_notebookLang = meta.value(QStringLiteral("language_info")).toObject().value(QStringLiteral("name")).toString();
+    }
+    if (m_notebookLang.isEmpty()) {
+        m_notebookLang = QStringLiteral("python");
+    }
+
+    rebuildCells();
+}
+
+void NotebookWidget::rebuildCells()
+{
+    for (CellCardWidget *c : m_cellCards) {
+        m_cellsLayout->removeWidget(c);
+        c->deleteLater();
+    }
+    m_cellCards.clear();
+
+    QJsonArray cells = m_rootObj.value(QStringLiteral("cells")).toArray();
+    if (cells.isEmpty() && m_rootObj.contains(QStringLiteral("worksheets"))) {
+        const QJsonArray ws = m_rootObj.value(QStringLiteral("worksheets")).toArray();
+        if (!ws.isEmpty()) {
+            cells = ws.first().toObject().value(QStringLiteral("cells")).toArray();
+        }
+    }
+
+    for (int i = 0; i < cells.size(); ++i) {
+        auto *card = new CellCardWidget(
+            i,
+            cells.at(i).toObject(),
+            m_notebookLang,
+            m_repo,
+            m_mdRenderer,
+            m_pal,
+            m_theme,
+            QApplication::font(),
+            m_monoFont,
+            m_zoomOffset,
+            m_cellsHost);
+
+        connect(card, &CellCardWidget::activated, this, &NotebookWidget::setActiveCell);
+        connect(card, &CellCardWidget::sourceEdited, this, [this](int idx, const QString &) {
+            Q_UNUSED(idx);
+            m_docSyncTimer.start();
+        });
+        connect(card, &CellCardWidget::runRequested, this, &NotebookWidget::onRunCell);
+        connect(card, &CellCardWidget::moveRequested, this, &NotebookWidget::onMoveCell);
+        connect(card, &CellCardWidget::deleteRequested, this, &NotebookWidget::onDeleteCell);
+        connect(card, &CellCardWidget::addBelowRequested, this, &NotebookWidget::onAddCell);
+        connect(card, &CellCardWidget::completionRequested, this, [this](int idx, const QString &expr) {
+            QString allCode;
+            for (const CellCardWidget *c : m_cellCards) {
+                if (c->cellType() == QStringLiteral("code")) {
+                    allCode.append(c->source());
+                    allCode.append(QLatin1Char('\n'));
+                }
+            }
+            m_kernel->requestCompletions(idx, expr, allCode);
+        });
+
+        m_cellsLayout->addWidget(card);
+        m_cellCards.append(card);
+    }
+
+    if (!m_cellCards.isEmpty()) {
+        m_activeCellIndex = qBound(0, m_activeCellIndex, m_cellCards.size() - 1);
+        m_cellCards.at(m_activeCellIndex)->setActive(true);
+    }
+    updateStatusLabel();
+}
+
+void NotebookWidget::syncDocumentFromCells()
+{
+    if (!m_doc || !m_validJson) {
+        return;
+    }
+
+    QJsonArray cells = m_rootObj.value(QStringLiteral("cells")).toArray();
+    if (cells.size() != m_cellCards.size()) {
+        return;
+    }
+    for (int i = 0; i < m_cellCards.size(); ++i) {
+        QJsonObject c = cells.at(i).toObject();
+        c.insert(QStringLiteral("source"), splitToJsonLines(m_cellCards.at(i)->source()));
+        cells[i] = c;
+    }
+    m_rootObj.insert(QStringLiteral("cells"), cells);
+
+    const QString serialized = QString::fromUtf8(QJsonDocument(m_rootObj).toJson(QJsonDocument::Indented));
+    if (serialized == m_doc->text()) {
+        m_lastSyncedText = serialized;
+        return;
+    }
+
+    m_updatingDoc = true;
+    m_lastSyncedText = serialized;
+    m_doc->setText(serialized);
+    m_updatingDoc = false;
+}
+
+void NotebookWidget::setActiveCell(int index)
+{
+    if (index < 0 || index >= m_cellCards.size()) {
+        return;
+    }
+    m_activeCellIndex = index;
+    for (int i = 0; i < m_cellCards.size(); ++i) {
+        m_cellCards.at(i)->setActive(i == index);
+    }
+}
+
+void NotebookWidget::onRunAll()
+{
+    syncDocumentFromCells();
+    for (int i = 0; i < m_cellCards.size(); ++i) {
+        if (m_cellCards.at(i)->cellType() == QStringLiteral("code")) {
+            m_kernel->enqueueCell(i, m_cellCards.at(i)->source());
+        }
+    }
+}
+
+void NotebookWidget::onRunCell(int index, bool advanceNext)
+{
+    if (index < 0 || index >= m_cellCards.size()) {
+        return;
+    }
+    syncDocumentFromCells();
+    if (m_cellCards.at(index)->cellType() == QStringLiteral("code")) {
+        m_kernel->enqueueCell(index, m_cellCards.at(index)->source());
+    }
+    if (advanceNext) {
+        if (index + 1 < m_cellCards.size()) {
+            setActiveCell(index + 1);
+            m_cellCards.at(index + 1)->focusEditor();
+        } else {
+            onAddCell(index, QStringLiteral("code"));
+        }
+    }
+}
+
+void NotebookWidget::onAddCell(int afterIndex, const QString &cellType)
+{
+    if (!m_validJson) {
+        return;
+    }
+    syncDocumentFromCells();
+    QJsonArray cells = m_rootObj.value(QStringLiteral("cells")).toArray();
+    QJsonObject newCell{
+        {QStringLiteral("cell_type"), cellType},
+        {QStringLiteral("metadata"), QJsonObject()},
+        {QStringLiteral("source"), QJsonArray()},
+    };
+    if (cellType == QStringLiteral("code")) {
+        newCell.insert(QStringLiteral("execution_count"), QJsonValue::Null);
+        newCell.insert(QStringLiteral("outputs"), QJsonArray());
+    }
+
+    const int insertPos = (afterIndex < 0 || afterIndex >= cells.size()) ? cells.size() : (afterIndex + 1);
+    cells.insert(insertPos, newCell);
+    m_rootObj.insert(QStringLiteral("cells"), cells);
+    m_activeCellIndex = insertPos;
+
+    m_updatingDoc = true;
+    const QString serialized = QString::fromUtf8(QJsonDocument(m_rootObj).toJson(QJsonDocument::Indented));
+    m_lastSyncedText = serialized;
+    if (m_doc) {
+        m_doc->setText(serialized);
+    }
+    m_updatingDoc = false;
+
+    rebuildCells();
+    if (insertPos >= 0 && insertPos < m_cellCards.size()) {
+        m_cellCards.at(insertPos)->focusEditor();
+    }
+}
+
+void NotebookWidget::onMoveCell(int index, int delta)
+{
+    const int target = index + delta;
+    QJsonArray cells = m_rootObj.value(QStringLiteral("cells")).toArray();
+    if (index < 0 || index >= cells.size() || target < 0 || target >= cells.size()) {
+        return;
+    }
+    syncDocumentFromCells();
+    cells = m_rootObj.value(QStringLiteral("cells")).toArray();
+    const QJsonValue item = cells.at(index);
+    cells.removeAt(index);
+    cells.insert(target, item);
+    m_rootObj.insert(QStringLiteral("cells"), cells);
+    m_activeCellIndex = target;
+
+    m_updatingDoc = true;
+    const QString serialized = QString::fromUtf8(QJsonDocument(m_rootObj).toJson(QJsonDocument::Indented));
+    m_lastSyncedText = serialized;
+    if (m_doc) {
+        m_doc->setText(serialized);
+    }
+    m_updatingDoc = false;
+    rebuildCells();
+}
+
+void NotebookWidget::onDeleteCell(int index)
+{
+    QJsonArray cells = m_rootObj.value(QStringLiteral("cells")).toArray();
+    if (index < 0 || index >= cells.size()) {
+        return;
+    }
+    syncDocumentFromCells();
+    cells = m_rootObj.value(QStringLiteral("cells")).toArray();
+    cells.removeAt(index);
+    m_rootObj.insert(QStringLiteral("cells"), cells);
+    m_activeCellIndex = qMax(0, index - 1);
+
+    m_updatingDoc = true;
+    const QString serialized = QString::fromUtf8(QJsonDocument(m_rootObj).toJson(QJsonDocument::Indented));
+    m_lastSyncedText = serialized;
+    if (m_doc) {
+        m_doc->setText(serialized);
+    }
+    m_updatingDoc = false;
+    rebuildCells();
+}
+
+void NotebookWidget::onClearOutputs()
+{
+    if (!m_validJson) {
+        return;
+    }
+    syncDocumentFromCells();
+    QJsonArray cells = m_rootObj.value(QStringLiteral("cells")).toArray();
+    for (int i = 0; i < cells.size(); ++i) {
+        QJsonObject c = cells.at(i).toObject();
+        if (c.value(QStringLiteral("cell_type")).toString() == QStringLiteral("code")) {
+            c.insert(QStringLiteral("execution_count"), QJsonValue::Null);
+            c.insert(QStringLiteral("outputs"), QJsonArray());
+            cells[i] = c;
+        }
+    }
+    m_rootObj.insert(QStringLiteral("cells"), cells);
+
+    m_updatingDoc = true;
+    const QString serialized = QString::fromUtf8(QJsonDocument(m_rootObj).toJson(QJsonDocument::Indented));
+    m_lastSyncedText = serialized;
+    if (m_doc) {
+        m_doc->setText(serialized);
+    }
+    m_updatingDoc = false;
+    rebuildCells();
+}
+
+void NotebookWidget::onSelectPython()
+{
+    const QString startDir = m_kernel->workingDirectory().isEmpty()
+        ? QDir::homePath()
+        : m_kernel->workingDirectory();
+    const QString chosen = QFileDialog::getOpenFileName(this, i18n("Select Python Executable"), startDir);
+    if (chosen.isEmpty()) {
+        return;
+    }
+    m_customPythonChosen = true;
+    m_kernel->setPythonExecutable(chosen);
+    updateStatusLabel();
+}
+
+void NotebookWidget::onExportHtml()
+{
+    if (!m_doc) {
+        return;
+    }
+    syncDocumentFromCells();
+
+    QString suggested = QStringLiteral("notebook.html");
+    if (m_doc->url().isLocalFile()) {
+        const QFileInfo fi(m_doc->url().toLocalFile());
+        suggested = fi.absolutePath() + QStringLiteral("/") + fi.completeBaseName() + QStringLiteral(".html");
+    }
+    const QString outPath = QFileDialog::getSaveFileName(this, i18n("Export Notebook as HTML"), suggested, i18n("HTML Files (*.html *.htm)"));
+    if (outPath.isEmpty()) {
+        return;
+    }
+
+    NotebookRenderOptions opts;
+    opts.theme = m_theme;
+    opts.fallbackPalette = QApplication::palette();
+    opts.uiFont = QApplication::font();
+    opts.monoFont = m_monoFont;
+    opts.zoomOffset = m_zoomOffset;
+    opts.interactiveLinks = false;
+
+    QFile file(outPath);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        QTextStream out(&file);
+        out << m_notebookRenderer.exportHtml(m_doc->text().toUtf8(), opts);
+    }
+}
+
+void NotebookWidget::onKernelStateChanged(bool, bool busy, const QString &info)
+{
+    m_kernelInfo = info;
+    if (m_interruptBtn) {
+        m_interruptBtn->setEnabled(busy);
+    }
+    updateStatusLabel();
+}
+
+void NotebookWidget::onCellStarted(int index)
+{
+    if (index >= 0 && index < m_cellCards.size()) {
+        m_cellCards.at(index)->setRunning(true);
+    }
+}
+
+void NotebookWidget::onCellFinished(int index, int executionCount, const QJsonArray &outputs, bool)
+{
+    if (index >= 0 && index < m_cellCards.size()) {
+        m_cellCards.at(index)->setOutputs(executionCount, outputs);
+    }
+
+    QJsonArray cells = m_rootObj.value(QStringLiteral("cells")).toArray();
+    if (index >= 0 && index < cells.size()) {
+        QJsonObject c = cells.at(index).toObject();
+        if (c.value(QStringLiteral("cell_type")).toString() == QStringLiteral("code")) {
+            c.insert(QStringLiteral("execution_count"), executionCount > 0 ? QJsonValue(executionCount) : QJsonValue::Null);
+            c.insert(QStringLiteral("outputs"), outputs);
+            cells[index] = c;
+            m_rootObj.insert(QStringLiteral("cells"), cells);
+
+            m_updatingDoc = true;
+            const QString serialized = QString::fromUtf8(QJsonDocument(m_rootObj).toJson(QJsonDocument::Indented));
+            m_lastSyncedText = serialized;
+            if (m_doc) {
+                m_doc->setText(serialized);
+            }
+            m_updatingDoc = false;
+        }
+    }
+}
+
+} // namespace KateNotebook

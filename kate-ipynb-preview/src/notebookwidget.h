@@ -1,0 +1,234 @@
+/*
+    SPDX-License-Identifier: LGPL-2.0-or-later
+*/
+
+#pragma once
+
+#include "markdownrenderer.h"
+#include "notebookkernel.h"
+#include "notebookrenderer.h"
+
+#include <KSyntaxHighlighting/Repository>
+#include <KSyntaxHighlighting/Theme>
+#include <KTextEditor/Document>
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QPlainTextEdit>
+#include <QPointer>
+#include <QTimer>
+#include <QWidget>
+
+class QCompleter;
+class QLabel;
+class QPushButton;
+class QScrollArea;
+class QStringListModel;
+class QTextBrowser;
+class QToolButton;
+class QVBoxLayout;
+
+namespace KTextEditor
+{
+class Document;
+}
+
+namespace KateNotebook
+{
+
+class CellCodeEditor final : public QPlainTextEdit
+{
+    Q_OBJECT
+
+public:
+    explicit CellCodeEditor(QWidget *parent = nullptr);
+
+    void updateAutoHeight();
+    void setAutocompleteEnabled(bool enabled);
+    void setCompleterPalette(const RenderPalette &pal);
+    void showCompletions(const QString &expr, const QStringList &items);
+
+Q_SIGNALS:
+    void runRequested(bool advanceNext);
+    void focusEntered();
+    void completionRequested(const QString &expr);
+
+protected:
+    void keyPressEvent(QKeyEvent *event) override;
+    void focusInEvent(QFocusEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+
+private:
+    QString expressionUnderCursor() const;
+    QString trailingWord(const QString &expr) const;
+    void insertCompletion(const QString &completion);
+    void triggerCompletion(bool forceManual);
+
+    QCompleter *m_completer = nullptr;
+    QStringListModel *m_completerModel = nullptr;
+    bool m_autocompleteEnabled = false;
+    QString m_lastRequestedExpr;
+};
+
+class AutoSizedTextBrowser;
+
+class CellCardWidget final : public QFrame
+{
+    Q_OBJECT
+
+public:
+    CellCardWidget(int index,
+                   const QJsonObject &cellObj,
+                   const QString &notebookLang,
+                   KSyntaxHighlighting::Repository &repo,
+                   MarkdownRenderer &mdRenderer,
+                   const RenderPalette &pal,
+                   const KSyntaxHighlighting::Theme &theme,
+                   const QFont &uiFont,
+                   const QFont &monoFont,
+                   int zoomOffset,
+                   QWidget *parent = nullptr);
+
+    int index() const { return m_index; }
+    void setIndex(int idx);
+    QString cellType() const { return m_cellType; }
+    QString source() const;
+    void setOutputs(int executionCount, const QJsonArray &outputs);
+    void setRunning(bool running);
+    void setActive(bool active);
+    void focusEditor();
+    void enterMarkdownEditMode();
+    void exitMarkdownEditMode();
+    void applyTheme(const RenderPalette &pal,
+                    const KSyntaxHighlighting::Theme &theme,
+                    const QFont &uiFont,
+                    const QFont &monoFont,
+                    int zoomOffset);
+    void showCompletions(const QString &expr, const QStringList &items);
+
+Q_SIGNALS:
+    void activated(int index);
+    void sourceEdited(int index, const QString &newSource);
+    void runRequested(int index, bool advanceNext);
+    void moveRequested(int index, int delta);
+    void deleteRequested(int index);
+    void addBelowRequested(int index, const QString &cellType);
+    void completionRequested(int index, const QString &expr);
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    void rebuildOutputs();
+    void renderMarkdownPreview();
+    void updateActiveStyle();
+
+    int m_index = 0;
+    QString m_cellType;
+    QString m_cellLang;
+    QJsonObject m_cellObj;
+    QString m_source;
+    int m_executionCount = -1;
+    QJsonArray m_outputs;
+    bool m_running = false;
+    bool m_active = false;
+    bool m_markdownEditing = false;
+
+    KSyntaxHighlighting::Repository &m_repo;
+    MarkdownRenderer &m_mdRenderer;
+    RenderPalette m_pal;
+    KSyntaxHighlighting::Theme m_theme;
+    QFont m_uiFont;
+    QFont m_monoFont;
+    int m_zoomOffset = 0;
+
+    QFrame *m_accentBar = nullptr;
+    QPushButton *m_runBtn = nullptr;
+    QLabel *m_promptLabel = nullptr;
+    QLabel *m_langLabel = nullptr;
+    QWidget *m_actionsBar = nullptr;
+    QToolButton *m_editMdBtn = nullptr;
+    CellCodeEditor *m_editor = nullptr;
+    AutoSizedTextBrowser *m_mdPreview = nullptr;
+    QWidget *m_outputContainer = nullptr;
+    QVBoxLayout *m_outputLayout = nullptr;
+};
+
+class NotebookWidget final : public QWidget
+{
+    Q_OBJECT
+
+public:
+    NotebookWidget(KTextEditor::Document *doc,
+                   KSyntaxHighlighting::Repository &repo,
+                   QWidget *parent = nullptr);
+    ~NotebookWidget() override;
+
+    KTextEditor::Document *document() const { return m_doc; }
+
+    void reloadFromDocument(bool force = false);
+    void applyAppearance(const KSyntaxHighlighting::Theme &theme, const QFont &monoFont);
+
+Q_SIGNALS:
+    void viewJsonRequested();
+
+private:
+    void buildToolbar();
+    void rebuildCells();
+    void syncDocumentFromCells();
+    void setActiveCell(int index);
+
+    void onRunAll();
+    void onRunCell(int index, bool advanceNext);
+    void onAddCell(int afterIndex, const QString &cellType);
+    void onMoveCell(int index, int delta);
+    void onDeleteCell(int index);
+    void onClearOutputs();
+    void onSelectPython();
+    void onExportHtml();
+
+    void onKernelStateChanged(bool running, bool busy, const QString &info);
+    void onCellStarted(int index);
+    void onCellFinished(int index, int executionCount, const QJsonArray &outputs, bool hadError);
+
+    void updateStatusLabel();
+    void updateThemeStyles();
+
+    QPointer<KTextEditor::Document> m_doc;
+    KSyntaxHighlighting::Repository &m_repo;
+    MarkdownRenderer m_mdRenderer;
+    NotebookRenderer m_notebookRenderer;
+    NotebookKernel *m_kernel = nullptr;
+
+    KSyntaxHighlighting::Theme m_theme;
+    QFont m_monoFont;
+    RenderPalette m_pal;
+    int m_zoomOffset = 0;
+
+    QJsonObject m_rootObj;
+    QString m_notebookLang = QStringLiteral("python");
+    bool m_validJson = true;
+    QString m_parseError;
+    QString m_lastSyncedText;
+    QString m_kernelInfo = QStringLiteral("Python ready");
+    bool m_customPythonChosen = false;
+    bool m_updatingDoc = false;
+    int m_activeCellIndex = 0;
+
+    QTimer m_docSyncTimer;
+
+    QWidget *m_toolbar = nullptr;
+    QPushButton *m_runAllBtn = nullptr;
+    QPushButton *m_interruptBtn = nullptr;
+    QPushButton *m_pythonBtn = nullptr;
+    QLabel *m_statusLabel = nullptr;
+    QLabel *m_errorBanner = nullptr;
+    QScrollArea *m_scrollArea = nullptr;
+    QWidget *m_cellsHost = nullptr;
+    QVBoxLayout *m_cellsLayout = nullptr;
+    QList<CellCardWidget *> m_cellCards;
+};
+
+} // namespace KateNotebook

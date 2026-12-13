@@ -1,0 +1,18 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Kate Notebook Preview Contributors"
+            }
+        ],
+        "Category": "Tools",
+        "Description": "Fast native Jupyter Notebook (.ipynb) renderer for Kate with syntax highlighting, plots, tables, and ANSI output",
+        "Description[es]": "Renderizador nativo de Jupyter Notebooks (.ipynb) para Kate con resaltado de sintaxis, gráficos, tablas y salidas ANSI",
+        "EnabledByDefault": true,
+        "Icon": "application-x-ipynb+json",
+        "License": "LGPL-2.0-or-later",
+        "Name": "Jupyter Notebook Preview",
+        "Name[es]": "Vista previa de Jupyter Notebook",
+        "Version": "1.0.0"
+    }
+}

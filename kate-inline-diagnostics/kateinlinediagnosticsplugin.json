@@ -1,0 +1,7 @@
+{
+    "KPlugin": {
+        "Name": "Diagnosticos en linea",
+        "Description": "Muestra errores y avisos junto a las lineas del editor.",
+        "Version": "1.0"
+    }
+}

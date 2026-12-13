@@ -1,0 +1,9 @@
+build/
+*/build/
+.cache/
+*.o
+*.so
+*.a
+*.user
+*.kate-swp
+.DS_Store
