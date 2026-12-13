@@ -12,9 +12,11 @@
 #include <KSyntaxHighlighting/Repository>
 #include <KSyntaxHighlighting/Theme>
 
+#include <QAction>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMainWindow>
 #include <QScrollBar>
 #include <QSet>
 #include <QSignalSpy>
@@ -525,11 +527,19 @@ void TestNotebookRenderer::savesLocalNotebookWithoutDialog()
     auto *doc = ed->createDocument(nullptr);
     QVERIFY(doc->openUrl(QUrl::fromLocalFile(path)));
 
-    NotebookWidget widget(doc, m_repo);
-    widget.show();
+    QMainWindow win;
+    int globalSaveCalled = 0;
+    auto *globalSaveAct = new QAction(QStringLiteral("Global Save"), &win);
+    globalSaveAct->setShortcut(QKeySequence::Save);
+    connect(globalSaveAct, &QAction::triggered, &win, [&]() { ++globalSaveCalled; });
+    win.addAction(globalSaveAct);
+
+    auto *widget = new NotebookWidget(doc, m_repo, &win);
+    win.setCentralWidget(widget);
+    win.show();
     QCoreApplication::processEvents();
 
-    auto *editor = widget.findChild<CellCodeEditor *>();
+    auto *editor = widget->findChild<CellCodeEditor *>();
     QVERIFY(editor != nullptr);
     editor->setFocus();
     QTest::keyClick(editor, Qt::Key_Return);
@@ -539,12 +549,14 @@ void TestNotebookRenderer::savesLocalNotebookWithoutDialog()
 
     QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
     QCoreApplication::processEvents();
+    QCOMPARE(globalSaveCalled, 0);
     QVERIFY(!doc->isModified());
 
     QFile saved(path);
     QVERIFY(saved.open(QIODevice::ReadOnly));
     QVERIFY(saved.readAll().contains("y = 2"));
 
+    delete widget;
     delete doc;
 }
 

@@ -61,7 +61,6 @@ Q_SIGNALS:
     void completionRequested(const QString &expr, int line, int column);
     void hoverRequested(int line, int column, const QPoint &globalPos);
     void formatRequested();
-    void saveRequested();
 
 protected:
     bool event(QEvent *event) override;
@@ -142,7 +141,6 @@ Q_SIGNALS:
     void completionRequested(int index, const QString &expr, int line, int column);
     void hoverRequested(int index, int line, int column, const QPoint &globalPos);
     void formatRequested(int index);
-    void saveRequested();
 
 protected:
     void mousePressEvent(QMouseEvent *event) override;
@@ -215,7 +213,7 @@ Q_SIGNALS:
     void viewJsonRequested();
 
 protected:
-    bool event(QEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void buildToolbar();

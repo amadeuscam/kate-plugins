@@ -31,6 +31,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QResizeEvent>
+#include <QSaveFile>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QShortcut>
@@ -547,13 +548,6 @@ void CellCodeEditor::showHoverTooltip(const QPoint &globalPos, const QString &te
 
 bool CellCodeEditor::event(QEvent *event)
 {
-    if (event->type() == QEvent::ShortcutOverride) {
-        auto *ke = static_cast<QKeyEvent *>(event);
-        if (ke->matches(QKeySequence::Save)) {
-            ke->accept();
-            return true;
-        }
-    }
     if (event->type() == QEvent::ToolTip) {
         auto *he = static_cast<QHelpEvent *>(event);
         const QTextCursor tc = cursorForPosition(he->pos());
@@ -815,11 +809,6 @@ void CellCodeEditor::keyPressEvent(QKeyEvent *event)
 
     if (m_autocompleteEnabled && event->key() == Qt::Key_Space && (event->modifiers() & Qt::ControlModifier)) {
         triggerCompletion(true);
-        return;
-    }
-
-    if (event->matches(QKeySequence::Save)) {
-        Q_EMIT saveRequested();
         return;
     }
 
@@ -1097,7 +1086,6 @@ CellCardWidget::CellCardWidget(int index,
         connect(m_editor, &CellCodeEditor::formatRequested, this, [this]() {
             Q_EMIT formatRequested(m_index);
         });
-        connect(m_editor, &CellCodeEditor::saveRequested, this, &CellCardWidget::saveRequested);
         m_editor->setAutocompleteEnabled(m_cellType == QStringLiteral("code"));
         m_editor->setSmartPythonEnabled(m_cellType == QStringLiteral("code"));
         connect(m_editor, &QPlainTextEdit::textChanged, this, [this]() {
@@ -1138,7 +1126,6 @@ CellCardWidget::CellCardWidget(int index,
         m_editor->hide();
 
         connect(m_editor, &CellCodeEditor::focusEntered, this, [this]() { Q_EMIT activated(m_index); });
-        connect(m_editor, &CellCodeEditor::saveRequested, this, &CellCardWidget::saveRequested);
         connect(m_editor, &CellCodeEditor::runRequested, this, [this](bool advance) {
             exitMarkdownEditMode();
             if (advance) {
@@ -1769,9 +1756,7 @@ NotebookWidget::NotebookWidget(KTextEditor::Document *doc,
     m_lspSyncTimer.setInterval(250);
     connect(&m_lspSyncTimer, &QTimer::timeout, this, &NotebookWidget::syncLspDocument);
 
-    auto *saveShortcut = new QShortcut(QKeySequence::Save, this);
-    saveShortcut->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(saveShortcut, &QShortcut::activated, this, &NotebookWidget::saveNotebook);
+    qApp->installEventFilter(this);
 
     connect(m_kernel, &NotebookKernel::kernelStateChanged, this, &NotebookWidget::onKernelStateChanged);
     connect(m_kernel, &NotebookKernel::cellStarted, this, &NotebookWidget::onCellStarted);
@@ -1856,6 +1841,9 @@ NotebookWidget::NotebookWidget(KTextEditor::Document *doc,
                 reloadFromDocument(false);
             }
         });
+        connect(m_doc, &KTextEditor::Document::aboutToSave, this, [this]() {
+            syncDocumentFromCells();
+        });
         connect(m_doc, &KTextEditor::Document::documentNameChanged, this, &NotebookWidget::updateStatusLabel);
         connect(m_doc, &KTextEditor::Document::modifiedChanged, this, &NotebookWidget::updateStatusLabel);
     }
@@ -1867,6 +1855,9 @@ NotebookWidget::NotebookWidget(KTextEditor::Document *doc,
 
 NotebookWidget::~NotebookWidget()
 {
+    if (qApp) {
+        qApp->removeEventFilter(this);
+    }
     syncDocumentFromCells();
     if (m_lsp) {
         m_lsp->shutdown();
@@ -2159,7 +2150,6 @@ void NotebookWidget::rebuildCells()
             }
         });
         connect(card, &CellCardWidget::formatRequested, this, &NotebookWidget::onFormatCell);
-        connect(card, &CellCardWidget::saveRequested, this, &NotebookWidget::saveNotebook);
 
         m_cellsLayout->addWidget(card);
         m_cellCards.append(card);
@@ -2263,22 +2253,25 @@ void NotebookWidget::syncDocumentFromCells()
     m_updatingDoc = false;
 }
 
-bool NotebookWidget::event(QEvent *event)
+bool NotebookWidget::eventFilter(QObject *watched, QEvent *event)
 {
-    if (event->type() == QEvent::ShortcutOverride) {
-        auto *ke = static_cast<QKeyEvent *>(event);
-        if (ke->matches(QKeySequence::Save)) {
-            ke->accept();
-            return true;
-        }
-    } else if (event->type() == QEvent::KeyPress) {
-        auto *ke = static_cast<QKeyEvent *>(event);
-        if (ke->matches(QKeySequence::Save)) {
-            saveNotebook();
-            return true;
+    if ((event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) && isVisible()) {
+        auto *w = qobject_cast<QWidget *>(watched);
+        if (w && (w == this || isAncestorOf(w))) {
+            auto *ke = static_cast<QKeyEvent *>(event);
+            if (ke->matches(QKeySequence::Save)) {
+                if (event->type() == QEvent::ShortcutOverride) {
+                    ke->accept();
+                    return true;
+                }
+                if (!ke->isAutoRepeat()) {
+                    saveNotebook();
+                }
+                return true;
+            }
         }
     }
-    return QWidget::event(event);
+    return QWidget::eventFilter(watched, event);
 }
 
 void NotebookWidget::saveNotebook()
@@ -2287,9 +2280,24 @@ void NotebookWidget::saveNotebook()
     if (!m_doc) {
         return;
     }
-    if (m_doc->url().isLocalFile() && !m_doc->url().toLocalFile().isEmpty()) {
-        if (m_doc->isModified()) {
-            m_doc->save();
+
+    const QUrl url = m_doc->url();
+    if (url.isLocalFile() && !url.toLocalFile().isEmpty()) {
+        bool saved = m_doc->save();
+        if (!saved || m_doc->isModified()) {
+            QSaveFile out(url.toLocalFile());
+            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                const QByteArray data = m_doc->text().toUtf8();
+                if (out.write(data) == data.size() && out.commit()) {
+                    m_doc->setModified(false);
+                    saved = true;
+                }
+            }
+        }
+        if (saved && m_saveBtn) {
+            m_saveBtn->setText(i18n("Saved ✓"));
+            QTimer::singleShot(1400, this, [this]() { updateStatusLabel(); });
+            return;
         }
     } else {
         m_doc->documentSave();
