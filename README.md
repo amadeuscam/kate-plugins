@@ -1,53 +1,119 @@
-# Custom Plugins & Theme Pack for Kate 6
+# Kate 6 Plugins & Themes Pack (`kate-plugins`)
 
-A collection of native **Qt 6 / KDE Frameworks 6** plugins and themes for the **Kate** text editor (tested on Kate 26.12.0 / KF 6.33 / Qt 6.12).
+> **Native C++ / Qt 6 / KDE Frameworks 6 plugins and themes for the KDE Kate text editor** — including an interactive **Jupyter Notebook (`.ipynb`) editor & Python runner**, **live Markdown renderer**, **inline Git Blame**, **inline LSP diagnostics**, and the **Cobalt2 color theme**.
 
-## Included
+Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wayland & X11).
 
-### 1. `kate-ipynb-preview` — Interactive Jupyter Notebook Editor & Runner
-- Opens `.ipynb` files directly in a **VS Code-style visual notebook tab** (automatically hiding the underlying raw JSON tab, with `{ } JSON` toggle and `*` unsaved indicator).
-- **Live Python execution** via hybrid kernel worker:
-  - Uses real **`ipykernel` + `jupyter_client`** automatically when available in your `.venv` / Python environment (supporting IPython `%magics`, `!commands`, Jedi completion, and inline figures).
-  - Seamlessly falls back to a built-in zero-dependency Python runner (`ast` + `exec`/`eval`) when `ipykernel` is not installed.
-  - Run individual cells (`▶` / `Ctrl+Enter`), run and advance (`Shift+Enter`), `Run All`, `Stop` (`SIGINT`), `Restart`, `Clear Outputs`.
-  - Visual per-cell execution status & duration badges (`✓ 120ms`, `✗`, `• mod` when edited).
-  - Preserves variables across cells, evaluates trailing expressions (`Out[n]:`), captures `stdout`/`stderr` & tracebacks with ANSI color decoding, renders `matplotlib` figures (`PNG`/`JPEG`/`SVG`/`WEBP`), HTML tables (pandas DataFrames), and `%%bash` cells.
-  - Auto-detects `.venv` / `venv` next to the notebook or lets you pick any Python interpreter.
-- **Python Autocomplete**: live `ipykernel`/Jedi or `dir()` introspection on active objects/modules (`df.`, `pd.`) + builtins, keywords, and notebook identifiers (`Ctrl+Space` or automatic).
-- **Theme-aware** (adapts to Cobalt2, Tokyo Night, Breeze Light/Dark, etc.) and supports HTML export.
+---
 
-### 2. `kate-markdown-preview` — Live Markdown Renderer
-- Native `KTextEditor::Plugin` using Qt's `md4c` parser (`QTextDocument::MarkdownDialectGitHub`) + `KSyntaxHighlighting` for fenced code blocks (`Rust`, `C++`, `Python`, `Bash`, etc.).
-- Floating **`Preview Markdown`** toggle button in Markdown files (no permanent clutter on the right sidebar for non-Markdown files).
-- Bidirectional scroll sync, `Pin` mode, zoom, clickable links & local `.md` navigation, and HTML export.
+## Table of Contents
 
-### 3. `kate-git-blame` — Inline Git Blame
-- Displays author, date/time, and commit title inline at the end of the active cursor line for Git-tracked files (including `Uncommitted` / `Sin confirmar` for edited lines).
-- Hover popup card with full commit hash, author email, timestamp, and initials avatar.
+- [Overview](#overview)
+- [1. Jupyter Notebook Editor & Runner (`kate-ipynb-preview`)](#1-jupyter-notebook-editor--runner-kate-ipynb-preview)
+- [2. Live Markdown Preview (`kate-markdown-preview`)](#2-live-markdown-preview-kate-markdown-preview)
+- [3. Inline Git Blame (`kate-git-blame`)](#3-inline-git-blame-kate-git-blame)
+- [4. Inline LSP Diagnostics (`kate-inline-diagnostics`)](#4-inline-lsp-diagnostics-kate-inline-diagnostics)
+- [5. Cobalt2 Color Theme (`themes/Cobalt2.theme`)](#5-cobalt2-color-theme-themescobalt2theme)
+- [Requirements](#requirements)
+- [Quick Install (Everything)](#quick-install-everything)
+- [Installing Plugins or Theme Separately](#installing-plugins-or-theme-separately)
+- [Enabling Plugins & Theme in Kate](#enabling-plugins--theme-in-kate)
+- [Troubleshooting](#troubleshooting)
+- [License](#license)
 
-### 4. `kate-inline-diagnostics` — Inline LSP Diagnostics
-- Displays errors and warnings inline at the end of lines using Kate's native diagnostics model (e.g., from LSP Client / `rust-analyzer`).
-- Hover popup card showing the full diagnostic text and all diagnostics on that line.
+---
 
-### 5. `themes/Cobalt2.theme`
-- Wes Bos **Cobalt2** color scheme ported to `KSyntaxHighlighting` (`#193549` background, `#FFC600` functions, `#FF9D00` keywords, `#A5FF90` strings, `#0088FF` comments, plus custom Markdown styles).
+## Overview
+
+| Component | Type | What it adds to Kate | Dependencies |
+|---|---|---|---|
+| `kate-ipynb-preview` | `KTextEditor::Plugin` | Full VS Code-style `.ipynb` editor, Python runner (`ipykernel` or built-in), autocomplete, plots & pandas tables | Qt 6, KF6, Python 3 (`ipykernel` optional) |
+| `kate-markdown-preview` | `KTextEditor::Plugin` | Live GFM Markdown preview with Kate syntax highlighting & scroll sync | Qt 6, KF6 (no WebEngine needed) |
+| `kate-git-blame` | `KTextEditor::Plugin` | Inline Git blame annotation on current line + hover commit card | Qt 6, KF6, `git` |
+| `kate-inline-diagnostics` | `KTextEditor::Plugin` | Inline LSP error/warning annotations + hover card | Qt 6, KF6 |
+| `themes/Cobalt2.theme` | `KSyntaxHighlighting` Theme | Wes Bos **Cobalt2** color scheme for Kate & KDevelop | None (JSON `.theme`) |
+
+---
+
+## 1. Jupyter Notebook Editor & Runner (`kate-ipynb-preview`)
+
+Turns Kate into a fast, native **Jupyter Notebook (`.ipynb`) IDE** without Electron or QtWebEngine overhead:
+
+- **Visual Notebook by Default**: opening any `.ipynb` file automatically opens a VS Code-style cell-card tab while hiding the raw JSON tab (click **`{ } JSON`** anytime to inspect/edit raw JSON, or **`Visual Notebook`** to switch back).
+- **Hybrid Python Execution Engine**:
+  - **Real `ipykernel` + `jupyter_client`** automatically used when installed in your active `.venv` / Python environment — full support for IPython `%magics` (`%pwd`, `%timeit`, `%matplotlib`), `!shell` commands, Jedi completion, and rich `_repr_*_` outputs.
+  - **Built-in zero-dependency Python runner** (`ast` + `exec`/`eval` + `contextlib`) fallback when `ipykernel` is not installed, keeping persistent variables across cells and capturing `stdout`, `stderr`, tracebacks, and `matplotlib` figures.
+  - Auto-detects `.venv` / `venv` next to your notebook, or lets you pick any Python interpreter from the toolbar.
+- **Per-Cell Status & Controls**:
+  - Visual run button states: neutral `▶`, running `●`, green **`✓ <duration>`**, red **`✗ <duration>`**, and amber **`• mod`** when edited after execution.
+  - Inline code editing with Kate's `KSyntaxHighlighting` and auto-expanding multi-line height.
+  - Inline Markdown cells: rendered cleanly by default; **double-click** (or click `✎`) to edit, `Ctrl+Enter` to re-render.
+  - Rich outputs: PNG/JPEG/WEBP/GIF/SVG plots, ANSI-colored `stdout`/`stderr` & tracebacks, and VS Code-style borderless **pandas DataFrame HTML tables** with horizontal scrolling.
+- **Live Python Autocomplete**: powered by `ipykernel`/Jedi or `dir()` introspection on live objects in memory (`df.`, `pd.`), Python builtins, keywords, and notebook identifiers (`Ctrl+Space` or automatic).
+
+**Notebook Shortcuts:**
+- `Ctrl+Enter` — Run active code cell (or render Markdown cell)
+- `Shift+Enter` — Run active cell and move to / create next cell
+- `Ctrl+Space` — Trigger Python autocomplete popup
+- `Ctrl+S` — Save `.ipynb` (with outputs and `execution_count`)
+
+---
+
+## 2. Live Markdown Preview (`kate-markdown-preview`)
+
+Fast, lightweight Markdown renderer built directly on Qt's `md4c` parser (`QTextDocument::MarkdownDialectGitHub`) and `KSyntaxHighlighting`:
+
+- **Floating `Preview Markdown` button** inside `.md` / `.markdown` tabs (no permanent icon cluttering Kate's right sidebar when editing non-Markdown files).
+- **Syntax-highlighted fenced code blocks** (`Rust`, `C++`, `Python`, `Bash`, `JSON`, etc.) using your active Kate color theme.
+- **Theme-synchronized**: automatically adapts background, headings, inline code pills, blockquotes, links, and tables to **Cobalt2**, **Tokyo Night**, **Breeze Dark/Light**, or any Kate theme.
+- **Bidirectional scroll sync**, **Pin** (keep a Markdown doc open while editing code), **Zoom**, clickable local `.md` links, and **HTML export**.
+
+---
+
+## 3. Inline Git Blame (`kate-git-blame`)
+
+Lightweight native Git blame plugin for Kate 6:
+
+- Displays commit author, date/time, and commit summary inline at the end of the active cursor line for Git-tracked files.
+- Shows uncommitted/edited lines as **Sin confirmar** even before saving.
+- Hovering over the annotation opens a detailed card with the full commit hash, author email, timestamp, and initials avatar (100% local, zero external requests).
+
+---
+
+## 4. Inline LSP Diagnostics (`kate-inline-diagnostics`)
+
+Displays compiler and linter diagnostics directly inline at the end of lines using Kate's native diagnostics model (e.g., from **LSP Client** / `rust-analyzer`, `clangd`, `pyright`):
+
+- Prioritizes errors when multiple diagnostics share a line and indicates remaining count.
+- Hover popup card displays full untruncated messages for every diagnostic on that line.
+- Automatically clears stale hints as you type and refreshes when new diagnostics arrive.
+
+---
+
+## 5. Cobalt2 Color Theme (`themes/Cobalt2.theme`)
+
+Port of Wes Bos's popular **Cobalt2** VS Code theme for `KSyntaxHighlighting` / Kate:
+
+- Signature deep navy background (`#193549`), current line (`#1F4662`), selection (`#0050A4`), gold functions (`#FFC600`), orange keywords (`#FF9D00`), mint strings (`#A5FF90`), pink constants (`#FF628C`), and electric-blue comments (`#0088FF`).
+- Includes custom Markdown styling rules and integrates seamlessly with both `kate-markdown-preview` and `kate-ipynb-preview`.
 
 ---
 
 ## Requirements
 
-- CMake `>= 3.20`, C++20 compiler (`g++` or `clang++`)
-- `extra-cmake-modules` (ECM `>= 6.0`)
-- Qt 6 (`Core`, `Gui`, `Widgets`, `Test`)
-- KDE Frameworks 6 development packages:
+- **CMake** `>= 3.20`
+- **C++20 compiler** (`g++` or `clang++`)
+- **extra-cmake-modules** (`ECM >= 6.0`)
+- **Qt 6** (`Core`, `Gui`, `Widgets`, `Test`)
+- **KDE Frameworks 6** development libraries:
   - `KF6CoreAddons`
   - `KF6I18n`
   - `KF6SyntaxHighlighting`
   - `KF6TextEditor`
   - `KF6WidgetsAddons`
-- Python 3 (for executing Jupyter Notebook cells in `kate-ipynb-preview`)
+- **Python 3** *(required only for executing code cells in `kate-ipynb-preview`; `ipykernel` + `jupyter_client` optional)*
 
-### Installing dependencies
+### Install Build Dependencies
 
 **Fedora:**
 ```sh
@@ -69,23 +135,36 @@ sudo apt install cmake g++ extra-cmake-modules qt6-base-dev \
   libkf6texteditor-dev libkf6widgetsaddons-dev
 ```
 
+**openSUSE Tumbleweed:**
+```sh
+sudo zypper install cmake gcc-c++ extra-cmake-modules qt6-base-devel \
+  kf6-kcoreaddons-devel kf6-ki18n-devel kf6-ksyntaxhighlighting-devel \
+  kf6-ktexteditor-devel kf6-kwidgetsaddons-devel
+```
+
 ---
 
-## Quick Install (All Plugins + Cobalt2 Theme)
+## Quick Install (Everything)
 
-**User-local install (recommended, no `sudo` required):**
+Clone the repository:
 ```sh
+git clone https://github.com/amadeuscam/kate-plugins.git
+cd kate-plugins
 chmod +x install.sh
+```
+
+**Option 1 — User-local install (recommended, no `sudo` required):**
+```sh
 ./install.sh
 ```
-This builds & tests all 4 plugins, installs `.so` modules to `~/.local/lib64/plugins/kf6/ktexteditor` (or `~/.local/lib/plugins/kf6/ktexteditor`), configures `QT_PLUGIN_PATH` in `~/.config/environment.d/qt-local-plugins.conf`, and installs `Cobalt2.theme` to `~/.local/share/org.kde.syntax-highlighting/themes/`.
+Builds and runs all unit/integration tests, installs `.so` plugins into `~/.local/lib64/plugins/kf6/ktexteditor` (or `~/.local/lib/plugins/kf6/ktexteditor`), configures `QT_PLUGIN_PATH` via `~/.config/environment.d/qt-local-plugins.conf` and `systemctl --user`, and installs `Cobalt2.theme` into `~/.local/share/org.kde.syntax-highlighting/themes/`.
 
-**System-wide install (no `QT_PLUGIN_PATH` needed):**
+**Option 2 — System-wide install (no `QT_PLUGIN_PATH` needed):**
 ```sh
 ./install.sh --system
 ```
 
-**Build & run tests only:**
+**Run build & tests only (without installing):**
 ```sh
 ./install.sh --test-only
 ```
@@ -96,7 +175,7 @@ This builds & tests all 4 plugins, installs `.so` modules to `~/.local/lib64/plu
 
 ### Option A — Using `./install.sh --only`
 
-Install only the component(s) you want (combine with `--user`, `--system`, or `--test-only`):
+Install only the specific plugin(s) or theme you want (combine with `--user`, `--system`, `--test-only`, or `--no-tests`):
 
 ```sh
 # Only the Jupyter Notebook plugin
@@ -116,24 +195,22 @@ Install only the component(s) you want (combine with `--user`, `--system`, or `-
 ./install.sh --system --only kate-ipynb-preview,kate-markdown-preview,theme
 ```
 
-### Option B — Manual Build per Component
+### Option B — Manual Build & Install per Component
 
-**1. Any single plugin (system-wide install):**
+**1. Any single plugin (system-wide):**
 ```sh
-# Replace <plugin-dir> with:
-#   kate-ipynb-preview | kate-markdown-preview | kate-git-blame | kate-inline-diagnostics
+# <plugin-dir> = kate-ipynb-preview | kate-markdown-preview | kate-git-blame | kate-inline-diagnostics
 cd <plugin-dir>
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j"$(nproc)"
 QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
 
-# Install .so into Qt6/Kate's plugin directory
 PLUGIN_DIR="$(qtpaths6 --plugin-dir)/kf6/ktexteditor"
 sudo mkdir -p "$PLUGIN_DIR"
 sudo install -m 755 "$(find build -name '*.so' | head -n1)" "$PLUGIN_DIR/"
 ```
 
-**2. Any single plugin (user-local install without `sudo`):**
+**2. Any single plugin (user-local without `sudo`):**
 ```sh
 cd <plugin-dir>
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -141,7 +218,6 @@ cmake --build build -j"$(nproc)"
 mkdir -p ~/.local/lib64/plugins/kf6/ktexteditor
 install -m 755 "$(find build -name '*.so' | head -n1)" ~/.local/lib64/plugins/kf6/ktexteditor/
 
-# Ensure Qt/Kate discovers ~/.local plugins
 mkdir -p ~/.config/environment.d
 echo "QT_PLUGIN_PATH=$HOME/.local/lib64/plugins:$(qtpaths6 --plugin-dir)" > ~/.config/environment.d/qt-local-plugins.conf
 systemctl --user set-environment "QT_PLUGIN_PATH=$HOME/.local/lib64/plugins:$(qtpaths6 --plugin-dir)"
@@ -155,15 +231,29 @@ cp themes/Cobalt2.theme ~/.local/share/org.kde.syntax-highlighting/themes/
 
 ---
 
-## Enabling in Kate
+## Enabling Plugins & Theme in Kate
 
-1. Restart Kate so it picks up the installed plugins.
-2. Open **Settings → Configure Kate → Plugins** and enable:
+1. **Restart Kate** completely so it picks up newly installed plugins and `QT_PLUGIN_PATH`.
+2. Go to **Settings → Configure Kate → Plugins** and check:
    - **Jupyter Notebook Preview**
    - **Markdown Preview**
-   - **Git Blame por linea** *(disable Kate's built-in Git Blame if you want to avoid duplicate inline hints)*
-   - **Diagnosticos en linea** *(alongside **LSP Client**)*
-3. Select **Cobalt2** in **Settings → Configure Kate → Color Themes**.
+   - **Git Blame por linea** *(optional: uncheck Kate's built-in Git Blame to avoid duplicate inline hints)*
+   - **Diagnosticos en linea** *(recommended alongside **LSP Client**)*
+3. To use **Cobalt2**, go to **Settings → Configure Kate → Color Themes** and select **Cobalt2**.
+
+> **Note about Kate sessions:** Kate stores enabled plugins **per session**. If you open a folder in a new anonymous session or switch sessions, make sure the plugins are checked in that session's **Settings → Configure Kate → Plugins** dialog.
+
+---
+
+## Troubleshooting
+
+- **Plugins do not show up in Settings → Configure Kate → Plugins**:
+  - Verify `QT_PLUGIN_PATH` includes `~/.local/lib64/plugins` (`systemctl --user show-environment | grep QT_PLUGIN_PATH`) or install system-wide with `./install.sh --system`.
+  - Close all running Kate windows (`kate`) and launch Kate again so it inherits the updated environment.
+- **Jupyter Notebook `.venv` packages (`pandas`, `matplotlib`, `ipykernel`) not found**:
+  - Click the Python button in the notebook toolbar (`python3`) and select `<your-project>/.venv/bin/python` (do not resolve the symlink to `/usr/bin/python`).
+
+---
 
 ## License
 
