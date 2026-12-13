@@ -70,6 +70,7 @@ private:
     bool m_ready = false;
     bool m_busy = false;
     QString m_pythonVersion;
+    QString m_backendName;
 };
 
 } // namespace KateNotebook

@@ -36,6 +36,7 @@ private Q_SLOTS:
     void executesCellsWithPersistentNamespaceAndErrors();
     void buildsInteractiveNotebookWidget();
     void keepsMultilineCodeEditorVisibleAndCompletesPython();
+    void usesIpykernelWhenAvailableInVenv();
 
 private:
     KSyntaxHighlighting::Repository m_repo;
@@ -331,6 +332,42 @@ void TestNotebookRenderer::keepsMultilineCodeEditorVisibleAndCompletesPython()
     kernel.requestCompletions(0, QStringLiteral("pri"), QString());
     QVERIFY(compSpy.wait(5000));
     QVERIFY(compSpy.at(0).at(2).toStringList().contains(QStringLiteral("print")));
+}
+
+void TestNotebookRenderer::usesIpykernelWhenAvailableInVenv()
+{
+    const QString dsDir = QStringLiteral("/home/lucian/Documents/repos/datascience");
+    const QString venvPy = NotebookKernel::detectPython(dsDir);
+    if (!venvPy.contains(QStringLiteral(".venv"))) {
+        QSKIP("datascience .venv not present");
+    }
+
+    NotebookKernel kernel;
+    kernel.setWorkingDirectory(dsDir);
+    kernel.setPythonExecutable(venvPy);
+
+    QSignalSpy stateSpy(&kernel, &NotebookKernel::kernelStateChanged);
+    QSignalSpy finishSpy(&kernel, &NotebookKernel::cellFinished);
+    QSignalSpy compSpy(&kernel, &NotebookKernel::completionsReady);
+
+    // Run IPython line magic only supported by real ipykernel
+    kernel.enqueueCell(0, QStringLiteral("%pwd\nimport pandas as pd\ndf = pd.DataFrame({'col_alpha': [1, 2]})"));
+    QVERIFY(finishSpy.wait(15000));
+    QCOMPARE(finishSpy.count(), 1);
+    QCOMPARE(finishSpy.at(0).at(3).toBool(), false);
+
+    bool sawIpykernel = false;
+    for (const QList<QVariant> &args : stateSpy) {
+        if (args.at(2).toString().contains(QStringLiteral("ipykernel"))) {
+            sawIpykernel = true;
+            break;
+        }
+    }
+    QVERIFY2(sawIpykernel, "Expected NotebookKernel to select ipykernel backend in .venv");
+
+    kernel.requestCompletions(0, QStringLiteral("df.col_"), QString());
+    QVERIFY(compSpy.wait(5000));
+    QVERIFY(compSpy.at(0).at(2).toStringList().contains(QStringLiteral("col_alpha")));
 }
 
 QTEST_MAIN(TestNotebookRenderer)

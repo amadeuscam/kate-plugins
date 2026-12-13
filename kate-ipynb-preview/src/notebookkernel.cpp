@@ -22,10 +22,14 @@ namespace
 
 const char *kWorkerScript = R"PY(
 import ast
+import atexit
 import base64
 import contextlib
 import io
 import json
+import os
+import queue
+import re
 import subprocess
 import sys
 import traceback
@@ -36,6 +40,53 @@ _proto_in = sys.stdin
 def _send(obj):
     _proto_out.write(json.dumps(obj, ensure_ascii=False) + "\n")
     _proto_out.flush()
+
+_USE_IPYKERNEL = False
+_km = None
+_kc = None
+
+try:
+    import jupyter_client
+    import ipykernel  # noqa: F401
+    _km = jupyter_client.KernelManager(
+        kernel_cmd=[sys.executable, "-m", "ipykernel_launcher", "-f", "{connection_file}"]
+    )
+    _km.start_kernel()
+    _kc = _km.client()
+    _kc.start_channels()
+    _kc.wait_for_ready(timeout=20)
+    _USE_IPYKERNEL = True
+except Exception:
+    if _kc is not None:
+        try:
+            _kc.stop_channels()
+        except Exception:
+            pass
+    if _km is not None:
+        try:
+            _km.shutdown_kernel(now=True)
+        except Exception:
+            pass
+    _km = None
+    _kc = None
+    _USE_IPYKERNEL = False
+
+def _cleanup_ipykernel():
+    global _km, _kc
+    if _kc is not None:
+        try:
+            _kc.stop_channels()
+        except Exception:
+            pass
+        _kc = None
+    if _km is not None:
+        try:
+            _km.shutdown_kernel(now=True)
+        except Exception:
+            pass
+        _km = None
+
+atexit.register(_cleanup_ipykernel)
 
 _ns = {"__name__": "__main__"}
 _exec_count = 0
@@ -89,7 +140,7 @@ def _collect_matplotlib(outputs):
     except Exception:
         pass
 
-def _run_code(code, exec_count):
+def _run_code_builtin(code, exec_count):
     outputs = []
     stdout_buf = io.StringIO()
     stderr_buf = io.StringIO()
@@ -174,10 +225,88 @@ def _run_code(code, exec_count):
     _collect_matplotlib(outputs)
     return outputs, had_error
 
-def _complete(expr, all_code):
+def _run_code_ipykernel(code):
+    while True:
+        try:
+            _kc.get_iopub_msg(timeout=0)
+        except queue.Empty:
+            break
+
+    msg_id = _kc.execute(code, store_history=True)
+    outputs = []
+    had_error = False
+    exec_count = 0
+
+    while True:
+        try:
+            msg = _kc.get_iopub_msg(timeout=0.4)
+        except queue.Empty:
+            continue
+        except KeyboardInterrupt:
+            try:
+                _km.interrupt_kernel()
+            except Exception:
+                pass
+            continue
+
+        if msg.get("parent_header", {}).get("msg_id") != msg_id:
+            continue
+
+        mtype = msg.get("msg_type")
+        content = msg.get("content", {})
+
+        if mtype == "status" and content.get("execution_state") == "idle":
+            break
+        elif mtype == "stream":
+            name = content.get("name", "stdout")
+            text = content.get("text", "")
+            if outputs and outputs[-1].get("output_type") == "stream" and outputs[-1].get("name") == name:
+                outputs[-1]["text"] += text
+            else:
+                outputs.append({"output_type": "stream", "name": name, "text": text})
+        elif mtype == "display_data":
+            outputs.append({
+                "output_type": "display_data",
+                "data": content.get("data", {}),
+                "metadata": content.get("metadata", {}),
+            })
+        elif mtype == "execute_result":
+            ec = content.get("execution_count", 0)
+            if ec:
+                exec_count = ec
+            outputs.append({
+                "output_type": "execute_result",
+                "execution_count": ec,
+                "data": content.get("data", {}),
+                "metadata": content.get("metadata", {}),
+            })
+        elif mtype == "error":
+            had_error = True
+            outputs.append({
+                "output_type": "error",
+                "ename": content.get("ename", "Error"),
+                "evalue": content.get("evalue", ""),
+                "traceback": content.get("traceback", []),
+            })
+        elif mtype == "clear_output":
+            outputs.clear()
+
+    while True:
+        try:
+            reply = _kc.get_shell_msg(timeout=2.0)
+            if reply.get("parent_header", {}).get("msg_id") == msg_id:
+                ec = reply.get("content", {}).get("execution_count")
+                if isinstance(ec, int):
+                    exec_count = ec
+                break
+        except queue.Empty:
+            break
+
+    return outputs, had_error, exec_count
+
+def _complete_builtin(expr, all_code):
     import builtins
     import keyword
-    import re
 
     matches = set()
     if "." in expr:
@@ -223,7 +352,34 @@ def _complete(expr, all_code):
                 matches.add(tok)
     return sorted(matches, key=lambda n: (n.startswith("_"), n.lower()))[:80]
 
-_send({"type": "ready", "python": ".".join(map(str, sys.version_info[:3]))})
+def _complete_ipykernel(expr, all_code):
+    try:
+        cid = _kc.complete(expr, len(expr))
+        while True:
+            reply = _kc.get_shell_msg(timeout=2.0)
+            if reply.get("parent_header", {}).get("msg_id") == cid:
+                c = reply.get("content", {})
+                raw_matches = c.get("matches", [])
+                cursor_start = c.get("cursor_start", 0)
+                last_dot = expr.rfind(".")
+                items = set()
+                for m in raw_matches:
+                    if last_dot >= 0 and cursor_start <= last_dot and "." in m:
+                        m = m.rsplit(".", 1)[-1]
+                    items.add(m)
+                if "." not in expr and all_code:
+                    for tok in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", all_code):
+                        if tok.startswith(expr) and tok != expr:
+                            items.add(tok)
+                return sorted(items, key=lambda n: (n.startswith("_"), n.lower()))[:80]
+    except Exception:
+        return _complete_builtin(expr, all_code)
+
+_send({
+    "type": "ready",
+    "python": ".".join(map(str, sys.version_info[:3])),
+    "backend": "ipykernel" if _USE_IPYKERNEL else "builtin",
+})
 
 while True:
     try:
@@ -246,22 +402,27 @@ while True:
         req_id = req.get("id")
         expr = req.get("expr", "")
         all_code = req.get("all_code", "")
-        _send({"type": "completions", "id": req_id, "items": _complete(expr, all_code)})
+        items = _complete_ipykernel(expr, all_code) if _USE_IPYKERNEL else _complete_builtin(expr, all_code)
+        _send({"type": "completions", "id": req_id, "items": items})
         continue
     if rtype == "execute":
         req_id = req.get("id")
         code = req.get("code", "")
-        _exec_count += 1
-        try:
-            outputs, had_error = _run_code(code, _exec_count)
-        except KeyboardInterrupt:
-            outputs = [{
-                "output_type": "error",
-                "ename": "KeyboardInterrupt",
-                "evalue": "Execution interrupted",
-                "traceback": ["KeyboardInterrupt: Execution interrupted by user"],
-            }]
-            had_error = True
+        if _USE_IPYKERNEL:
+            outputs, had_error, ec = _run_code_ipykernel(code)
+            _exec_count = ec or (_exec_count + 1)
+        else:
+            _exec_count += 1
+            try:
+                outputs, had_error = _run_code_builtin(code, _exec_count)
+            except KeyboardInterrupt:
+                outputs = [{
+                    "output_type": "error",
+                    "ename": "KeyboardInterrupt",
+                    "evalue": "Execution interrupted",
+                    "traceback": ["KeyboardInterrupt: Execution interrupted by user"],
+                }]
+                had_error = True
         _send({
             "type": "result",
             "id": req_id,
@@ -269,6 +430,8 @@ while True:
             "outputs": outputs,
             "had_error": had_error,
         })
+
+_cleanup_ipykernel()
 )PY";
 
 } // namespace
@@ -297,7 +460,7 @@ QString NotebookKernel::detectPython(const QString &workingDir)
         for (const QString &cand : candidates) {
             const QFileInfo fi(cand);
             if (fi.exists() && fi.isExecutable()) {
-                return fi.canonicalFilePath();
+                return QDir::cleanPath(fi.absoluteFilePath());
             }
         }
     }
@@ -425,7 +588,7 @@ void NotebookKernel::dispatchNext()
     const QByteArray payload = QJsonDocument(req).toJson(QJsonDocument::Compact) + '\n';
     m_process->write(payload);
 
-    Q_EMIT kernelStateChanged(true, true, QStringLiteral("Python %1 (busy)").arg(m_pythonVersion));
+    Q_EMIT kernelStateChanged(true, true, QStringLiteral("Python %1 · %2 (busy)").arg(m_pythonVersion, m_backendName));
     Q_EMIT cellStarted(m_activeTask.cellIndex);
 }
 
@@ -457,7 +620,8 @@ void NotebookKernel::onReadyReadStdout()
         if (type == QStringLiteral("ready")) {
             m_ready = true;
             m_pythonVersion = obj.value(QStringLiteral("python")).toString();
-            Q_EMIT kernelStateChanged(true, false, QStringLiteral("Python %1 (ready)").arg(m_pythonVersion));
+            m_backendName = obj.value(QStringLiteral("backend")).toString(QStringLiteral("builtin"));
+            Q_EMIT kernelStateChanged(true, false, QStringLiteral("Python %1 · %2 (ready)").arg(m_pythonVersion, m_backendName));
             dispatchNext();
         } else if (type == QStringLiteral("completions")) {
             QStringList items;
@@ -483,7 +647,7 @@ void NotebookKernel::onReadyReadStdout()
                 m_queue.clear();
             }
 
-            Q_EMIT kernelStateChanged(true, false, QStringLiteral("Python %1 (ready)").arg(m_pythonVersion));
+            Q_EMIT kernelStateChanged(true, false, QStringLiteral("Python %1 · %2 (ready)").arg(m_pythonVersion, m_backendName));
             Q_EMIT cellFinished(cellIdx, execCount, outputs, hadError);
             dispatchNext();
         }
