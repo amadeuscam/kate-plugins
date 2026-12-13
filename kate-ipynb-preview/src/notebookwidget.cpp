@@ -1314,6 +1314,7 @@ NotebookWidget::NotebookWidget(KTextEditor::Document *doc,
             }
         });
         connect(m_doc, &KTextEditor::Document::documentNameChanged, this, &NotebookWidget::updateStatusLabel);
+        connect(m_doc, &KTextEditor::Document::modifiedChanged, this, &NotebookWidget::updateStatusLabel);
     }
 
     updateThemeStyles();
@@ -1453,7 +1454,7 @@ void NotebookWidget::updateStatusLabel()
         return;
     }
     const QString docName = m_doc->documentName().isEmpty() ? QStringLiteral("Notebook.ipynb") : m_doc->documentName();
-    setWindowTitle(docName);
+    setWindowTitle(m_doc->isModified() ? QString(docName + QStringLiteral(" *")) : docName);
 
     if (m_pythonBtn) {
         const QString pyName = QFileInfo(m_kernel->pythonExecutable()).fileName();

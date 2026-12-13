@@ -15,6 +15,7 @@
 #include <QFontDatabase>
 #include <QIcon>
 #include <QPushButton>
+#include <QTabBar>
 #include <QTimer>
 
 namespace KateNotebook
@@ -46,18 +47,67 @@ NotebookPreviewPluginView::NotebookPreviewPluginView(NotebookPreviewPlugin *plug
 
 NotebookPreviewPluginView::~NotebookPreviewPluginView()
 {
+    m_shuttingDown = true;
     if (m_activeView) {
         m_activeView->removeEventFilter(this);
     }
     if (m_floatingButton) {
         delete m_floatingButton;
     }
+    const auto docs = m_hiddenJsonTabs.keys();
+    for (KTextEditor::Document *d : docs) {
+        setJsonTabVisible(d, true);
+    }
+    m_hiddenJsonTabs.clear();
+
     const auto widgets = m_notebooks.values();
     m_notebooks.clear();
     for (const QPointer<NotebookWidget> &w : widgets) {
         if (w) {
             m_mainWindow->removeWidget(w);
         }
+    }
+}
+
+QTabBar *NotebookPreviewPluginView::findTabBarForView(KTextEditor::View *view)
+{
+    if (!view) {
+        return nullptr;
+    }
+    for (QWidget *p = view->parentWidget(); p; p = p->parentWidget()) {
+        const auto bars = p->findChildren<QTabBar *>();
+        for (QTabBar *tb : bars) {
+            if (tb && tb->count() > 0) {
+                return tb;
+            }
+        }
+    }
+    return nullptr;
+}
+
+void NotebookPreviewPluginView::setJsonTabVisible(KTextEditor::Document *doc, bool visible)
+{
+    auto it = m_hiddenJsonTabs.find(doc);
+    if (it == m_hiddenJsonTabs.end() || !it->tabBar) {
+        return;
+    }
+    QTabBar *tb = it->tabBar;
+    int idx = it->lastKnownIndex;
+    const QString expectedName = doc ? doc->documentName() : it->docName;
+
+    if (idx < 0 || idx >= tb->count() || (!expectedName.isEmpty() && !tb->tabText(idx).contains(expectedName))) {
+        idx = -1;
+        for (int i = 0; i < tb->count(); ++i) {
+            if (!expectedName.isEmpty() && tb->tabText(i).contains(expectedName)) {
+                idx = i;
+                break;
+            }
+        }
+    }
+
+    if (idx >= 0 && idx < tb->count()) {
+        it->lastKnownIndex = idx;
+        tb->setTabVisible(idx, visible);
     }
 }
 
@@ -143,10 +193,16 @@ void NotebookPreviewPluginView::openVisualNotebook(KTextEditor::Document *doc, K
         return;
     }
 
+    QTabBar *tabBar = findTabBarForView(sourceView);
+    const int preCount = tabBar ? tabBar->count() : 0;
+    const int preIdx = tabBar ? tabBar->currentIndex() : -1;
+
     QPointer<NotebookWidget> nb = m_notebooks.value(doc);
+    bool newlyAdded = false;
     if (!nb) {
         nb = new NotebookWidget(doc, m_plugin->repository());
         m_notebooks.insert(doc, nb);
+        newlyAdded = true;
 
         if (sourceView) {
             const QFont mono = sourceView->configValue(QStringLiteral("font")).value<QFont>();
@@ -158,11 +214,13 @@ void NotebookPreviewPluginView::openVisualNotebook(KTextEditor::Document *doc, K
                 return;
             }
             m_jsonModeDocs.insert(doc);
+            setJsonTabVisible(doc, true);
             m_mainWindow->activateView(doc);
         });
 
         connect(doc, &QObject::destroyed, this, [this, doc]() {
             m_jsonModeDocs.remove(doc);
+            m_hiddenJsonTabs.remove(doc);
             if (auto w = m_notebooks.take(doc)) {
                 m_mainWindow->removeWidget(w);
             }
@@ -181,6 +239,17 @@ void NotebookPreviewPluginView::openVisualNotebook(KTextEditor::Document *doc, K
     if (m_mainWindow->activeWidget() != nb) {
         m_mainWindow->activateWidget(nb);
     }
+
+    if (tabBar && preIdx >= 0) {
+        int jsonIdx = preIdx;
+        if (newlyAdded && tabBar->count() > preCount && tabBar->currentIndex() <= preIdx) {
+            jsonIdx = preIdx + 1;
+        }
+        if (jsonIdx >= 0 && jsonIdx < tabBar->count() && jsonIdx != tabBar->currentIndex()) {
+            m_hiddenJsonTabs.insert(doc, {tabBar, jsonIdx, doc->documentName()});
+            tabBar->setTabVisible(jsonIdx, false);
+        }
+    }
 }
 
 void NotebookPreviewPluginView::onWidgetRemoved(QWidget *widget)
@@ -189,8 +258,20 @@ void NotebookPreviewPluginView::onWidgetRemoved(QWidget *widget)
         if (it.value() == widget) {
             KTextEditor::Document *doc = it.key();
             m_notebooks.erase(it);
-            if (doc) {
+            if (doc && !m_shuttingDown) {
+                setJsonTabVisible(doc, true);
+                m_hiddenJsonTabs.remove(doc);
                 m_jsonModeDocs.insert(doc);
+                QPointer<KTextEditor::Document> docPtr(doc);
+                QTimer::singleShot(0, this, [this, docPtr]() {
+                    if (!docPtr) {
+                        return;
+                    }
+                    const auto views = docPtr->views();
+                    for (KTextEditor::View *v : views) {
+                        m_mainWindow->closeView(v);
+                    }
+                });
             }
             break;
         }

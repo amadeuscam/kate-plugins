@@ -14,6 +14,7 @@
 #include <QSet>
 
 class QPushButton;
+class QTabBar;
 
 namespace KTextEditor
 {
@@ -58,16 +59,26 @@ private:
     void onActiveViewChanged(KTextEditor::View *view);
     void onWidgetRemoved(QWidget *widget);
     void openVisualNotebook(KTextEditor::Document *doc, KTextEditor::View *sourceView);
+    void setJsonTabVisible(KTextEditor::Document *doc, bool visible);
     void updateFloatingButton();
     void positionFloatingButton();
 
     static bool isNotebookDocument(KTextEditor::Document *doc);
+    static QTabBar *findTabBarForView(KTextEditor::View *view);
+
+    struct JsonTabRef {
+        QPointer<QTabBar> tabBar;
+        int lastKnownIndex = -1;
+        QString docName;
+    };
 
     NotebookPreviewPlugin *m_plugin = nullptr;
     KTextEditor::MainWindow *m_mainWindow = nullptr;
 
     QHash<KTextEditor::Document *, QPointer<NotebookWidget>> m_notebooks;
+    QHash<KTextEditor::Document *, JsonTabRef> m_hiddenJsonTabs;
     QSet<KTextEditor::Document *> m_jsonModeDocs;
+    bool m_shuttingDown = false;
 
     QPointer<KTextEditor::View> m_activeView;
     QPointer<QPushButton> m_floatingButton;
