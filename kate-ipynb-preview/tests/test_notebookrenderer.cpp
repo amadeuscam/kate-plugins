@@ -13,11 +13,16 @@
 #include <KSyntaxHighlighting/Theme>
 
 #include <QAction>
+#include <QAbstractItemView>
+#include <QCompleter>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QMainWindow>
+#include <QPushButton>
 #include <QScrollBar>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSignalSpy>
 #include <QTextBlock>
@@ -43,9 +48,19 @@ private Q_SLOTS:
     void usesIpykernelWhenAvailableInVenv();
     void wideHtmlTableDoesNotClipBottomLine();
     void smartPythonIndentAndPairsWork();
+    void vscodeCommentShortcutsAreOptInAndUndoable();
+    void vscodeLineShortcutsEditCells();
+    void savesNotebookCommentShortcut();
     void lspProvidesDiagnosticsAndCompletions();
     void formatsPythonCellsCleanly();
     void savesLocalNotebookWithoutDialog();
+    void savesPendingEditThroughDocument();
+    void preservesPendingEditWhenCellFinishes();
+    void reportsReadOnlySaveFailure();
+    void savesWithCompletionPopupOpen();
+    void savesEditedCellsAndStructure();
+    void opensAndSavesNotebookWithLongOutputLine();
+    void keepsLongReadOnlyNotebookProtected();
 
 private:
     KSyntaxHighlighting::Repository m_repo;
@@ -451,6 +466,154 @@ void TestNotebookRenderer::smartPythonIndentAndPairsWork()
     QCOMPARE(lines.at(2), QStringLiteral("y = 1"));
 }
 
+void TestNotebookRenderer::vscodeCommentShortcutsAreOptInAndUndoable()
+{
+    CellCodeEditor editor;
+    editor.setCommentMarkers(QStringLiteral("#"), QStringLiteral("\"\"\""), QStringLiteral("\"\"\""));
+    editor.setPlainText(QStringLiteral("x = 1\n    y = 2\nz = 3"));
+    editor.show();
+
+    QTest::keyClick(&editor, Qt::Key_8, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("x = 1\n    y = 2\nz = 3"));
+
+    qApp->setProperty("kate-vscode-personal-keybindings", true);
+    const auto resetProperty = qScopeGuard([] { qApp->setProperty("kate-vscode-personal-keybindings", QVariant()); });
+    QTextCursor cursor = editor.textCursor();
+    cursor.setPosition(0);
+    cursor.setPosition(16, QTextCursor::KeepAnchor);
+    editor.setTextCursor(cursor);
+    QTest::keyClick(&editor, Qt::Key_8, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("# x = 1\n    # y = 2\nz = 3"));
+    QTest::keyClick(&editor, Qt::Key_8, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("x = 1\n    y = 2\nz = 3"));
+    editor.undo();
+    QCOMPARE(editor.toPlainText(), QStringLiteral("# x = 1\n    # y = 2\nz = 3"));
+    editor.undo();
+    QCOMPARE(editor.toPlainText(), QStringLiteral("x = 1\n    y = 2\nz = 3"));
+
+    cursor = editor.textCursor();
+    cursor.clearSelection();
+    cursor.setPosition(0);
+    editor.setTextCursor(cursor);
+    QTest::keyClick(&editor, Qt::Key_7, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("\"\"\"x = 1\"\"\"\n    y = 2\nz = 3"));
+    QTest::keyClick(&editor, Qt::Key_7, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("x = 1\n    y = 2\nz = 3"));
+
+    editor.setReadOnly(true);
+    QTest::keyClick(&editor, Qt::Key_8, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("x = 1\n    y = 2\nz = 3"));
+}
+
+void TestNotebookRenderer::vscodeLineShortcutsEditCells()
+{
+    CellCodeEditor editor;
+    editor.setPlainText(QStringLiteral("a\nb\nc"));
+    editor.show();
+    QTest::keyClick(&editor, Qt::Key_Down, Qt::AltModifier | Qt::ShiftModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a\nb\nc"));
+
+    qApp->setProperty("kate-vscode-personal-keybindings", true);
+    const auto resetProperty = qScopeGuard([] { qApp->setProperty("kate-vscode-personal-keybindings", QVariant()); });
+    auto select = [&editor](int anchor, int position) {
+        QTextCursor cursor = editor.textCursor();
+        cursor.setPosition(anchor);
+        cursor.setPosition(position, QTextCursor::KeepAnchor);
+        editor.setTextCursor(cursor);
+    };
+    select(2, 2);
+    QTest::keyClick(&editor, Qt::Key_Down, Qt::AltModifier | Qt::ShiftModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a\nb\nb\nc"));
+    QCOMPARE(editor.textCursor().blockNumber(), 2);
+    editor.undo();
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a\nb\nc"));
+    select(2, 2);
+    QTest::keyClick(&editor, Qt::Key_Up, Qt::AltModifier | Qt::ShiftModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a\nb\nb\nc"));
+    QCOMPARE(editor.textCursor().blockNumber(), 1);
+    editor.setPlainText(QStringLiteral("a\nb\nc"));
+
+    select(2, 2);
+    QTest::keyClick(&editor, Qt::Key_Down, Qt::AltModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a\nc\nb"));
+    QCOMPARE(editor.textCursor().blockNumber(), 2);
+    QTest::keyClick(&editor, Qt::Key_Down, Qt::AltModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a\nc\nb"));
+    QTest::keyClick(&editor, Qt::Key_Up, Qt::AltModifier);
+    QTest::keyClick(&editor, Qt::Key_Up, Qt::AltModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("b\na\nc"));
+    QCOMPARE(editor.textCursor().blockNumber(), 0);
+
+    select(0, 3);
+    QTest::keyClick(&editor, Qt::Key_Down, Qt::AltModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("c\nb\na"));
+    QCOMPARE(editor.textCursor().selectedText(), QStringLiteral("b\u2029a"));
+
+    select(2, 2);
+    QTest::keyClick(&editor, Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("c\na"));
+    QTest::keyClick(&editor, Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("c"));
+    QTest::keyClick(&editor, Qt::Key_K, Qt::ControlModifier | Qt::ShiftModifier);
+    QCOMPARE(editor.toPlainText(), QString());
+
+    editor.setPlainText(QStringLiteral("a\nb\nc"));
+    select(0, 0);
+    QTest::keyClick(&editor, Qt::Key_L, Qt::ControlModifier);
+    QCOMPARE(editor.textCursor().selectedText(), QStringLiteral("a\u2029"));
+    QTest::keyClick(&editor, Qt::Key_L, Qt::ControlModifier);
+    QCOMPARE(editor.textCursor().selectedText(), QStringLiteral("a\u2029b\u2029"));
+
+    select(2, 2);
+    QTest::keyClick(&editor, Qt::Key_BracketRight, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a\n    b\nc"));
+    QTest::keyClick(&editor, Qt::Key_BracketLeft, Qt::ControlModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a\nb\nc"));
+
+    editor.setReadOnly(true);
+    QTest::keyClick(&editor, Qt::Key_Down, Qt::AltModifier);
+    QCOMPARE(editor.toPlainText(), QStringLiteral("a\nb\nc"));
+}
+
+void TestNotebookRenderer::savesNotebookCommentShortcut()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString path = tmpDir.filePath(QStringLiteral("comment.ipynb"));
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write("{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{\"custom\":\"keep\"},"
+                           "\"cells\":[{\"cell_type\":\"code\",\"metadata\":{},\"execution_count\":1,"
+                           "\"outputs\":[{\"output_type\":\"stream\",\"name\":\"stdout\",\"text\":[\"keep\"]}],"
+                           "\"source\":[\"x = 1\\n\",\"y = 2\"]}]}") > 0);
+    }
+
+    qApp->setProperty("kate-vscode-personal-keybindings", true);
+    const auto resetProperty = qScopeGuard([] { qApp->setProperty("kate-vscode-personal-keybindings", QVariant()); });
+    auto *doc = KTextEditor::Editor::instance()->createDocument(nullptr);
+    QVERIFY(doc->openUrl(QUrl::fromLocalFile(path)));
+    auto *widget = new NotebookWidget(doc, m_repo);
+    widget->show();
+    auto *editor = widget->findChild<CellCodeEditor *>();
+    QVERIFY(editor);
+    editor->selectAll();
+    QTest::keyClick(editor, Qt::Key_8, Qt::ControlModifier);
+    QCOMPARE(editor->toPlainText(), QStringLiteral("# x = 1\n# y = 2"));
+    QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+    QVERIFY(!doc->isModified());
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(root.value(QStringLiteral("metadata")).toObject().value(QStringLiteral("custom")).toString(), QStringLiteral("keep"));
+    const QJsonObject cell = root.value(QStringLiteral("cells")).toArray().at(0).toObject();
+    QCOMPARE(cell.value(QStringLiteral("source")).toArray(), (QJsonArray{QStringLiteral("# x = 1\n"), QStringLiteral("# y = 2")}));
+    QCOMPARE(cell.value(QStringLiteral("outputs")).toArray().size(), 1);
+    delete widget;
+    delete doc;
+}
+
 void TestNotebookRenderer::lspProvidesDiagnosticsAndCompletions()
 {
     const QString workDir = QStringLiteral("/home/lucian/Documents/repos/datascience/lang");
@@ -556,6 +719,290 @@ void TestNotebookRenderer::savesLocalNotebookWithoutDialog()
     QVERIFY(saved.open(QIODevice::ReadOnly));
     QVERIFY(saved.readAll().contains("y = 2"));
 
+    delete widget;
+    delete doc;
+}
+
+void TestNotebookRenderer::savesPendingEditThroughDocument()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString path = tmpDir.filePath(QStringLiteral("pending.ipynb"));
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write("{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[{\"cell_type\":\"code\",\"metadata\":{},\"outputs\":[],\"source\":[\"before\"]}]}") > 0);
+    }
+
+    auto *doc = KTextEditor::Editor::instance()->createDocument(nullptr);
+    QVERIFY(doc->openUrl(QUrl::fromLocalFile(path)));
+    auto *widget = new NotebookWidget(doc, m_repo);
+    auto *editor = widget->findChild<CellCodeEditor *>();
+    QVERIFY(editor);
+    editor->setPlainText(QStringLiteral("after"));
+    QVERIFY(doc->isModified());
+    QVERIFY(doc->save());
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonObject saved = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(saved.value(QStringLiteral("cells")).toArray().at(0).toObject()
+                 .value(QStringLiteral("source")).toArray().at(0).toString(),
+             QStringLiteral("after"));
+    delete widget;
+    delete doc;
+}
+
+void TestNotebookRenderer::preservesPendingEditWhenCellFinishes()
+{
+    auto *doc = KTextEditor::Editor::instance()->createDocument(nullptr);
+    QVERIFY(doc->setText(QStringLiteral("{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[{\"cell_type\":\"code\",\"metadata\":{},\"outputs\":[],\"source\":[\"before\"]}]}")));
+    auto *widget = new NotebookWidget(doc, m_repo);
+    auto *editor = widget->findChild<CellCodeEditor *>();
+    auto *kernel = widget->findChild<NotebookKernel *>();
+    QVERIFY(editor);
+    QVERIFY(kernel);
+    editor->setPlainText(QStringLiteral("after"));
+    QVERIFY(QMetaObject::invokeMethod(kernel, "cellFinished", Qt::DirectConnection,
+                                      Q_ARG(int, 0), Q_ARG(int, 1),
+                                      Q_ARG(QJsonArray, QJsonArray()), Q_ARG(bool, false)));
+    const QJsonObject cell = QJsonDocument::fromJson(doc->text().toUtf8()).object()
+                                 .value(QStringLiteral("cells")).toArray().at(0).toObject();
+    QCOMPARE(cell.value(QStringLiteral("source")).toArray().at(0).toString(), QStringLiteral("after"));
+    QCOMPARE(cell.value(QStringLiteral("execution_count")).toInt(), 1);
+    delete widget;
+    delete doc;
+}
+
+void TestNotebookRenderer::reportsReadOnlySaveFailure()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString path = tmpDir.filePath(QStringLiteral("readonly.ipynb"));
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write("{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[{\"cell_type\":\"code\",\"metadata\":{},\"outputs\":[],\"source\":[\"before\"]}]}") > 0);
+    }
+
+    auto *doc = KTextEditor::Editor::instance()->createDocument(nullptr);
+    QVERIFY(doc->openUrl(QUrl::fromLocalFile(path)));
+    auto *widget = new NotebookWidget(doc, m_repo);
+    auto *editor = widget->findChild<CellCodeEditor *>();
+    QVERIFY(editor);
+    doc->setReadWrite(false);
+    QVERIFY(editor->isReadOnly());
+    widget->show();
+    QSignalSpy jsonSpy(widget, &NotebookWidget::viewJsonRequested);
+    QPushButton *jsonButton = nullptr;
+    for (QPushButton *button : widget->findChildren<QPushButton *>()) {
+        if (button->toolTip() == QStringLiteral("View raw .ipynb JSON in Kate")) {
+            jsonButton = button;
+            break;
+        }
+    }
+    QVERIFY(jsonButton);
+    jsonButton->click();
+    QCOMPARE(jsonSpy.count(), 1);
+    editor->setFocus();
+    QTest::keyClicks(editor, QStringLiteral("unwanted"));
+    QTest::keyClick(editor, Qt::Key_Return);
+    QTest::keyClick(editor, Qt::Key_Tab);
+    QTest::keyClick(editor, Qt::Key_Backspace);
+    QTest::keyClicks(editor, QStringLiteral("("));
+    QCOMPARE(editor->toPlainText(), QStringLiteral("before"));
+    editor->setPlainText(QStringLiteral("after"));
+    jsonButton->click();
+    QCOMPARE(jsonSpy.count(), 1);
+    QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+    bool errorShown = false;
+    for (const QLabel *label : widget->findChildren<QLabel *>()) {
+        errorShown |= label->isVisible() && label->text().contains(QStringLiteral("not been saved"));
+    }
+    QVERIFY(errorShown);
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(!file.readAll().contains("after"));
+    file.close();
+    doc->setReadWrite(true);
+    QVERIFY(!editor->isReadOnly());
+    QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(file.readAll().contains("after"));
+    delete widget;
+    delete doc;
+}
+
+void TestNotebookRenderer::savesWithCompletionPopupOpen()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString path = tmpDir.filePath(QStringLiteral("completion.ipynb"));
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write("{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":[{\"cell_type\":\"code\",\"metadata\":{},\"outputs\":[],\"source\":[\"\"]}]}") > 0);
+    }
+
+    auto *doc = KTextEditor::Editor::instance()->createDocument(nullptr);
+    QVERIFY(doc->openUrl(QUrl::fromLocalFile(path)));
+    QMainWindow win;
+    int globalSaveCalled = 0;
+    auto *globalSave = new QAction(QStringLiteral("Global Save"), &win);
+    globalSave->setShortcut(QKeySequence::Save);
+    connect(globalSave, &QAction::triggered, &win, [&]() { ++globalSaveCalled; });
+    win.addAction(globalSave);
+    auto *widget = new NotebookWidget(doc, m_repo, &win);
+    win.setCentralWidget(widget);
+    win.show();
+    win.activateWindow();
+    auto *editor = widget->findChild<CellCodeEditor *>();
+    QVERIFY(editor);
+    editor->setFocus();
+    QCoreApplication::processEvents();
+    QVERIFY(editor->hasFocus());
+    QTest::keyClicks(editor, QStringLiteral("sav"));
+    editor->showCompletions(QStringLiteral("sav"), {QStringLiteral("saved_item"), QStringLiteral("saver")});
+    auto *completer = editor->findChild<QCompleter *>();
+    QVERIFY(completer);
+    auto *popup = completer->popup();
+    QVERIFY(popup->isVisible());
+    QTest::keyClick(popup, Qt::Key_S, Qt::ControlModifier);
+    QCOMPARE(globalSaveCalled, 0);
+    QVERIFY(!doc->isModified());
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(file.readAll().contains("sav"));
+    delete widget;
+    delete doc;
+}
+
+void TestNotebookRenderer::savesEditedCellsAndStructure()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString path = tmpDir.filePath(QStringLiteral("structured.ipynb"));
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write("{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{\"custom\":\"keep\"},"
+                           "\"cells\":[{\"cell_type\":\"code\",\"metadata\":{\"tag\":\"keep\"},"
+                           "\"execution_count\":1,\"outputs\":[{\"output_type\":\"stream\",\"name\":\"stdout\",\"text\":[\"hello\"]}],"
+                           "\"source\":[\"before\"]}]}") > 0);
+    }
+
+    auto *doc = KTextEditor::Editor::instance()->createDocument(nullptr);
+    QVERIFY(doc->openUrl(QUrl::fromLocalFile(path)));
+    auto *widget = new NotebookWidget(doc, m_repo);
+    widget->show();
+    auto *editor = widget->findChild<CellCodeEditor *>();
+    QVERIFY(editor);
+    editor->setPlainText(QStringLiteral("first\nsecond"));
+    QPushButton *add = nullptr;
+    for (QPushButton *button : widget->findChildren<QPushButton *>()) {
+        if (button->toolTip() == QStringLiteral("Add Markdown cell")) {
+            add = button;
+        }
+        QVERIFY(button->toolTip() != QStringLiteral("Save notebook (Ctrl+S)"));
+    }
+    QVERIFY(add);
+    add->click();
+    QTest::keyClick(widget, Qt::Key_S, Qt::ControlModifier);
+    QVERIFY(!doc->isModified());
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(root.value(QStringLiteral("metadata")).toObject().value(QStringLiteral("custom")).toString(), QStringLiteral("keep"));
+    const QJsonArray cells = root.value(QStringLiteral("cells")).toArray();
+    QCOMPARE(cells.size(), 2);
+    const QJsonObject code = cells.at(0).toObject();
+    QCOMPARE(code.value(QStringLiteral("metadata")).toObject().value(QStringLiteral("tag")).toString(), QStringLiteral("keep"));
+    QCOMPARE(code.value(QStringLiteral("source")).toArray(), (QJsonArray{QStringLiteral("first\n"), QStringLiteral("second")}));
+    QCOMPARE(code.value(QStringLiteral("outputs")).toArray().size(), 1);
+    QCOMPARE(cells.at(1).toObject().value(QStringLiteral("cell_type")).toString(), QStringLiteral("markdown"));
+    delete widget;
+    delete doc;
+}
+
+void TestNotebookRenderer::opensAndSavesNotebookWithLongOutputLine()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString path = tmpDir.filePath(QStringLiteral("long-output.ipynb"));
+    const QString imageData(27000, QLatin1Char('A'));
+    const QJsonObject output{
+        {QStringLiteral("output_type"), QStringLiteral("display_data")},
+        {QStringLiteral("metadata"), QJsonObject()},
+        {QStringLiteral("data"), QJsonObject{{QStringLiteral("image/png"), imageData}}},
+    };
+    const QJsonObject cell{
+        {QStringLiteral("cell_type"), QStringLiteral("code")},
+        {QStringLiteral("metadata"), QJsonObject()},
+        {QStringLiteral("execution_count"), 1},
+        {QStringLiteral("outputs"), QJsonArray{output}},
+        {QStringLiteral("source"), QJsonArray{QStringLiteral("before")}},
+    };
+    const QJsonObject root{
+        {QStringLiteral("nbformat"), 4},
+        {QStringLiteral("nbformat_minor"), 5},
+        {QStringLiteral("metadata"), QJsonObject()},
+        {QStringLiteral("cells"), QJsonArray{cell}},
+    };
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write(QJsonDocument(root).toJson()) > 0);
+    }
+
+    auto *doc = KTextEditor::Editor::instance()->createDocument(nullptr);
+    QVERIFY(doc->openUrl(QUrl::fromLocalFile(path)));
+    QVERIFY(doc->openingError());
+    QVERIFY(!doc->isReadWrite());
+    auto *widget = new NotebookWidget(doc, m_repo);
+    QVERIFY(!doc->openingError());
+    QVERIFY(doc->isReadWrite());
+    auto *editor = widget->findChild<CellCodeEditor *>();
+    QVERIFY(editor);
+    QVERIFY(!editor->isReadOnly());
+    editor->setPlainText(QStringLiteral("after"));
+    widget->show();
+    QTest::keyClick(editor, Qt::Key_S, Qt::ControlModifier);
+    QVERIFY(!doc->isModified());
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonObject saved = QJsonDocument::fromJson(file.readAll()).object();
+    const QJsonObject savedCell = saved.value(QStringLiteral("cells")).toArray().at(0).toObject();
+    QCOMPARE(savedCell.value(QStringLiteral("source")).toArray().at(0).toString(), QStringLiteral("after"));
+    QCOMPARE(savedCell.value(QStringLiteral("outputs")).toArray().at(0).toObject()
+                 .value(QStringLiteral("data")).toObject().value(QStringLiteral("image/png")).toString(), imageData);
+    delete widget;
+    delete doc;
+}
+
+void TestNotebookRenderer::keepsLongReadOnlyNotebookProtected()
+{
+    QTemporaryDir tmpDir;
+    QVERIFY(tmpDir.isValid());
+    const QString path = tmpDir.filePath(QStringLiteral("readonly-long.ipynb"));
+    const QByteArray original = QByteArray("{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{\"large\":\"")
+        + QByteArray(27000, 'A') + "\"},\"cells\":[]}";
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(original), original.size());
+    }
+    QVERIFY(QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::ReadGroup | QFileDevice::ReadOther));
+    auto *doc = KTextEditor::Editor::instance()->createDocument(nullptr);
+    QVERIFY(doc->openUrl(QUrl::fromLocalFile(path)));
+    QVERIFY(doc->openingError());
+    auto *widget = new NotebookWidget(doc, m_repo);
+    QVERIFY(doc->openingError());
+    QVERIFY(!doc->isReadWrite());
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), original);
     delete widget;
     delete doc;
 }

@@ -1,0 +1,12 @@
+{
+    "KPlugin": {
+        "Name": "VS Code personal keybindings",
+        "Name[es]": "Atajos personales de VS Code",
+        "Description": "Optional VS Code-style shortcuts for Kate",
+        "Description[es]": "Atajos opcionales de estilo VS Code para Kate",
+        "Icon": "preferences-desktop-keyboard-shortcuts",
+        "License": "LGPL-2.0-or-later",
+        "EnabledByDefault": false,
+        "Version": "1.0"
+    }
+}

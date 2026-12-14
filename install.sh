@@ -39,7 +39,8 @@ Options:
   --system          Install plugins system-wide into $(qtpaths6 --plugin-dir)/kf6/ktexteditor (uses sudo)
   --only <items>    Comma-separated components to build/install:
                     kate-ipynb-preview, kate-markdown-preview, kate-git-blame,
-                    kate-inline-diagnostics, theme (can be passed multiple times)
+                    kate-inline-diagnostics, kate-vscode-keybindings, theme
+                    (can be passed multiple times)
   --test-only       Build and run unit/integration tests without installing
   --no-tests        Skip ctest verification
 EOF
@@ -66,12 +67,12 @@ else
             theme|cobalt2|Cobalt2)
                 INSTALL_THEME=1
                 ;;
-            kate-git-blame|kate-inline-diagnostics|kate-markdown-preview|kate-ipynb-preview)
+            kate-git-blame|kate-inline-diagnostics|kate-markdown-preview|kate-ipynb-preview|kate-vscode-keybindings)
                 PLUGINS+=("$item")
                 ;;
             *)
                 echo "Unknown component in --only: $item" >&2
-                echo "Valid components: kate-ipynb-preview, kate-markdown-preview, kate-git-blame, kate-inline-diagnostics, theme" >&2
+                echo "Valid components: kate-ipynb-preview, kate-markdown-preview, kate-git-blame, kate-inline-diagnostics, kate-vscode-keybindings, theme" >&2
                 exit 1
                 ;;
         esac

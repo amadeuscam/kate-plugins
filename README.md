@@ -14,6 +14,7 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 - [3. Inline Git Blame (`kate-git-blame`)](#3-inline-git-blame-kate-git-blame)
 - [4. Inline LSP Diagnostics (`kate-inline-diagnostics`)](#4-inline-lsp-diagnostics-kate-inline-diagnostics)
 - [5. Cobalt2 Color Theme (`themes/Cobalt2.theme`)](#5-cobalt2-color-theme-themescobalt2theme)
+- [6. VS Code Keybindings (`kate-vscode-keybindings`)](#6-vs-code-keybindings-kate-vscode-keybindings)
 - [Requirements](#requirements)
 - [Quick Install (Everything)](#quick-install-everything)
 - [Installing Plugins or Theme Separately](#installing-plugins-or-theme-separately)
@@ -31,6 +32,7 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 | `kate-markdown-preview` | `KTextEditor::Plugin` | Live GFM Markdown preview with Kate syntax highlighting & scroll sync | Qt 6, KF6 (no WebEngine needed) |
 | `kate-git-blame` | `KTextEditor::Plugin` | Inline Git blame annotation on current line + hover commit card | Qt 6, KF6, `git` |
 | `kate-inline-diagnostics` | `KTextEditor::Plugin` | Inline LSP error/warning annotations + hover card | Qt 6, KF6 |
+| `kate-vscode-keybindings` | `KTextEditor::Plugin` | *Optional.* VS Code shortcuts (duplicate/move/delete line, multicursor, comments, LSP, quick open…) mapped to native Kate actions, also in notebook cells | Qt 6, KF6 |
 | `themes/Cobalt2.theme` | `KSyntaxHighlighting` Theme | Wes Bos **Cobalt2** color scheme for Kate & KDevelop | None (JSON `.theme`) |
 
 ---
@@ -96,6 +98,20 @@ Port of Wes Bos's popular **Cobalt2** VS Code theme for `KSyntaxHighlighting` / 
 
 - Signature deep navy background (`#193549`), current line (`#1F4662`), selection (`#0050A4`), gold functions (`#FFC600`), orange keywords (`#FF9D00`), mint strings (`#A5FF90`), pink constants (`#FF628C`), and electric-blue comments (`#0088FF`).
 - Includes custom Markdown styling rules and integrates seamlessly with both `kate-markdown-preview` and `kate-ipynb-preview`.
+
+---
+
+## 6. VS Code Keybindings (`kate-vscode-keybindings`)
+
+Optional plugin that brings the usual **VS Code editor shortcuts** to Kate without touching shared KTextEditor/Konsole configuration. It is **disabled by default** and **not part of the default `./install.sh`**; install it explicitly with `./install.sh --only kate-vscode-keybindings`.
+
+- `Shift+Alt+↑/↓` duplicate line · `Alt+↑/↓` move line · `Ctrl+Shift+K` delete line · `Ctrl+L` select line
+- `Ctrl+/` / `Ctrl+8` line comment · `Ctrl+7` / `Shift+Alt+A` block comment · `Ctrl+J` / `Ctrl+Shift+L` multicursor
+- `F12`, `Shift+F12`, `F2`, `Shift+Alt+F` LSP definition / references / rename / format · `Ctrl+P` quick open · `Ctrl+Shift+P` command palette
+- Terminal: `Ctrl+C` copies only with a selection (otherwise interrupts), `Ctrl+V` pastes
+- Line and comment shortcuts also work inside `kate-ipynb-preview` notebook cells.
+
+Full shortcut table and limitations: [`kate-vscode-keybindings/README.md`](kate-vscode-keybindings/README.md). Enable it in **Settings → Configure Kate → Plugins → VS Code personal keybindings**.
 
 ---
 
@@ -184,6 +200,9 @@ Install only the specific plugin(s) or theme you want (combine with `--user`, `-
 # Only the Markdown Preview plugin
 ./install.sh --only kate-markdown-preview
 
+# Optional VS Code keybindings (together with the notebook plugin)
+./install.sh --only kate-vscode-keybindings,kate-ipynb-preview
+
 # Only Git Blame or Inline Diagnostics
 ./install.sh --only kate-git-blame
 ./install.sh --only kate-inline-diagnostics
@@ -239,6 +258,7 @@ cp themes/Cobalt2.theme ~/.local/share/org.kde.syntax-highlighting/themes/
    - **Markdown Preview**
    - **Git Blame por linea** *(optional: uncheck Kate's built-in Git Blame to avoid duplicate inline hints)*
    - **Diagnosticos en linea** *(recommended alongside **LSP Client**)*
+   - **VS Code personal keybindings** *(optional, disabled by default)*
 3. To use **Cobalt2**, go to **Settings → Configure Kate → Color Themes** and select **Cobalt2**.
 
 > **Note about Kate sessions:** Kate stores enabled plugins **per session**. If you open a folder in a new anonymous session or switch sessions, make sure the plugins are checked in that session's **Settings → Configure Kate → Plugins** dialog.

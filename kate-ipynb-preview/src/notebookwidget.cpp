@@ -8,6 +8,9 @@
 #include <KSyntaxHighlighting/SyntaxHighlighter>
 #include <KTextEditor/Document>
 
+#include <functional>
+#include <utility>
+
 #include <QAbstractItemView>
 #include <QAbstractTextDocumentLayout>
 #include <QApplication>
@@ -31,11 +34,11 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QResizeEvent>
-#include <QSaveFile>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QShortcut>
 #include <QSignalBlocker>
+#include <QStringConverter>
 #include <QStringListModel>
 #include <QTextBrowser>
 #include <QTextDocument>
@@ -50,6 +53,55 @@ namespace KateNotebook
 
 namespace
 {
+
+void reloadWrappedNotebook(KTextEditor::Document *doc)
+{
+    if (!doc || !doc->openingError() || doc->isModified() || doc->isReadWrite() || !doc->url().isLocalFile()) {
+        return;
+    }
+
+    const QFileInfo info(doc->url().toLocalFile());
+    if (!info.isFile() || !info.isWritable()) {
+        return;
+    }
+    QFile file(info.filePath());
+    if (!file.open(QIODevice::ReadOnly)) {
+        return;
+    }
+    const QByteArray data = file.readAll();
+    if (file.error() != QFileDevice::NoError) {
+        return;
+    }
+    QStringDecoder decoder(QStringDecoder::Utf8);
+    const QString originalText = decoder.decode(data);
+    const QJsonDocument original = QJsonDocument::fromJson(data);
+    if (decoder.hasError() || !original.isObject()) {
+        return;
+    }
+
+    qsizetype longest = 0;
+    qsizetype lineStart = 0;
+    for (qsizetype i = 0; i <= originalText.size(); ++i) {
+        if (i == originalText.size() || originalText.at(i) == QLatin1Char('\n')) {
+            longest = qMax(longest, i - lineStart);
+            lineStart = i + 1;
+        }
+    }
+    int longestLoaded = 0;
+    for (int line = 0; line < doc->lines(); ++line) {
+        longestLoaded = qMax(longestLoaded, doc->lineLength(line));
+    }
+    if (longest <= longestLoaded) {
+        return;
+    }
+
+    // Use Kate's own recovery action; it raises the limit before reloading.
+    if (QMetaObject::invokeMethod(doc, "openWithLineLengthLimitOverride", Qt::DirectConnection)
+        && !doc->openingError() && doc->isReadWrite()
+        && QJsonDocument::fromJson(doc->text().toUtf8()) != original) {
+        doc->setReadWrite(false);
+    }
+}
 
 QString joinJsonStr(const QJsonValue &val, const QString &sep = QString())
 {
@@ -392,6 +444,14 @@ void CellCodeEditor::setSmartPythonEnabled(bool enabled)
     m_smartPython = enabled;
 }
 
+void CellCodeEditor::setCommentMarkers(const QString &line, const QString &blockStart, const QString &blockEnd)
+{
+    m_commentShortcutsAvailable = true;
+    m_lineComment = line;
+    m_blockCommentStart = blockStart;
+    m_blockCommentEnd = blockEnd;
+}
+
 void CellCodeEditor::setCompleterPalette(const RenderPalette &pal)
 {
     m_errorColor = pal.errorForeground;
@@ -434,7 +494,7 @@ QString CellCodeEditor::trailingWord(const QString &expr) const
 
 void CellCodeEditor::insertCompletion(const QString &completion)
 {
-    if (!m_completer || m_completer->widget() != this) {
+    if (isReadOnly() || !m_completer || m_completer->widget() != this) {
         return;
     }
     QTextCursor tc = textCursor();
@@ -473,7 +533,7 @@ void CellCodeEditor::triggerCompletion(bool forceManual)
 
 void CellCodeEditor::showCompletions(const QString &expr, const QStringList &items)
 {
-    if (!m_autocompleteEnabled || !m_completer || !hasFocus()) {
+    if (isReadOnly() || !m_autocompleteEnabled || !m_completer || !hasFocus()) {
         return;
     }
     if (expr != expressionUnderCursor()) {
@@ -497,6 +557,12 @@ void CellCodeEditor::showCompletions(const QString &expr, const QStringList &ite
     cr.setWidth(qMax(220, m_completer->popup()->sizeHintForColumn(0)
                               + m_completer->popup()->verticalScrollBar()->sizeHint().width() + 16));
     m_completer->complete(cr);
+}
+
+bool CellCodeEditor::ownsCompletionPopup(const QWidget *widget) const
+{
+    const auto *popup = m_completer->popup();
+    return popup->isVisible() && (widget == popup || popup->isAncestorOf(widget));
 }
 
 void CellCodeEditor::setDiagnostics(const QList<LspDiagnostic> &diagnostics)
@@ -548,6 +614,10 @@ void CellCodeEditor::showHoverTooltip(const QPoint &globalPos, const QString &te
 
 bool CellCodeEditor::event(QEvent *event)
 {
+    if (event->type() == QEvent::ShortcutOverride && vscodeShortcut(static_cast<QKeyEvent *>(event), false)) {
+        event->accept();
+        return true;
+    }
     if (event->type() == QEvent::ToolTip) {
         auto *he = static_cast<QHelpEvent *>(event);
         const QTextCursor tc = cursorForPosition(he->pos());
@@ -570,6 +640,91 @@ bool CellCodeEditor::event(QEvent *event)
         }
     }
     return QPlainTextEdit::event(event);
+}
+
+void CellCodeEditor::toggleLineComment()
+{
+    if (m_lineComment.isEmpty()) {
+        QToolTip::showText(mapToGlobal(cursorRect().bottomLeft()), i18n("This language does not define a line comment."), this);
+        return;
+    }
+    QTextCursor selection = textCursor();
+    const QTextBlock first = document()->findBlock(selection.selectionStart());
+    QTextBlock last = document()->findBlock(selection.selectionEnd());
+    if (selection.hasSelection() && selection.selectionEnd() == last.position() && last != first) {
+        last = last.previous();
+    }
+    bool allCommented = true;
+    bool hasText = false;
+    for (QTextBlock block = first; block.isValid() && block.blockNumber() <= last.blockNumber(); block = block.next()) {
+        const QString text = block.text().trimmed();
+        if (!text.isEmpty()) {
+            hasText = true;
+            allCommented &= text.startsWith(m_lineComment);
+        }
+    }
+    if (!hasText) {
+        return;
+    }
+    QTextCursor edit(document());
+    edit.beginEditBlock();
+    for (QTextBlock block = last; block.isValid() && block.blockNumber() >= first.blockNumber(); block = block.previous()) {
+        const QString line = block.text();
+        int indentation = 0;
+        while (indentation < line.size() && line.at(indentation).isSpace()) {
+            ++indentation;
+        }
+        if (indentation == line.size()) {
+            continue;
+        }
+        edit.setPosition(block.position() + indentation);
+        if (allCommented) {
+            int length = m_lineComment.size();
+            if (indentation + length < line.size() && line.at(indentation + length) == QLatin1Char(' ')) {
+                ++length;
+            }
+            edit.setPosition(edit.position() + length, QTextCursor::KeepAnchor);
+            edit.removeSelectedText();
+        } else {
+            edit.insertText(m_lineComment + QLatin1Char(' '));
+        }
+    }
+    edit.endEditBlock();
+    setTextCursor(selection);
+}
+
+void CellCodeEditor::toggleBlockComment()
+{
+    if (m_blockCommentStart.isEmpty() || m_blockCommentEnd.isEmpty()) {
+        QToolTip::showText(mapToGlobal(cursorRect().bottomLeft()), i18n("This language does not define a block comment."), this);
+        return;
+    }
+    QTextCursor cursor = textCursor();
+    if (!cursor.hasSelection()) {
+        const QString line = cursor.block().text();
+        int indentation = 0;
+        while (indentation < line.size() && line.at(indentation).isSpace()) {
+            ++indentation;
+        }
+        cursor.setPosition(cursor.block().position() + indentation);
+        cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    }
+    const int start = cursor.selectionStart();
+    QString selected = cursor.selectedText();
+    selected.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+    QString replacement;
+    if (selected.size() >= m_blockCommentStart.size() + m_blockCommentEnd.size()
+        && selected.startsWith(m_blockCommentStart) && selected.endsWith(m_blockCommentEnd)) {
+        replacement = selected.mid(m_blockCommentStart.size(), selected.size() - m_blockCommentStart.size() - m_blockCommentEnd.size());
+    } else {
+        replacement = m_blockCommentStart + selected + m_blockCommentEnd;
+    }
+    cursor.beginEditBlock();
+    cursor.insertText(replacement);
+    cursor.endEditBlock();
+    cursor.setPosition(start);
+    cursor.setPosition(start + replacement.size(), QTextCursor::KeepAnchor);
+    setTextCursor(cursor);
 }
 
 void CellCodeEditor::handleSmartEnter()
@@ -622,43 +777,189 @@ void CellCodeEditor::handleSmartEnter()
     setTextCursor(tc);
 }
 
+void CellCodeEditor::shiftLines(int firstBlock, int lastBlock, bool unindent)
+{
+    QTextCursor work(document());
+    work.beginEditBlock();
+    for (int b = firstBlock; b <= lastBlock; ++b) {
+        const QTextBlock blk = document()->findBlockByNumber(b);
+        if (!blk.isValid()) {
+            continue;
+        }
+        work.setPosition(blk.position());
+        if (!unindent) {
+            work.insertText(QStringLiteral("    "));
+        } else {
+            const QString txt = blk.text();
+            int spaces = 0;
+            while (spaces < 4 && spaces < txt.size() && txt.at(spaces) == QLatin1Char(' ')) {
+                ++spaces;
+            }
+            if (spaces > 0) {
+                work.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, spaces);
+                work.removeSelectedText();
+            }
+        }
+    }
+    work.endEditBlock();
+}
+
+std::pair<int, int> CellCodeEditor::selectedBlocks() const
+{
+    const QTextCursor selection = textCursor();
+    const QTextBlock first = document()->findBlock(selection.selectionStart());
+    QTextBlock last = document()->findBlock(selection.selectionEnd());
+    if (selection.hasSelection() && selection.selectionEnd() == last.position() && last != first) {
+        last = last.previous();
+    }
+    return {first.blockNumber(), last.blockNumber()};
+}
+
+void CellCodeEditor::moveLines(bool down)
+{
+    const auto [firstNumber, lastNumber] = selectedBlocks();
+    const QTextBlock first = document()->findBlockByNumber(firstNumber);
+    const QTextBlock last = document()->findBlockByNumber(lastNumber);
+    const QTextBlock neighbour = down ? last.next() : first.previous();
+    if (!neighbour.isValid()) {
+        return;
+    }
+    QStringList lines;
+    for (QTextBlock block = first; block.isValid() && block.blockNumber() <= lastNumber; block = block.next()) {
+        lines << block.text();
+    }
+    const QString moved = lines.join(QLatin1Char('\n'));
+    const QString other = neighbour.text();
+    const int shift = down ? other.size() + 1 : -(other.size() + 1);
+    const QTextCursor selection = textCursor();
+    const int anchor = selection.anchor() + shift;
+    const int position = selection.position() + shift;
+
+    QTextCursor edit(document());
+    edit.beginEditBlock();
+    edit.setPosition(down ? first.position() : neighbour.position());
+    edit.setPosition(down ? neighbour.position() + other.size() : last.position() + last.text().size(), QTextCursor::KeepAnchor);
+    edit.insertText(down ? other + QLatin1Char('\n') + moved : moved + QLatin1Char('\n') + other);
+    edit.endEditBlock();
+
+    QTextCursor restored(document());
+    restored.setPosition(anchor);
+    restored.setPosition(position, QTextCursor::KeepAnchor);
+    setTextCursor(restored);
+}
+
+void CellCodeEditor::duplicateLines(bool down)
+{
+    const auto [firstNumber, lastNumber] = selectedBlocks();
+    const QTextBlock first = document()->findBlockByNumber(firstNumber);
+    const QTextBlock last = document()->findBlockByNumber(lastNumber);
+    QStringList lines;
+    for (QTextBlock block = first; block.isValid() && block.blockNumber() <= lastNumber; block = block.next()) {
+        lines << block.text();
+    }
+    const QString copy = lines.join(QLatin1Char('\n'));
+    const QTextCursor selection = textCursor();
+    const int shift = down ? copy.size() + 1 : 0;
+    const int anchor = selection.anchor() + shift;
+    const int position = selection.position() + shift;
+
+    QTextCursor edit(document());
+    edit.beginEditBlock();
+    if (down) {
+        edit.setPosition(last.position() + last.text().size());
+        edit.insertText(QLatin1Char('\n') + copy);
+    } else {
+        edit.setPosition(first.position());
+        edit.insertText(copy + QLatin1Char('\n'));
+    }
+    edit.endEditBlock();
+
+    QTextCursor restored(document());
+    restored.setPosition(anchor);
+    restored.setPosition(position, QTextCursor::KeepAnchor);
+    setTextCursor(restored);
+}
+
+void CellCodeEditor::deleteLines()
+{
+    const auto [firstNumber, lastNumber] = selectedBlocks();
+    const QTextBlock first = document()->findBlockByNumber(firstNumber);
+    const QTextBlock last = document()->findBlockByNumber(lastNumber);
+    QTextCursor edit(document());
+    edit.beginEditBlock();
+    if (last.next().isValid()) {
+        edit.setPosition(first.position());
+        edit.setPosition(last.next().position(), QTextCursor::KeepAnchor);
+    } else if (first.previous().isValid()) {
+        const QTextBlock previous = first.previous();
+        edit.setPosition(previous.position() + previous.text().size());
+        edit.setPosition(last.position() + last.text().size(), QTextCursor::KeepAnchor);
+    } else {
+        edit.setPosition(first.position());
+        edit.setPosition(last.position() + last.text().size(), QTextCursor::KeepAnchor);
+    }
+    edit.removeSelectedText();
+    edit.endEditBlock();
+    setTextCursor(edit);
+}
+
+void CellCodeEditor::selectLines()
+{
+    const QTextCursor current = textCursor();
+    const QTextBlock first = document()->findBlock(current.selectionStart());
+    // A selection ending at a line start is extended through that line, so repeating the shortcut grows it.
+    const QTextBlock last = document()->findBlock(current.selectionEnd());
+    QTextCursor selection(document());
+    selection.setPosition(first.position());
+    selection.setPosition(last.next().isValid() ? last.next().position() : last.position() + last.text().size(), QTextCursor::KeepAnchor);
+    setTextCursor(selection);
+}
+
+bool CellCodeEditor::vscodeShortcut(QKeyEvent *event, bool execute)
+{
+    if (isReadOnly() || !qApp->property("kate-vscode-personal-keybindings").toBool()) {
+        return false;
+    }
+    const auto modifiers = event->modifiers() & ~Qt::KeypadModifier;
+    const int key = event->key();
+    const bool ctrl = modifiers == Qt::ControlModifier;
+    const bool alt = modifiers == Qt::AltModifier;
+    const bool altShift = modifiers == (Qt::AltModifier | Qt::ShiftModifier);
+    const bool commentAvailable = m_commentShortcutsAvailable;
+
+    std::function<void()> action;
+    if (ctrl && (key == Qt::Key_8 || key == Qt::Key_Slash) && commentAvailable) {
+        action = [this] { toggleLineComment(); };
+    } else if (((ctrl && key == Qt::Key_7) || (altShift && key == Qt::Key_A)) && commentAvailable) {
+        action = [this] { toggleBlockComment(); };
+    } else if (alt && (key == Qt::Key_Up || key == Qt::Key_Down)) {
+        action = [this, down = key == Qt::Key_Down] { moveLines(down); };
+    } else if (altShift && (key == Qt::Key_Up || key == Qt::Key_Down)) {
+        action = [this, down = key == Qt::Key_Down] { duplicateLines(down); };
+    } else if (modifiers == (Qt::ControlModifier | Qt::ShiftModifier) && key == Qt::Key_K) {
+        action = [this] { deleteLines(); };
+    } else if (ctrl && key == Qt::Key_L) {
+        action = [this] { selectLines(); };
+    } else if (ctrl && (key == Qt::Key_BracketRight || key == Qt::Key_BracketLeft)) {
+        action = [this, unindent = key == Qt::Key_BracketLeft] {
+            const auto [first, last] = selectedBlocks();
+            shiftLines(first, last, unindent);
+        };
+    } else {
+        return false;
+    }
+    if (execute) {
+        action();
+    }
+    return true;
+}
+
 void CellCodeEditor::handleTab(bool unindent)
 {
     QTextCursor tc = textCursor();
     if (tc.hasSelection()) {
-        const int startPos = tc.selectionStart();
-        const int endPos = tc.selectionEnd();
-        QTextCursor work(document());
-        work.setPosition(startPos);
-        const int firstBlock = work.blockNumber();
-        work.setPosition(endPos);
-        int lastBlock = work.blockNumber();
-        if (work.positionInBlock() == 0 && lastBlock > firstBlock) {
-            --lastBlock;
-        }
-
-        work.beginEditBlock();
-        for (int b = firstBlock; b <= lastBlock; ++b) {
-            const QTextBlock blk = document()->findBlockByNumber(b);
-            if (!blk.isValid()) {
-                continue;
-            }
-            work.setPosition(blk.position());
-            if (!unindent) {
-                work.insertText(QStringLiteral("    "));
-            } else {
-                const QString txt = blk.text();
-                int spaces = 0;
-                while (spaces < 4 && spaces < txt.size() && txt.at(spaces) == QLatin1Char(' ')) {
-                    ++spaces;
-                }
-                if (spaces > 0) {
-                    work.movePosition(QTextCursor::Right, QTextCursor::KeepAnchor, spaces);
-                    work.removeSelectedText();
-                }
-            }
-        }
-        work.endEditBlock();
+        const auto [firstBlock, lastBlock] = selectedBlocks();
+        shiftLines(firstBlock, lastBlock, unindent);
         return;
     }
 
@@ -793,6 +1094,16 @@ bool CellCodeEditor::handleAutoPair(QKeyEvent *event)
 
 void CellCodeEditor::keyPressEvent(QKeyEvent *event)
 {
+    if (isReadOnly()) {
+        QPlainTextEdit::keyPressEvent(event);
+        return;
+    }
+    if (vscodeShortcut(event, true)) {
+        if (m_completer && m_completer->popup()->isVisible()) {
+            m_completer->popup()->hide();
+        }
+        return;
+    }
     if (m_completer && m_completer->popup()->isVisible()) {
         switch (event->key()) {
         case Qt::Key_Enter:
@@ -1068,9 +1379,17 @@ CellCardWidget::CellCardWidget(int index,
         if (m_theme.isValid()) {
             m_highlighter->setTheme(m_theme);
         }
-        m_highlighter->setDefinition(m_cellType == QStringLiteral("code")
-                                           ? MarkdownRenderer::resolveDefinition(m_repo, m_cellLang)
-                                           : KSyntaxHighlighting::Definition());
+        const auto definition = m_cellType == QStringLiteral("code")
+            ? MarkdownRenderer::resolveDefinition(m_repo, m_cellLang)
+            : KSyntaxHighlighting::Definition();
+        m_highlighter->setDefinition(definition);
+        if (m_cellType == QStringLiteral("code")) {
+            auto markers = definition.multiLineCommentMarker();
+            if (definition.name().compare(QStringLiteral("Python"), Qt::CaseInsensitive) == 0) {
+                markers = {QStringLiteral("\"\"\""), QStringLiteral("\"\"\"")};
+            }
+            m_editor->setCommentMarkers(definition.singleLineCommentMarker(), markers.first, markers.second);
+        }
         m_editor->setPlainText(m_source);
 
         connect(m_editor, &CellCodeEditor::focusEntered, this, [this]() { Q_EMIT activated(m_index); });
@@ -1710,6 +2029,7 @@ NotebookWidget::NotebookWidget(KTextEditor::Document *doc,
     , m_kernel(new NotebookKernel(this))
     , m_lsp(new NotebookLspClient(this))
 {
+    reloadWrappedNotebook(m_doc);
     m_monoFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
     m_theme = m_repo.defaultTheme(KSyntaxHighlighting::Repository::DarkTheme);
     m_pal = MarkdownRenderer::buildPalette(m_theme, QApplication::palette());
@@ -1762,7 +2082,7 @@ NotebookWidget::NotebookWidget(KTextEditor::Document *doc,
     connect(m_kernel, &NotebookKernel::cellStarted, this, &NotebookWidget::onCellStarted);
     connect(m_kernel, &NotebookKernel::cellFinished, this, &NotebookWidget::onCellFinished);
     connect(m_kernel, &NotebookKernel::formatReady, this, [this](int cellIdx, const QString &formatted) {
-        if (cellIdx >= 0 && cellIdx < m_cellCards.size()) {
+        if (canModifyNotebook() && cellIdx >= 0 && cellIdx < m_cellCards.size()) {
             m_cellCards.at(cellIdx)->applyFormattedSource(formatted);
         }
     });
@@ -1846,6 +2166,17 @@ NotebookWidget::NotebookWidget(KTextEditor::Document *doc,
         });
         connect(m_doc, &KTextEditor::Document::documentNameChanged, this, &NotebookWidget::updateStatusLabel);
         connect(m_doc, &KTextEditor::Document::modifiedChanged, this, &NotebookWidget::updateStatusLabel);
+        connect(m_doc, &KTextEditor::Document::readWriteChanged, this, [this]() {
+            for (CellCardWidget *card : m_cellCards) {
+                if (auto *editor = card->findChild<CellCodeEditor *>()) {
+                    editor->setReadOnly(!m_doc->isReadWrite());
+                }
+            }
+            if (!m_doc->isReadWrite() && m_validJson) {
+                m_errorBanner->setText(i18n("This notebook is read-only. Switch to { } JSON to see Kate's warning, or check the file permissions."));
+                m_errorBanner->show();
+            }
+        });
     }
 
     updateThemeStyles();
@@ -1883,7 +2214,6 @@ void NotebookWidget::buildToolbar()
         return b;
     };
 
-    m_saveBtn = makeBtn(QStringLiteral("document-save"), i18n("Save"), i18n("Save notebook (Ctrl+S)"));
     auto *addCodeBtn = makeBtn(QStringLiteral("list-add"), i18n("+ Code"), i18n("Add Python code cell"));
     auto *addMdBtn = makeBtn(QStringLiteral("list-add"), i18n("+ Markdown"), i18n("Add Markdown cell"));
     m_runAllBtn = makeBtn(QStringLiteral("media-playback-start"), i18n("Run All"), i18n("Run all code cells"));
@@ -1901,7 +2231,6 @@ void NotebookWidget::buildToolbar()
 
     m_statusLabel = new QLabel(m_toolbar);
 
-    connect(m_saveBtn, &QPushButton::clicked, this, &NotebookWidget::saveNotebook);
     connect(addCodeBtn, &QPushButton::clicked, this, [this]() { onAddCell(m_activeCellIndex, QStringLiteral("code")); });
     connect(addMdBtn, &QPushButton::clicked, this, [this]() { onAddCell(m_activeCellIndex, QStringLiteral("markdown")); });
     connect(m_runAllBtn, &QPushButton::clicked, this, &NotebookWidget::onRunAll);
@@ -1924,9 +2253,21 @@ void NotebookWidget::buildToolbar()
         updateThemeStyles();
     });
     connect(exportBtn, &QPushButton::clicked, this, &NotebookWidget::onExportHtml);
-    connect(jsonBtn, &QPushButton::clicked, this, &NotebookWidget::viewJsonRequested);
+    connect(jsonBtn, &QPushButton::clicked, this, [this]() {
+        bool unchangedReadOnly = false;
+        if (m_doc && !m_doc->isReadWrite() && !m_doc->isModified()) {
+            const QJsonArray cells = m_rootObj.value(QStringLiteral("cells")).toArray();
+            unchangedReadOnly = cells.size() == m_cellCards.size()
+                && QJsonDocument::fromJson(m_doc->text().toUtf8()).object() == m_rootObj;
+            for (int i = 0; unchangedReadOnly && i < cells.size(); ++i) {
+                unchangedReadOnly = joinJsonStr(cells.at(i).toObject().value(QStringLiteral("source"))) == m_cellCards.at(i)->source();
+            }
+        }
+        if (!m_validJson || unchangedReadOnly || syncDocumentFromCells()) {
+            Q_EMIT viewJsonRequested();
+        }
+    });
 
-    tb->addWidget(m_saveBtn);
     tb->addWidget(addCodeBtn);
     tb->addWidget(addMdBtn);
     tb->addWidget(m_runAllBtn);
@@ -1998,10 +2339,6 @@ void NotebookWidget::updateStatusLabel()
     }
     const QString docName = m_doc->documentName().isEmpty() ? QStringLiteral("Notebook.ipynb") : m_doc->documentName();
     setWindowTitle(m_doc->isModified() ? QString(docName + QStringLiteral(" *")) : docName);
-    if (m_saveBtn) {
-        m_saveBtn->setText(m_doc->isModified() ? i18n("Save *") : i18n("Save"));
-    }
-
     if (m_pythonBtn) {
         const QString pyName = QFileInfo(m_kernel->pythonExecutable()).fileName();
         m_pythonBtn->setText(pyName.isEmpty() ? QStringLiteral("Python") : pyName);
@@ -2030,7 +2367,12 @@ void NotebookWidget::reloadFromDocument(bool force)
 
     if (text.trimmed().isEmpty()) {
         m_validJson = true;
-        m_errorBanner->hide();
+        if (!m_doc->isReadWrite()) {
+            m_errorBanner->setText(i18n("This notebook is read-only. Switch to { } JSON to see Kate's warning, or check the file permissions."));
+            m_errorBanner->show();
+        } else {
+            m_errorBanner->hide();
+        }
         m_rootObj = QJsonObject{
             {QStringLiteral("nbformat"), 4},
             {QStringLiteral("nbformat_minor"), 5},
@@ -2117,6 +2459,9 @@ void NotebookWidget::rebuildCells()
         connect(card, &CellCardWidget::activated, this, &NotebookWidget::setActiveCell);
         connect(card, &CellCardWidget::sourceEdited, this, [this](int idx, const QString &) {
             Q_UNUSED(idx);
+            if (m_doc && m_doc->isReadWrite()) {
+                m_doc->setModified(true);
+            }
             m_docSyncTimer.start();
             m_lspSyncTimer.start();
         });
@@ -2151,6 +2496,9 @@ void NotebookWidget::rebuildCells()
         });
         connect(card, &CellCardWidget::formatRequested, this, &NotebookWidget::onFormatCell);
 
+        if (auto *editor = card->findChild<CellCodeEditor *>()) {
+            editor->setReadOnly(m_doc && !m_doc->isReadWrite());
+        }
         m_cellsLayout->addWidget(card);
         m_cellCards.append(card);
     }
@@ -2224,15 +2572,31 @@ void NotebookWidget::onLspDiagnostics(const QList<LspDiagnostic> &diagnostics)
     }
 }
 
-void NotebookWidget::syncDocumentFromCells()
+bool NotebookWidget::canModifyNotebook()
 {
     if (!m_doc || !m_validJson) {
-        return;
+        return false;
+    }
+    if (!m_doc->isReadWrite()) {
+        m_errorBanner->setText(i18n("The notebook is read-only. Changes cannot be saved."));
+        m_errorBanner->show();
+        return false;
+    }
+    return true;
+}
+
+bool NotebookWidget::syncDocumentFromCells()
+{
+    m_docSyncTimer.stop();
+    if (!m_doc || !m_validJson) {
+        return false;
     }
 
     QJsonArray cells = m_rootObj.value(QStringLiteral("cells")).toArray();
     if (cells.size() != m_cellCards.size()) {
-        return;
+        m_errorBanner->setText(i18n("Cannot synchronize notebook cells. Changes have not been saved."));
+        m_errorBanner->show();
+        return false;
     }
     for (int i = 0; i < m_cellCards.size(); ++i) {
         QJsonObject c = cells.at(i).toObject();
@@ -2240,26 +2604,47 @@ void NotebookWidget::syncDocumentFromCells()
         cells[i] = c;
     }
     m_rootObj.insert(QStringLiteral("cells"), cells);
+    return writeDocumentFromRoot();
+}
 
+bool NotebookWidget::writeDocumentFromRoot()
+{
     const QString serialized = QString::fromUtf8(QJsonDocument(m_rootObj).toJson(QJsonDocument::Indented));
     if (serialized == m_doc->text()) {
         m_lastSyncedText = serialized;
-        return;
+        m_errorBanner->hide();
+        return true;
     }
 
     m_updatingDoc = true;
-    m_lastSyncedText = serialized;
-    m_doc->setText(serialized);
+    const bool updated = m_doc->setText(serialized);
     m_updatingDoc = false;
+    if (!updated) {
+        m_errorBanner->setText(i18n("Cannot update the notebook document. Check whether it is read-only. Changes have not been saved."));
+        m_errorBanner->show();
+        return false;
+    }
+    m_lastSyncedText = serialized;
+    m_errorBanner->hide();
+    return true;
 }
 
 bool NotebookWidget::eventFilter(QObject *watched, QEvent *event)
 {
     if ((event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) && isVisible()) {
-        auto *w = qobject_cast<QWidget *>(watched);
-        if (w && (w == this || isAncestorOf(w))) {
-            auto *ke = static_cast<QKeyEvent *>(event);
-            if (ke->matches(QKeySequence::Save)) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if (ke->matches(QKeySequence::Save)) {
+            auto *w = qobject_cast<QWidget *>(watched);
+            bool belongsToNotebook = w && (w == this || isAncestorOf(w));
+            if (w && !belongsToNotebook) {
+                for (const CellCardWidget *card : m_cellCards) {
+                    if (const auto *editor = card->findChild<CellCodeEditor *>(); editor && editor->ownsCompletionPopup(w)) {
+                        belongsToNotebook = true;
+                        break;
+                    }
+                }
+            }
+            if (belongsToNotebook) {
                 if (event->type() == QEvent::ShortcutOverride) {
                     ke->accept();
                     return true;
@@ -2276,38 +2661,22 @@ bool NotebookWidget::eventFilter(QObject *watched, QEvent *event)
 
 void NotebookWidget::saveNotebook()
 {
-    syncDocumentFromCells();
-    if (!m_doc) {
+    if (!syncDocumentFromCells()) {
         return;
     }
 
-    const QUrl url = m_doc->url();
-    if (url.isLocalFile() && !url.toLocalFile().isEmpty()) {
-        bool saved = m_doc->save();
-        if (!saved || m_doc->isModified()) {
-            QSaveFile out(url.toLocalFile());
-            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                const QByteArray data = m_doc->text().toUtf8();
-                if (out.write(data) == data.size() && out.commit()) {
-                    m_doc->setModified(false);
-                    saved = true;
-                }
-            }
-        }
-        if (saved && m_saveBtn) {
-            m_saveBtn->setText(i18n("Saved ✓"));
-            QTimer::singleShot(1400, this, [this]() { updateStatusLabel(); });
-            return;
-        }
-    } else {
-        m_doc->documentSave();
+    if (m_doc->documentSave()) {
+        m_errorBanner->hide();
+        return;
     }
+    m_errorBanner->setText(i18n("The notebook could not be saved. Changes remain unsaved."));
+    m_errorBanner->show();
     updateStatusLabel();
 }
 
 void NotebookWidget::onFormatCell(int index)
 {
-    if (index < 0 || index >= m_cellCards.size()) {
+    if (!canModifyNotebook() || index < 0 || index >= m_cellCards.size()) {
         return;
     }
     if (m_cellCards.at(index)->cellType() == QStringLiteral("code")) {
@@ -2317,6 +2686,9 @@ void NotebookWidget::onFormatCell(int index)
 
 void NotebookWidget::onFormatAll()
 {
+    if (!canModifyNotebook()) {
+        return;
+    }
     for (int i = 0; i < m_cellCards.size(); ++i) {
         if (m_cellCards.at(i)->cellType() == QStringLiteral("code")) {
             m_kernel->requestFormat(i, m_cellCards.at(i)->source());
@@ -2337,7 +2709,9 @@ void NotebookWidget::setActiveCell(int index)
 
 void NotebookWidget::onRunAll()
 {
-    syncDocumentFromCells();
+    if (!canModifyNotebook() || !syncDocumentFromCells()) {
+        return;
+    }
     for (int i = 0; i < m_cellCards.size(); ++i) {
         if (m_cellCards.at(i)->cellType() == QStringLiteral("code")) {
             m_kernel->enqueueCell(i, m_cellCards.at(i)->source());
@@ -2347,10 +2721,12 @@ void NotebookWidget::onRunAll()
 
 void NotebookWidget::onRunCell(int index, bool advanceNext)
 {
-    if (index < 0 || index >= m_cellCards.size()) {
+    if (!canModifyNotebook() || index < 0 || index >= m_cellCards.size()) {
         return;
     }
-    syncDocumentFromCells();
+    if (!syncDocumentFromCells()) {
+        return;
+    }
     if (m_cellCards.at(index)->cellType() == QStringLiteral("code")) {
         m_kernel->enqueueCell(index, m_cellCards.at(index)->source());
     }
@@ -2366,10 +2742,9 @@ void NotebookWidget::onRunCell(int index, bool advanceNext)
 
 void NotebookWidget::onAddCell(int afterIndex, const QString &cellType)
 {
-    if (!m_validJson) {
+    if (!canModifyNotebook() || !syncDocumentFromCells()) {
         return;
     }
-    syncDocumentFromCells();
     QJsonArray cells = m_rootObj.value(QStringLiteral("cells")).toArray();
     QJsonObject newCell{
         {QStringLiteral("cell_type"), cellType},
@@ -2383,16 +2758,13 @@ void NotebookWidget::onAddCell(int afterIndex, const QString &cellType)
 
     const int insertPos = (afterIndex < 0 || afterIndex >= cells.size()) ? cells.size() : (afterIndex + 1);
     cells.insert(insertPos, newCell);
+    const QJsonObject previousRoot = m_rootObj;
     m_rootObj.insert(QStringLiteral("cells"), cells);
-    m_activeCellIndex = insertPos;
-
-    m_updatingDoc = true;
-    const QString serialized = QString::fromUtf8(QJsonDocument(m_rootObj).toJson(QJsonDocument::Indented));
-    m_lastSyncedText = serialized;
-    if (m_doc) {
-        m_doc->setText(serialized);
+    if (!writeDocumentFromRoot()) {
+        m_rootObj = previousRoot;
+        return;
     }
-    m_updatingDoc = false;
+    m_activeCellIndex = insertPos;
 
     rebuildCells();
     if (insertPos >= 0 && insertPos < m_cellCards.size()) {
@@ -2404,55 +2776,52 @@ void NotebookWidget::onMoveCell(int index, int delta)
 {
     const int target = index + delta;
     QJsonArray cells = m_rootObj.value(QStringLiteral("cells")).toArray();
-    if (index < 0 || index >= cells.size() || target < 0 || target >= cells.size()) {
+    if (!canModifyNotebook() || index < 0 || index >= cells.size() || target < 0 || target >= cells.size()) {
         return;
     }
-    syncDocumentFromCells();
+    if (!syncDocumentFromCells()) {
+        return;
+    }
     cells = m_rootObj.value(QStringLiteral("cells")).toArray();
     const QJsonValue item = cells.at(index);
     cells.removeAt(index);
     cells.insert(target, item);
+    const QJsonObject previousRoot = m_rootObj;
     m_rootObj.insert(QStringLiteral("cells"), cells);
-    m_activeCellIndex = target;
-
-    m_updatingDoc = true;
-    const QString serialized = QString::fromUtf8(QJsonDocument(m_rootObj).toJson(QJsonDocument::Indented));
-    m_lastSyncedText = serialized;
-    if (m_doc) {
-        m_doc->setText(serialized);
+    if (!writeDocumentFromRoot()) {
+        m_rootObj = previousRoot;
+        return;
     }
-    m_updatingDoc = false;
+    m_activeCellIndex = target;
     rebuildCells();
 }
 
 void NotebookWidget::onDeleteCell(int index)
 {
     QJsonArray cells = m_rootObj.value(QStringLiteral("cells")).toArray();
-    if (index < 0 || index >= cells.size()) {
+    if (!canModifyNotebook() || index < 0 || index >= cells.size()) {
         return;
     }
-    syncDocumentFromCells();
+    if (!syncDocumentFromCells()) {
+        return;
+    }
     cells = m_rootObj.value(QStringLiteral("cells")).toArray();
     cells.removeAt(index);
+    const QJsonObject previousRoot = m_rootObj;
     m_rootObj.insert(QStringLiteral("cells"), cells);
-    m_activeCellIndex = qMax(0, index - 1);
-
-    m_updatingDoc = true;
-    const QString serialized = QString::fromUtf8(QJsonDocument(m_rootObj).toJson(QJsonDocument::Indented));
-    m_lastSyncedText = serialized;
-    if (m_doc) {
-        m_doc->setText(serialized);
+    if (!writeDocumentFromRoot()) {
+        m_rootObj = previousRoot;
+        return;
     }
-    m_updatingDoc = false;
+    m_activeCellIndex = qMax(0, index - 1);
     rebuildCells();
 }
 
 void NotebookWidget::onClearOutputs()
 {
-    if (!m_validJson) {
+    if (!canModifyNotebook() || !syncDocumentFromCells()) {
         return;
     }
-    syncDocumentFromCells();
     QJsonArray cells = m_rootObj.value(QStringLiteral("cells")).toArray();
     for (int i = 0; i < cells.size(); ++i) {
         QJsonObject c = cells.at(i).toObject();
@@ -2462,15 +2831,12 @@ void NotebookWidget::onClearOutputs()
             cells[i] = c;
         }
     }
+    const QJsonObject previousRoot = m_rootObj;
     m_rootObj.insert(QStringLiteral("cells"), cells);
-
-    m_updatingDoc = true;
-    const QString serialized = QString::fromUtf8(QJsonDocument(m_rootObj).toJson(QJsonDocument::Indented));
-    m_lastSyncedText = serialized;
-    if (m_doc) {
-        m_doc->setText(serialized);
+    if (!writeDocumentFromRoot()) {
+        m_rootObj = previousRoot;
+        return;
     }
-    m_updatingDoc = false;
     rebuildCells();
 }
 
@@ -2497,10 +2863,9 @@ void NotebookWidget::onSelectPython()
 
 void NotebookWidget::onExportHtml()
 {
-    if (!m_doc) {
+    if (!syncDocumentFromCells()) {
         return;
     }
-    syncDocumentFromCells();
 
     QString suggested = QStringLiteral("notebook.html");
     if (m_doc->url().isLocalFile()) {
@@ -2562,14 +2927,7 @@ void NotebookWidget::onCellFinished(int index, int executionCount, const QJsonAr
             c.insert(QStringLiteral("outputs"), outputs);
             cells[index] = c;
             m_rootObj.insert(QStringLiteral("cells"), cells);
-
-            m_updatingDoc = true;
-            const QString serialized = QString::fromUtf8(QJsonDocument(m_rootObj).toJson(QJsonDocument::Indented));
-            m_lastSyncedText = serialized;
-            if (m_doc) {
-                m_doc->setText(serialized);
-            }
-            m_updatingDoc = false;
+            syncDocumentFromCells();
         }
     }
 }

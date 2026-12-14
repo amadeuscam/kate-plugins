@@ -50,8 +50,10 @@ public:
     void updateAutoHeight();
     void setAutocompleteEnabled(bool enabled);
     void setSmartPythonEnabled(bool enabled);
+    void setCommentMarkers(const QString &line, const QString &blockStart, const QString &blockEnd);
     void setCompleterPalette(const RenderPalette &pal);
     void showCompletions(const QString &expr, const QStringList &items);
+    bool ownsCompletionPopup(const QWidget *widget) const;
     void setDiagnostics(const QList<LspDiagnostic> &diagnostics);
     void showHoverTooltip(const QPoint &globalPos, const QString &text);
 
@@ -79,11 +81,24 @@ private:
     bool handleSmartBackspace();
     bool handleAutoPair(QKeyEvent *event);
     void refreshExtraSelections();
+    void toggleLineComment();
+    void toggleBlockComment();
+    bool vscodeShortcut(QKeyEvent *event, bool execute);
+    std::pair<int, int> selectedBlocks() const;
+    void shiftLines(int firstBlock, int lastBlock, bool unindent);
+    void moveLines(bool down);
+    void duplicateLines(bool down);
+    void deleteLines();
+    void selectLines();
 
     QCompleter *m_completer = nullptr;
     QStringListModel *m_completerModel = nullptr;
     bool m_autocompleteEnabled = false;
     bool m_smartPython = false;
+    bool m_commentShortcutsAvailable = false;
+    QString m_lineComment;
+    QString m_blockCommentStart;
+    QString m_blockCommentEnd;
     bool m_lastHadHScroll = false;
     QString m_lastRequestedExpr;
     QList<LspDiagnostic> m_diagnostics;
@@ -218,7 +233,9 @@ protected:
 private:
     void buildToolbar();
     void rebuildCells();
-    void syncDocumentFromCells();
+    bool canModifyNotebook();
+    bool syncDocumentFromCells();
+    bool writeDocumentFromRoot();
     void saveNotebook();
     void setActiveCell(int index);
 
@@ -272,7 +289,6 @@ private:
     QHash<int, QElapsedTimer> m_cellTimers;
 
     QWidget *m_toolbar = nullptr;
-    QPushButton *m_saveBtn = nullptr;
     QPushButton *m_runAllBtn = nullptr;
     QPushButton *m_interruptBtn = nullptr;
     QPushButton *m_pythonBtn = nullptr;
