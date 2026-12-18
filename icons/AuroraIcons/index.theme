@@ -1,0 +1,28 @@
+[Icon Theme]
+Name=Aurora Icons
+Name[es]=Aurora Icons
+Comment=Modern Aurora-accented dark icons for Kate & KDE (inherits Breeze Dark)
+Comment[es]=Iconos oscuros modernos con acentos Aurora para Kate y KDE (hereda de Breeze Dark)
+Inherits=breeze-dark,breeze,hicolor
+Directories=actions/22,places/22,apps/scalable
+
+[actions/22]
+Size=22
+Context=Actions
+Type=Scalable
+MinSize=16
+MaxSize=64
+
+[places/22]
+Size=22
+Context=Places
+Type=Scalable
+MinSize=16
+MaxSize=64
+
+[apps/scalable]
+Size=48
+Context=Applications
+Type=Scalable
+MinSize=16
+MaxSize=256

@@ -1,0 +1,154 @@
+#pragma once
+
+#include <KTextEditor/Range>
+#include <QColor>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QPlainTextEdit>
+#include <QPointer>
+#include <QStringList>
+#include <QTimer>
+#include <QUrl>
+#include <QVector>
+#include <QWidget>
+
+class QCheckBox;
+class QComboBox;
+class QFrame;
+class QLabel;
+class QPushButton;
+class QTextBrowser;
+class QToolButton;
+
+class CopilotClient;
+class KateCopilotPlugin;
+
+namespace KTextEditor
+{
+class Document;
+class MainWindow;
+class View;
+}
+
+class ChatInputEdit : public QPlainTextEdit
+{
+    Q_OBJECT
+
+public:
+    explicit ChatInputEdit(QWidget *parent = nullptr);
+
+Q_SIGNALS:
+    void submitRequested();
+
+protected:
+    void keyPressEvent(QKeyEvent *event) override;
+};
+
+class ChatWidget : public QWidget
+{
+    Q_OBJECT
+
+public:
+    explicit ChatWidget(KateCopilotPlugin *plugin,
+                        KTextEditor::MainWindow *mainWindow,
+                        CopilotClient *client,
+                        QWidget *parent = nullptr);
+
+    void sendPromptWithSelection(const QString &prompt);
+    void focusInputWithSelection();
+    void refreshHeaderFromConfig();
+    void refreshSelectionStatus();
+
+Q_SIGNALS:
+    void inlineEditRequested();
+
+protected:
+    void changeEvent(QEvent *event) override;
+
+public Q_SLOTS:
+    void onBackendStatusChanged(bool online, const QString &message);
+
+private Q_SLOTS:
+    void onSendOrStop();
+    void onClearChat();
+    void onOpenSettings();
+    void onExplainSelection();
+    void onRefactorSelection();
+    void onTogglePinSelection(bool pinned);
+    void onActiveViewChanged(KTextEditor::View *view);
+    void onQuickProviderChanged(int index);
+    void onQuickModelChanged(const QString &model);
+    void onModelsReceived(const QString &provider, const QStringList &models);
+    void onChatDelta(const QString &delta);
+    void onChatFinished();
+    void onChatError(const QString &error);
+    void onAnchorClicked(const QUrl &url);
+
+private:
+    struct SelectionSnapshot {
+        QPointer<KTextEditor::Document> doc;
+        KTextEditor::Range range = KTextEditor::Range::invalid();
+        QString text;
+        QString filename;
+        QString path;
+        QString language;
+        int startLine = 0;
+        int endLine = 0;
+
+        bool isValid() const { return !text.isEmpty(); }
+    };
+
+    struct ChatTurn {
+        QString role; // "user" | "assistant" | "error"
+        QString content;
+        QString contextBadge;
+    };
+
+    SelectionSnapshot captureLiveSelection() const;
+    SelectionSnapshot effectiveSelection() const;
+    QJsonObject buildEditorContext(QString *contextBadgeOut = nullptr, SelectionSnapshot *usedSelectionOut = nullptr) const;
+    void renderConversation();
+    QString renderMarkdownToHtml(const QString &markdown, QStringList &extractedCodeBlocks) const;
+    void applyCodeBlockWithDiffApproval(int index);
+    void insertCodeBlock(int index, bool replaceSelection);
+    void copyCodeBlock(int index);
+    void setStreamingUi(bool streaming);
+    void applyThemePolish();
+    bool isDarkTheme() const;
+    static QString formatSelectionSummary(const SelectionSnapshot &sel);
+
+    KateCopilotPlugin *m_plugin = nullptr;
+    KTextEditor::MainWindow *m_mainWindow = nullptr;
+    CopilotClient *m_client = nullptr;
+    QPointer<KTextEditor::View> m_trackedView;
+
+    QLabel *m_statusLabel = nullptr;
+    QComboBox *m_providerCombo = nullptr;
+    QComboBox *m_modelCombo = nullptr;
+    QString m_lastLoadedModelsProvider;
+    bool m_updatingCombo = false;
+    QCheckBox *m_chkActiveFile = nullptr;
+    QCheckBox *m_chkSelection = nullptr;
+    QCheckBox *m_chkOpenFiles = nullptr;
+    QCheckBox *m_chkAgentWrite = nullptr;
+
+    QFrame *m_selectionBanner = nullptr;
+    QLabel *m_selectionLabel = nullptr;
+    QToolButton *m_pinSelectionBtn = nullptr;
+    QToolButton *m_inlineEditBtn = nullptr;
+    bool m_selectionPinned = false;
+    SelectionSnapshot m_pinnedSelection;
+    SelectionSnapshot m_lastSentSelection;
+    QTimer m_selectionRefreshTimer;
+    int m_lastBannerState = -1;
+    bool m_lastBannerDark = false;
+    QColor m_lastWindowBg;
+
+    QTextBrowser *m_transcript = nullptr;
+    ChatInputEdit *m_input = nullptr;
+    QPushButton *m_sendBtn = nullptr;
+
+    QVector<ChatTurn> m_history;
+    QStringList m_codeBlocks;
+    bool m_streaming = false;
+};

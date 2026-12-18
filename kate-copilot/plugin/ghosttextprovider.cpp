@@ -1,0 +1,371 @@
+#include "ghosttextprovider.h"
+
+#include <KTextEditor/Document>
+#include <KTextEditor/View>
+#include <QFont>
+#include <QFontMetricsF>
+#include <QLabel>
+#include <QPainter>
+#include <QPalette>
+#include <QRegularExpression>
+#include <cmath>
+
+GhostTextProvider::GhostTextProvider(QObject *parent)
+    : KTextEditor::InlineNoteProvider()
+{
+    setParent(parent);
+}
+
+GhostTextProvider::~GhostTextProvider()
+{
+    hideMultilinePopup();
+    if (m_popup) {
+        m_popup->deleteLater();
+    }
+}
+
+void GhostTextProvider::setSuggestion(KTextEditor::View *view, const KTextEditor::Cursor &pos, const QString &suggestion)
+{
+    if (suggestion.isEmpty()) {
+        clear();
+        return;
+    }
+    setSuggestions(view, pos, {suggestion});
+}
+
+void GhostTextProvider::setSuggestions(KTextEditor::View *view, const KTextEditor::Cursor &pos, const QStringList &candidates)
+{
+    QStringList clean;
+    for (const QString &c : candidates) {
+        if (!c.isEmpty() && !clean.contains(c)) {
+            clean.append(c);
+        }
+    }
+    if (!view || !pos.isValid() || clean.isEmpty()) {
+        clear();
+        return;
+    }
+
+    const int oldLine = m_pos.isValid() ? m_pos.line() : -1;
+    m_view = view;
+    m_pos = pos;
+    m_candidates = clean;
+    m_candidateIndex = 0;
+    applyCurrentCandidate();
+
+    if (oldLine >= 0 && oldLine != m_pos.line()) {
+        Q_EMIT inlineNotesChanged(oldLine);
+    }
+    Q_EMIT inlineNotesChanged(m_pos.line());
+}
+
+void GhostTextProvider::applyCurrentCandidate()
+{
+    if (m_candidates.isEmpty() || m_candidateIndex < 0 || m_candidateIndex >= m_candidates.size()) {
+        clear();
+        return;
+    }
+    m_suggestion = m_candidates.at(m_candidateIndex);
+    updateDisplayStrings();
+    updateMultilinePopup();
+}
+
+bool GhostTextProvider::nextSuggestion()
+{
+    if (!hasSuggestion() || m_candidates.size() <= 1) {
+        return false;
+    }
+    m_candidateIndex = (m_candidateIndex + 1) % static_cast<int>(m_candidates.size());
+    applyCurrentCandidate();
+    Q_EMIT inlineNotesChanged(m_pos.line());
+    return true;
+}
+
+bool GhostTextProvider::previousSuggestion()
+{
+    if (!hasSuggestion() || m_candidates.size() <= 1) {
+        return false;
+    }
+    const int n = static_cast<int>(m_candidates.size());
+    m_candidateIndex = (m_candidateIndex - 1 + n) % n;
+    applyCurrentCandidate();
+    Q_EMIT inlineNotesChanged(m_pos.line());
+    return true;
+}
+
+void GhostTextProvider::clear()
+{
+    hideMultilinePopup();
+    if (!hasSuggestion() && m_candidates.isEmpty()) {
+        return;
+    }
+    const int oldLine = m_pos.isValid() ? m_pos.line() : -1;
+    m_view = nullptr;
+    m_pos = KTextEditor::Cursor::invalid();
+    m_candidates.clear();
+    m_candidateIndex = 0;
+    m_suggestion.clear();
+    m_firstLine.clear();
+    m_badgeText.clear();
+    m_extraLinesPreview.clear();
+    m_extraLines = 0;
+    if (oldLine >= 0) {
+        Q_EMIT inlineNotesChanged(oldLine);
+    } else {
+        Q_EMIT inlineNotesReset();
+    }
+}
+
+bool GhostTextProvider::hasSuggestionAt(KTextEditor::View *view, const KTextEditor::Cursor &pos) const
+{
+    return hasSuggestion() && m_view == view && m_pos == pos;
+}
+
+void GhostTextProvider::updateDisplayStrings()
+{
+    const QStringList lines = m_suggestion.split(QLatin1Char('\n'));
+    m_firstLine = lines.value(0);
+    m_extraLines = qMax(0, static_cast<int>(lines.size()) - 1);
+
+    m_firstLine.replace(QLatin1Char('\t'), QStringLiteral("    "));
+
+    QStringList badgeParts;
+    if (m_extraLines > 0) {
+        if (m_firstLine.trimmed().isEmpty() && lines.size() > 1) {
+            m_firstLine = QStringLiteral("↵");
+        }
+        badgeParts.append(QStringLiteral("+%1 líneas").arg(m_extraLines));
+    }
+    if (m_candidates.size() > 1) {
+        badgeParts.append(QStringLiteral("%1/%2 · Alt+]").arg(m_candidateIndex + 1).arg(m_candidates.size()));
+    }
+    if (!badgeParts.isEmpty()) {
+        badgeParts.append(QStringLiteral("Tab"));
+        m_badgeText = QStringLiteral("  [") + badgeParts.join(QStringLiteral(" · ")) + QStringLiteral("]");
+    } else {
+        m_badgeText.clear();
+    }
+
+    // Build preview of lines 2..N for the floating multiline ghost box
+    if (m_extraLines > 0) {
+        QStringList tail = lines.mid(1);
+        constexpr int kMaxPreviewLines = 16;
+        bool truncated = false;
+        if (tail.size() > kMaxPreviewLines) {
+            tail = tail.mid(0, kMaxPreviewLines);
+            truncated = true;
+        }
+        QString joined = tail.join(QLatin1Char('\n'));
+        joined.replace(QLatin1Char('\t'), QStringLiteral("    "));
+        if (truncated) {
+            joined.append(QStringLiteral("\n… (+%1 líneas más)").arg(m_extraLines - kMaxPreviewLines));
+        }
+        m_extraLinesPreview = joined;
+    } else {
+        m_extraLinesPreview.clear();
+    }
+}
+
+void GhostTextProvider::updateMultilinePopup()
+{
+    if (!hasSuggestion() || m_extraLines <= 0 || m_extraLinesPreview.isEmpty() || !m_view || !m_view->isVisible()) {
+        hideMultilinePopup();
+        return;
+    }
+
+    const QPoint localCursor = m_view->cursorToCoordinate(m_pos);
+    if (localCursor.x() < 0 || localCursor.y() < 0) {
+        hideMultilinePopup();
+        return;
+    }
+
+    if (!m_popup) {
+        m_popup = new QLabel(nullptr,
+                             Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput);
+        m_popup->setAttribute(Qt::WA_ShowWithoutActivating);
+        m_popup->setAttribute(Qt::WA_TransparentForMouseEvents);
+        m_popup->setTextFormat(Qt::PlainText);
+    }
+
+    QFont editorFont = m_view->configValue(QStringLiteral("font")).value<QFont>();
+    if (editorFont.family().isEmpty()) {
+        editorFont = m_view->font();
+    }
+    editorFont.setItalic(true);
+    m_popup->setFont(editorFont);
+
+    const QPalette pal = m_view->palette();
+    const QColor baseBg = pal.color(QPalette::Base);
+    const bool isDark = baseBg.lightness() < 128;
+    const QString bgCss = isDark ? QStringLiteral("rgba(35, 38, 41, 232)") : QStringLiteral("rgba(248, 249, 250, 238)");
+    const QString fgCss = isDark ? QStringLiteral("rgba(170, 180, 190, 215)") : QStringLiteral("rgba(105, 112, 120, 225)");
+    const QString borderCss = isDark ? QStringLiteral("rgba(90, 110, 130, 160)") : QStringLiteral("rgba(160, 170, 180, 180)");
+
+    m_popup->setStyleSheet(QStringLiteral(
+        "QLabel { background-color: %1; color: %2; border: 1px solid %3; "
+        "border-radius: 4px; padding: 4px 8px; }")
+                               .arg(bgCss, fgCss, borderCss));
+
+    m_popup->setText(m_extraLinesPreview);
+    m_popup->adjustSize();
+
+    const int lineH = qMax(16, QFontMetrics(editorFont).height() + 4);
+    const QPoint globalLineStart = m_view->mapToGlobal(QPoint(m_view->cursorToCoordinate(KTextEditor::Cursor(m_pos.line(), 0)).x(),
+                                                              localCursor.y() + lineH));
+    m_popup->move(globalLineStart);
+    m_popup->show();
+}
+
+void GhostTextProvider::hideMultilinePopup()
+{
+    if (m_popup) {
+        m_popup->hide();
+    }
+}
+
+bool GhostTextProvider::acceptFull()
+{
+    if (!hasSuggestion() || !m_view || !m_view->document()) {
+        return false;
+    }
+    QPointer<KTextEditor::View> view(m_view);
+    KTextEditor::Document *doc = view->document();
+    const KTextEditor::Cursor insertPos = m_pos;
+    const QString text = m_suggestion;
+
+    clear();
+
+    m_accepting = true;
+    bool ok = false;
+    {
+        KTextEditor::Document::EditingTransaction tx(doc);
+        ok = doc->insertText(insertPos, text);
+    }
+    m_accepting = false;
+
+    if (ok && view) {
+        const QStringList lines = text.split(QLatin1Char('\n'));
+        KTextEditor::Cursor endCursor = insertPos;
+        if (lines.size() == 1) {
+            endCursor.setColumn(insertPos.column() + lines.first().size());
+        } else {
+            endCursor.setLine(insertPos.line() + static_cast<int>(lines.size()) - 1);
+            endCursor.setColumn(lines.last().size());
+        }
+        view->setCursorPosition(endCursor);
+        Q_EMIT suggestionAccepted();
+    }
+    return ok;
+}
+
+bool GhostTextProvider::acceptNextWord()
+{
+    if (!hasSuggestion() || !m_view || !m_view->document()) {
+        return false;
+    }
+    static const QRegularExpression wordRe(QStringLiteral(R"(^(\s*\S+|\n))"));
+    const QRegularExpressionMatch m = wordRe.match(m_suggestion);
+    const QString chunk = m.hasMatch() ? m.captured(0) : m_suggestion;
+    const QString remaining = m_suggestion.mid(chunk.size());
+
+    QPointer<KTextEditor::View> view(m_view);
+    KTextEditor::Document *doc = view->document();
+    const KTextEditor::Cursor insertPos = m_pos;
+
+    clear();
+
+    m_accepting = true;
+    bool ok = false;
+    {
+        KTextEditor::Document::EditingTransaction tx(doc);
+        ok = doc->insertText(insertPos, chunk);
+    }
+    m_accepting = false;
+
+    if (!ok || !view) {
+        return ok;
+    }
+
+    KTextEditor::Cursor nextPos = insertPos;
+    if (chunk.contains(QLatin1Char('\n'))) {
+        const QStringList lines = chunk.split(QLatin1Char('\n'));
+        nextPos.setLine(insertPos.line() + static_cast<int>(lines.size()) - 1);
+        nextPos.setColumn(lines.last().size());
+    } else {
+        nextPos.setColumn(insertPos.column() + chunk.size());
+    }
+    view->setCursorPosition(nextPos);
+
+    if (!remaining.isEmpty()) {
+        setSuggestion(view.data(), nextPos, remaining);
+    }
+    Q_EMIT suggestionAccepted();
+    return true;
+}
+
+QList<int> GhostTextProvider::inlineNotes(int line) const
+{
+    if (!hasSuggestion() || line != m_pos.line()) {
+        return {};
+    }
+    return {m_pos.column()};
+}
+
+QSize GhostTextProvider::inlineNoteSize(const KTextEditor::InlineNote &note) const
+{
+    if (!hasSuggestion() || note.view() != m_view.data() || note.position() != m_pos) {
+        return {};
+    }
+    QFont ghostFont = note.font();
+    ghostFont.setItalic(true);
+    const QFontMetricsF fm(ghostFont);
+    const qreal w1 = fm.horizontalAdvance(m_firstLine);
+    qreal w2 = 0.0;
+    if (!m_badgeText.isEmpty()) {
+        QFont badgeFont = note.font();
+        badgeFont.setPointSizeF(qMax(7.0, badgeFont.pointSizeF() * 0.85));
+        w2 = QFontMetricsF(badgeFont).horizontalAdvance(m_badgeText) + 4.0;
+    }
+    return QSize(static_cast<int>(std::ceil(w1 + w2)) + 2, note.lineHeight());
+}
+
+void GhostTextProvider::paintInlineNote(const KTextEditor::InlineNote &note, QPainter &painter, Qt::LayoutDirection) const
+{
+    if (!hasSuggestion() || note.view() != m_view.data() || note.position() != m_pos) {
+        return;
+    }
+
+    painter.save();
+
+    QFont ghostFont = note.font();
+    ghostFont.setItalic(true);
+    painter.setFont(ghostFont);
+
+    QColor ghostColor = note.view()->palette().color(QPalette::Text);
+    ghostColor.setAlpha(note.underMouse() ? 195 : 135);
+    painter.setPen(ghostColor);
+
+    const QFontMetricsF fm(ghostFont);
+    const qreal baseline = fm.ascent() + (note.lineHeight() - fm.height()) / 2.0;
+    painter.drawText(QPointF(0.0, baseline), m_firstLine);
+
+    if (!m_badgeText.isEmpty()) {
+        const qreal x = fm.horizontalAdvance(m_firstLine);
+        QFont badgeFont = note.font();
+        badgeFont.setPointSizeF(qMax(7.0, badgeFont.pointSizeF() * 0.85));
+        painter.setFont(badgeFont);
+        QColor badgeColor = note.view()->palette().color(QPalette::Link);
+        badgeColor.setAlpha(170);
+        painter.setPen(badgeColor);
+        painter.drawText(QPointF(x + 2.0, baseline), m_badgeText);
+    }
+
+    painter.restore();
+}
+
+void GhostTextProvider::inlineNoteActivated(const KTextEditor::InlineNote &note, Qt::MouseButtons buttons, const QPoint &)
+{
+    if (buttons.testFlag(Qt::LeftButton) && note.view() == m_view.data()) {
+        acceptFull();
+    }
+}

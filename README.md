@@ -1,6 +1,6 @@
 # Kate 6 Plugins & Themes Pack (`kate-plugins`)
 
-> **Native C++ / Qt 6 / KDE Frameworks 6 plugins and themes for the KDE Kate text editor** — including an interactive **Jupyter Notebook (`.ipynb`) editor & Python runner**, **live Markdown renderer**, **inline Git Blame**, **inline LSP diagnostics**, and the **Cobalt2 color theme**.
+> **Native C++ / Qt 6 / KDE Frameworks 6 plugins and themes for the KDE Kate text editor** — including an interactive **Jupyter Notebook (`.ipynb`) editor & Python runner**, **live Markdown renderer**, **inline Git Blame**, **inline LSP diagnostics**, **AI Copilot (`kate-copilot`) with Ghost Text, Chat, and Inline Edit**, and the **Aurora Obsidian / Aurora Daylight / Monokai Pro / Cobalt2** themes, window color schemes, and icons.
 
 Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wayland & X11).
 
@@ -33,7 +33,10 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 | `kate-git-blame` | `KTextEditor::Plugin` | Inline Git blame annotation on current line + hover commit card | Qt 6, KF6, `git` |
 | `kate-inline-diagnostics` | `KTextEditor::Plugin` | Inline LSP error/warning annotations + hover card | Qt 6, KF6 |
 | `kate-vscode-keybindings` | `KTextEditor::Plugin` | *Optional.* VS Code shortcuts (duplicate/move/delete line, multicursor, comments, LSP, quick open…) mapped to native Kate actions, also in notebook cells | Qt 6, KF6 |
-| `themes/Cobalt2.theme` | `KSyntaxHighlighting` Theme | Wes Bos **Cobalt2** color scheme for Kate & KDevelop | None (JSON `.theme`) |
+| `kate-copilot` | `KTextEditor::Plugin` + Python backend | Inline Ghost Text, context-aware Chat (with Diff Approval & Agent mode), Inline Edit (`Ctrl+Alt+I`), Aurora sidebar icons, and Terminal `+`/split buttons | Qt 6 (`Network`), KF6 (`XmlGui`), Python 3 |
+| `themes/` (`AuroraObsidian`, `AuroraDaylight`, `MonokaiPro`, `Cobalt2`) | `KSyntaxHighlighting` Themes | Dark & light syntax color themes for Kate | None (JSON `.theme`) |
+| `color-schemes/` (`AuroraObsidian`, `AuroraDaylight`) | KDE/Kate Window Color Schemes | Full Kate UI chrome themes (sidebars, tabs, trees, toolbars) matching Aurora Obsidian & Aurora Daylight | None (`.colors`) |
+| `icons/` (`AuroraIcons`, `AuroraIconsLight`) | XDG Icon Themes | Modern duotone Aurora icon packs for Kate & KDE (inherits Breeze) | None (SVG) |
 
 ---
 
@@ -92,16 +95,31 @@ Displays compiler and linter diagnostics directly inline at the end of lines usi
 
 ---
 
-## 5. Cobalt2 Color Theme (`themes/Cobalt2.theme`)
+## 5. Kate Copilot — AI Ghost Text, Chat & Inline Edit (`kate-copilot`)
 
-Port of Wes Bos's popular **Cobalt2** VS Code theme for `KSyntaxHighlighting` / Kate:
+Native C++ / KF6 AI assistant plugin with a zero-dependency local Python backend supporting **GitHub Copilot (LSP + CLI)**, **Ollama / llama.cpp**, **OpenAI / compatible**, **Google Gemini**, and **Anthropic Claude**:
 
-- Signature deep navy background (`#193549`), current line (`#1F4662`), selection (`#0050A4`), gold functions (`#FFC600`), orange keywords (`#FF9D00`), mint strings (`#A5FF90`), pink constants (`#FF628C`), and electric-blue comments (`#0088FF`).
-- Includes custom Markdown styling rules and integrates seamlessly with both `kate-markdown-preview` and `kate-ipynb-preview`.
+- **Ghost Text Inline Completions**: automatic suggestions with floating multiline preview (`Tab` accept all, `Ctrl+→` accept word, `Alt+]`/`Alt+[` cycle candidates, `Esc` dismiss, `Alt+\` trigger).
+- **Inline Edit (`Ctrl+Alt+I`)**: floating editor panel anchored to your selection or cursor (Wayland & X11 compatible) with quick chips (*Corregir*, *Refactorizar*, *Optimizar*, *Documentar*), live color-coded unified diff preview (`+`/`-`), and single-undo `Ctrl+Enter` apply.
+- **Selection-Aware Chat Panel**: live selection chip with **Pin** support, context badges on every message, `[✓ Revisar y aplicar]` diff approval dialog on code blocks, optional **Agente (editar)** mode for direct workspace edits via Copilot CLI, and editor right-click **Kate Copilot** submenu.
+- **Kate UI Polish**: modern duotone Aurora SVG icons for Kate's sidebars (configurable) and always-visible `+` / vertical split / horizontal split buttons on Kate's Terminal tab bar.
+
+Full details: [`kate-copilot/README.md`](kate-copilot/README.md).
 
 ---
 
-## 6. VS Code Keybindings (`kate-vscode-keybindings`)
+## 6. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)
+
+Complete dark & light visual suite for Kate:
+
+- **Aurora Obsidian (Dark)**: paired editor syntax theme (`themes/AuroraObsidian.theme`) + full Kate window color scheme (`color-schemes/AuroraObsidian.colors`) with deep obsidian canvas (`#0f131a`), cobalt selection (`#233b63`), and jewel Aurora syntax highlights.
+- **Aurora Daylight (Light)**: paired alabaster light syntax theme (`themes/AuroraDaylight.theme`) + light Kate window color scheme (`color-schemes/AuroraDaylight.colors`).
+- **Monokai Pro & Cobalt2**: classic syntax themes (`themes/MonokaiPro.theme`, `themes/Cobalt2.theme`).
+- **Aurora Icons**: dark & light duotone XDG icon packs (`icons/AuroraIcons/`, `icons/AuroraIconsLight/`).
+
+---
+
+## 7. VS Code Keybindings (`kate-vscode-keybindings`)
 
 Optional plugin that brings the usual **VS Code editor shortcuts** to Kate without touching shared KTextEditor/Konsole configuration. It is **disabled by default** and **not part of the default `./install.sh`**; install it explicitly with `./install.sh --only kate-vscode-keybindings`.
 
@@ -120,13 +138,14 @@ Full shortcut table and limitations: [`kate-vscode-keybindings/README.md`](kate-
 - **CMake** `>= 3.20`
 - **C++20 compiler** (`g++` or `clang++`)
 - **extra-cmake-modules** (`ECM >= 6.0`)
-- **Qt 6** (`Core`, `Gui`, `Widgets`, `Test`)
+- **Qt 6** (`Core`, `Gui`, `Widgets`, `Network`, `Test`)
 - **KDE Frameworks 6** development libraries:
   - `KF6CoreAddons`
   - `KF6I18n`
   - `KF6SyntaxHighlighting`
   - `KF6TextEditor`
   - `KF6WidgetsAddons`
+  - `KF6XmlGui` *(required for `kate-copilot`)*
 - **Python 3** *(required only for executing code cells in `kate-ipynb-preview`; `ipykernel` + `jupyter_client` optional)*
 
 ### Install Build Dependencies
@@ -135,27 +154,27 @@ Full shortcut table and limitations: [`kate-vscode-keybindings/README.md`](kate-
 ```sh
 sudo dnf install cmake gcc-c++ extra-cmake-modules qt6-qtbase-devel \
   kf6-kcoreaddons-devel kf6-ki18n-devel kf6-ksyntaxhighlighting-devel \
-  kf6-ktexteditor-devel kf6-kwidgetsaddons-devel
+  kf6-ktexteditor-devel kf6-kwidgetsaddons-devel kf6-kxmlgui-devel
 ```
 
 **Arch Linux:**
 ```sh
 sudo pacman -S cmake base-devel extra-cmake-modules qt6-base \
-  kcoreaddons ki18n syntax-highlighting ktexteditor kwidgetsaddons
+  kcoreaddons ki18n syntax-highlighting ktexteditor kwidgetsaddons kxmlgui
 ```
 
 **Ubuntu / Debian:**
 ```sh
 sudo apt install cmake g++ extra-cmake-modules qt6-base-dev \
   libkf6coreaddons-dev libkf6i18n-dev libkf6syntaxhighlighting-dev \
-  libkf6texteditor-dev libkf6widgetsaddons-dev
+  libkf6texteditor-dev libkf6widgetsaddons-dev libkf6xmlgui-dev
 ```
 
 **openSUSE Tumbleweed:**
 ```sh
 sudo zypper install cmake gcc-c++ extra-cmake-modules qt6-base-devel \
   kf6-kcoreaddons-devel kf6-ki18n-devel kf6-ksyntaxhighlighting-devel \
-  kf6-ktexteditor-devel kf6-kwidgetsaddons-devel
+  kf6-ktexteditor-devel kf6-kwidgetsaddons-devel kf6-kxmlgui-devel
 ```
 
 ---
@@ -173,7 +192,7 @@ chmod +x install.sh
 ```sh
 ./install.sh
 ```
-Builds and runs all unit/integration tests, installs `.so` plugins into `~/.local/lib64/plugins/kf6/ktexteditor` (or `~/.local/lib/plugins/kf6/ktexteditor`), configures `QT_PLUGIN_PATH` via `~/.config/environment.d/qt-local-plugins.conf` and `systemctl --user`, and installs `Cobalt2.theme` into `~/.local/share/org.kde.syntax-highlighting/themes/`.
+Builds and runs all unit/integration tests, installs `.so` plugins into `~/.local/lib64/plugins/kf6/ktexteditor` (or `~/.local/lib/plugins/kf6/ktexteditor`), configures `QT_PLUGIN_PATH` via `~/.config/environment.d/qt-local-plugins.conf` and `systemctl --user`, installs the `kate-copilot` Python backend into `~/.local/share/kate-copilot/backend/`, installs all syntax themes (`AuroraObsidian`, `AuroraDaylight`, `MonokaiPro`, `Cobalt2`) into `~/.local/share/org.kde.syntax-highlighting/themes/`, window color schemes into `~/.local/share/color-schemes/`, and Aurora icon packs into `~/.local/share/icons/`.
 
 **Option 2 — System-wide install (no `QT_PLUGIN_PATH` needed):**
 ```sh
@@ -207,8 +226,14 @@ Install only the specific plugin(s) or theme you want (combine with `--user`, `-
 ./install.sh --only kate-git-blame
 ./install.sh --only kate-inline-diagnostics
 
-# Only the Cobalt2 color theme
-./install.sh --only theme
+# Only Kate Copilot (plugin + Python backend + icon)
+./install.sh --only kate-copilot
+
+# Only themes & window color schemes (Aurora Obsidian/Daylight, Monokai Pro, Cobalt2)
+./install.sh --only themes
+
+# Only Aurora icon packs
+./install.sh --only icons
 
 # Multiple components at once (system-wide)
 ./install.sh --system --only kate-ipynb-preview,kate-markdown-preview,theme
@@ -258,8 +283,11 @@ cp themes/Cobalt2.theme ~/.local/share/org.kde.syntax-highlighting/themes/
    - **Markdown Preview**
    - **Git Blame por linea** *(optional: uncheck Kate's built-in Git Blame to avoid duplicate inline hints)*
    - **Diagnosticos en linea** *(recommended alongside **LSP Client**)*
+   - **Kate Copilot**
    - **VS Code personal keybindings** *(optional, disabled by default)*
-3. To use **Cobalt2**, go to **Settings → Configure Kate → Color Themes** and select **Cobalt2**.
+3. Activate your preferred theme:
+   - **Editor syntax theme:** **Settings → Editor Color Theme → Aurora Obsidian / Aurora Daylight / Monokai Pro / Cobalt2**
+   - **Window UI theme:** **Settings → Window Color Scheme → Aurora Obsidian / Aurora Daylight**
 
 > **Note about Kate sessions:** Kate stores enabled plugins **per session**. If you open a folder in a new anonymous session or switch sessions, make sure the plugins are checked in that session's **Settings → Configure Kate → Plugins** dialog.
 

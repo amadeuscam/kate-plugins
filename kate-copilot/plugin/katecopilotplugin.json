@@ -1,0 +1,9 @@
+{
+    "KPlugin": {
+        "Description": "AI Copilot with inline ghost text autocompletion and context-aware chat (Ollama, OpenAI, Gemini, Anthropic)",
+        "Description[es]": "Copilot de IA con autocompletado ghost text y chat con contexto (Ollama, OpenAI, Gemini, Anthropic)",
+        "Icon": "kate-copilot",
+        "Name": "Kate Copilot",
+        "Name[es]": "Kate Copilot"
+    }
+}

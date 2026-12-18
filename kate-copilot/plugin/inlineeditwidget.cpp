@@ -1,0 +1,783 @@
+#include "inlineeditwidget.h"
+
+#include "copilotclient.h"
+
+#include <KTextEditor/Attribute>
+#include <KTextEditor/Document>
+#include <KTextEditor/MovingRange>
+#include <KTextEditor/View>
+#include <QApplication>
+#include <QClipboard>
+#include <QEvent>
+#include <QFont>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPalette>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QScrollBar>
+#include <QTextBrowser>
+#include <QToolButton>
+#include <QVBoxLayout>
+#include <algorithm>
+#include <vector>
+
+InlineEditWidget::InlineEditWidget(CopilotClient *client, QWidget *parent)
+    : QFrame(parent)
+    , m_client(client)
+{
+    setObjectName(QStringLiteral("kateCopilotInlineEdit"));
+    setFrameShape(QFrame::StyledPanel);
+    setAutoFillBackground(true);
+    setFocusPolicy(Qt::StrongFocus);
+
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(10, 8, 10, 8);
+    root->setSpacing(6);
+
+    // Header row
+    auto *header = new QHBoxLayout();
+    header->setSpacing(6);
+
+    m_titleLabel = new QLabel(QStringLiteral("✦ Edición inline"), this);
+    QFont titleFont = m_titleLabel->font();
+    titleFont.setBold(true);
+    m_titleLabel->setFont(titleFont);
+    header->addWidget(m_titleLabel, 1);
+
+    m_modelLabel = new QLabel(this);
+    m_modelLabel->setStyleSheet(QStringLiteral("font-size: 11px; opacity: 0.8;"));
+    header->addWidget(m_modelLabel);
+
+    m_closeBtn = new QToolButton(this);
+    m_closeBtn->setIcon(QIcon::fromTheme(QStringLiteral("window-close")));
+    m_closeBtn->setAutoRaise(true);
+    m_closeBtn->setToolTip(QStringLiteral("Cerrar (Esc)"));
+    connect(m_closeBtn, &QToolButton::clicked, this, [this]() {
+        closePanel(true);
+    });
+    header->addWidget(m_closeBtn);
+    root->addLayout(header);
+
+    // Instruction row
+    auto *inputRow = new QHBoxLayout();
+    inputRow->setSpacing(6);
+
+    m_instructionEdit = new QLineEdit(this);
+    m_instructionEdit->setPlaceholderText(QStringLiteral("Describe el cambio… (Enter para generar, Esc para cerrar)"));
+    m_instructionEdit->setClearButtonEnabled(true);
+    connect(m_instructionEdit, &QLineEdit::returnPressed, this, &InlineEditWidget::onSubmitOrStop);
+    m_instructionEdit->installEventFilter(this);
+    inputRow->addWidget(m_instructionEdit, 1);
+
+    m_runBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-send")), QStringLiteral("Generar"), this);
+    connect(m_runBtn, &QPushButton::clicked, this, &InlineEditWidget::onSubmitOrStop);
+    inputRow->addWidget(m_runBtn);
+    root->addLayout(inputRow);
+
+    // Quick preset chips
+    m_chipsRow = new QWidget(this);
+    auto *chipsLayout = new QHBoxLayout(m_chipsRow);
+    chipsLayout->setContentsMargins(0, 0, 0, 0);
+    chipsLayout->setSpacing(4);
+
+    const QList<QPair<QString, QString>> presets = {
+        {QStringLiteral("Corregir"), QStringLiteral("Corrige cualquier error o bug manteniendo la lógica y el estilo.")},
+        {QStringLiteral("Refactorizar"), QStringLiteral("Refactoriza este código para que sea más claro, limpio y mantenible.")},
+        {QStringLiteral("Optimizar"), QStringLiteral("Optimiza el rendimiento y legibilidad de este código sin cambiar su comportamiento.")},
+        {QStringLiteral("Documentar"), QStringLiteral("Añade comentarios o docstrings concisos y claros a este código.")},
+    };
+    for (const auto &preset : presets) {
+        auto *chip = new QToolButton(m_chipsRow);
+        chip->setText(preset.first);
+        chip->setAutoRaise(true);
+        chip->setToolTip(preset.second);
+        chip->setStyleSheet(QStringLiteral(
+            "QToolButton { font-size: 11px; padding: 2px 6px; border: 1px solid rgba(128,128,128,0.35); border-radius: 4px; }"
+            "QToolButton:hover { background: rgba(61,174,233,0.22); }"));
+        const QString prompt = preset.second;
+        connect(chip, &QToolButton::clicked, this, [this, prompt]() {
+            m_instructionEdit->setText(prompt);
+            onSubmitOrStop();
+        });
+        chipsLayout->addWidget(chip);
+    }
+    chipsLayout->addStretch();
+    root->addWidget(m_chipsRow);
+
+    // Status line
+    m_statusLabel = new QLabel(this);
+    m_statusLabel->setWordWrap(true);
+    m_statusLabel->hide();
+    root->addWidget(m_statusLabel);
+
+    // Diff / code preview browser
+    m_diffView = new QTextBrowser(this);
+    m_diffView->setReadOnly(true);
+    m_diffView->setOpenLinks(false);
+    m_diffView->setMinimumHeight(90);
+    m_diffView->setMaximumHeight(280);
+    m_diffView->setLineWrapMode(QTextEdit::NoWrap);
+    m_diffView->hide();
+    root->addWidget(m_diffView);
+
+    // Action row (Accept / Copy / Retry / Discard)
+    m_actionRow = new QWidget(this);
+    auto *actionLayout = new QHBoxLayout(m_actionRow);
+    actionLayout->setContentsMargins(0, 2, 0, 0);
+    actionLayout->setSpacing(6);
+
+    m_diffStatsLabel = new QLabel(m_actionRow);
+    m_diffStatsLabel->setStyleSheet(QStringLiteral("font-size: 11px;"));
+    actionLayout->addWidget(m_diffStatsLabel);
+    actionLayout->addStretch();
+
+    m_discardBtn = new QPushButton(QStringLiteral("Descartar"), m_actionRow);
+    connect(m_discardBtn, &QPushButton::clicked, this, [this]() {
+        closePanel(true);
+    });
+    actionLayout->addWidget(m_discardBtn);
+
+    m_copyBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copiar"), m_actionRow);
+    connect(m_copyBtn, &QPushButton::clicked, this, &InlineEditWidget::onCopyClicked);
+    actionLayout->addWidget(m_copyBtn);
+
+    m_retryBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Reintentar"), m_actionRow);
+    connect(m_retryBtn, &QPushButton::clicked, this, &InlineEditWidget::onRetryClicked);
+    actionLayout->addWidget(m_retryBtn);
+
+    m_acceptBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-ok-apply")), QStringLiteral("Aceptar (Ctrl+Enter)"), m_actionRow);
+    m_acceptBtn->setDefault(false);
+    connect(m_acceptBtn, &QPushButton::clicked, this, &InlineEditWidget::onAcceptClicked);
+    actionLayout->addWidget(m_acceptBtn);
+
+    m_actionRow->hide();
+    root->addWidget(m_actionRow);
+
+    if (m_client) {
+        connect(m_client, &CopilotClient::inlineEditDelta, this, &InlineEditWidget::onEditDelta);
+        connect(m_client, &CopilotClient::inlineEditFinished, this, &InlineEditWidget::onEditFinished);
+        connect(m_client, &CopilotClient::inlineEditError, this, &InlineEditWidget::onEditError);
+    }
+
+    hide();
+}
+
+InlineEditWidget::~InlineEditWidget()
+{
+    if (m_client && m_streaming) {
+        m_client->cancelInlineEditStream();
+    }
+    clearMovingRange();
+}
+
+QPair<int, int> InlineEditWidget::effectiveOneBasedLines(const KTextEditor::Range &range)
+{
+    const int startLine = range.start().line() + 1;
+    int endLine = range.end().line() + 1;
+    if (range.end().column() == 0 && range.end().line() > range.start().line()) {
+        endLine = range.end().line();
+    }
+    return {startLine, qMax(startLine, endLine)};
+}
+
+void InlineEditWidget::clearMovingRange()
+{
+    if (m_movingRange) {
+        delete m_movingRange;
+        m_movingRange = nullptr;
+    }
+}
+
+void InlineEditWidget::applyThemeStyle()
+{
+    const QPalette pal = m_view ? m_view->palette() : palette();
+    const QColor baseBg = pal.color(QPalette::Window);
+    const bool isDark = baseBg.lightness() < 128;
+    const QString panelBg = isDark ? QStringLiteral("#111621") : QStringLiteral("#fafbfe");
+    const QString inputBg = isDark ? QStringLiteral("#0b0f17") : QStringLiteral("#ffffff");
+    const QString borderCol = isDark ? QStringLiteral("#38bdf8") : QStringLiteral("#0284c7");
+    const QString subtleBorder = isDark ? QStringLiteral("#243146") : QStringLiteral("#cbd5e1");
+    const QString textCol = isDark ? QStringLiteral("#e6edf7") : QStringLiteral("#1e293b");
+    const QString accentBg = isDark ? QStringLiteral("#0284c7") : QStringLiteral("#0284c7");
+    const QString accentHover = isDark ? QStringLiteral("#0ea5e9") : QStringLiteral("#0369a1");
+
+    setStyleSheet(QStringLiteral(
+                      "#kateCopilotInlineEdit {"
+                      "  background-color: %1;"
+                      "  color: %2;"
+                      "  border: 1.5px solid %3;"
+                      "  border-radius: 9px;"
+                      "}"
+                      "#kateCopilotInlineEdit QLineEdit {"
+                      "  background-color: %4;"
+                      "  color: %2;"
+                      "  border: 1px solid %5;"
+                      "  border-radius: 6px;"
+                      "  padding: 5px 8px;"
+                      "}"
+                      "#kateCopilotInlineEdit QLineEdit:focus {"
+                      "  border-color: %3;"
+                      "}"
+                      "#kateCopilotInlineEdit QTextBrowser {"
+                      "  background-color: %4;"
+                      "  color: %2;"
+                      "  border: 1px solid %5;"
+                      "  border-radius: 6px;"
+                      "}"
+                      "#kateCopilotInlineEdit QPushButton {"
+                      "  border-radius: 6px;"
+                      "  padding: 4px 10px;"
+                      "}")
+                      .arg(panelBg, textCol, borderCol, inputBg, subtleBorder));
+
+    if (m_acceptBtn) {
+        m_acceptBtn->setStyleSheet(QStringLiteral(
+                                       "QPushButton { background-color: %1; color: #ffffff; border: none; border-radius: 6px; padding: 5px 12px; font-weight: 600; }"
+                                       "QPushButton:hover { background-color: %2; }"
+                                       "QPushButton:disabled { opacity: 0.45; }")
+                                       .arg(accentBg, accentHover));
+    }
+}
+
+void InlineEditWidget::openForView(KTextEditor::View *view, const QString &workspaceDir, const QString &initialInstruction)
+{
+    if (!view || !view->document()) {
+        return;
+    }
+
+    if (m_streaming && m_client) {
+        m_client->cancelInlineEditStream();
+    }
+    if (m_view && m_view != view) {
+        m_view->removeEventFilter(this);
+    }
+    disconnect(m_viewDestroyedConn);
+    disconnect(m_docDestroyedConn);
+    clearMovingRange();
+
+    m_view = view;
+    m_doc = view->document();
+    m_workspaceDir = workspaceDir;
+    m_rawStreamed.clear();
+    m_proposedCode.clear();
+    m_hasResult = false;
+    setStreamingState(false);
+
+    setParent(view);
+    view->installEventFilter(this);
+    m_viewDestroyedConn = connect(view, &QObject::destroyed, this, [this]() {
+        m_movingRange = nullptr;
+        m_view = nullptr;
+        m_doc = nullptr;
+        if (m_client && m_streaming) {
+            m_client->cancelInlineEditStream();
+        }
+        m_streaming = false;
+    });
+    m_docDestroyedConn = connect(m_doc, &QObject::destroyed, this, [this]() {
+        m_movingRange = nullptr;
+        m_doc = nullptr;
+    });
+
+    const bool hasSel = view->selection() && !view->selectionText().isEmpty();
+    KTextEditor::Range targetRange;
+    if (hasSel) {
+        targetRange = view->selectionRange();
+        m_originalText = view->selectionText();
+        m_hasSelection = true;
+    } else {
+        const KTextEditor::Cursor cur = view->cursorPosition();
+        targetRange = KTextEditor::Range(cur, cur);
+        m_originalText.clear();
+        m_hasSelection = false;
+    }
+
+    const auto lines = effectiveOneBasedLines(targetRange);
+    m_startLine = lines.first;
+    m_endLine = lines.second;
+
+    // Track and highlight the target range in the editor
+    m_movingRange = m_doc->newMovingRange(targetRange);
+    if (m_movingRange) {
+        m_movingRange->setView(view);
+        m_movingRange->setAttributeOnlyForViews(true);
+        if (m_hasSelection) {
+            KTextEditor::Attribute::Ptr attr(new KTextEditor::Attribute());
+            const bool isDark = view->palette().color(QPalette::Base).lightness() < 128;
+            attr->setBackground(isDark ? QColor(61, 174, 233, 55) : QColor(41, 128, 185, 42));
+            m_movingRange->setAttribute(attr);
+        }
+    }
+
+    // Update header & model labels
+    const QString docName = m_doc->documentName();
+    if (m_hasSelection) {
+        const int lineCount = m_endLine - m_startLine + 1;
+        const QString rangeStr = (m_startLine == m_endLine)
+            ? QStringLiteral("L%1").arg(m_startLine)
+            : QStringLiteral("L%1–L%2 (%3 líneas)").arg(m_startLine).arg(m_endLine).arg(lineCount);
+        m_titleLabel->setText(QStringLiteral("✦ Edición inline · %1 · %2").arg(docName, rangeStr));
+        m_instructionEdit->setPlaceholderText(QStringLiteral("¿Cómo quieres modificar esta selección? (Enter para generar, Esc para cerrar)"));
+    } else {
+        m_titleLabel->setText(QStringLiteral("✦ Generar código inline · %1 · L%2").arg(docName).arg(m_startLine));
+        m_instructionEdit->setPlaceholderText(QStringLiteral("¿Qué código quieres generar aquí? (Enter para generar, Esc para cerrar)"));
+    }
+
+    if (m_client) {
+        const CopilotConfig &cfg = m_client->config();
+        m_modelLabel->setText(QStringLiteral("%1 · %2").arg(cfg.chatProvider, cfg.chatModel));
+    }
+
+    m_statusLabel->hide();
+    m_diffView->hide();
+    m_diffView->clear();
+    m_actionRow->hide();
+    m_chipsRow->setVisible(m_hasSelection);
+
+    applyThemeStyle();
+
+    if (!initialInstruction.isEmpty()) {
+        m_instructionEdit->setText(initialInstruction);
+    } else {
+        m_instructionEdit->selectAll();
+    }
+
+    reposition();
+    show();
+    raise();
+    m_instructionEdit->setFocus();
+
+    if (!initialInstruction.isEmpty()) {
+        onSubmitOrStop();
+    }
+}
+
+void InlineEditWidget::closePanel(bool restoreFocus)
+{
+    if (m_streaming && m_client) {
+        m_client->cancelInlineEditStream();
+    }
+    disconnect(m_viewDestroyedConn);
+    disconnect(m_docDestroyedConn);
+    setStreamingState(false);
+    clearMovingRange();
+    hide();
+
+    QPointer<KTextEditor::View> view = m_view;
+    if (view) {
+        view->removeEventFilter(this);
+        if (restoreFocus) {
+            view->setFocus();
+        }
+    }
+    m_view = nullptr;
+    m_doc = nullptr;
+    Q_EMIT panelClosed();
+}
+
+bool InlineEditWidget::isActiveForView(KTextEditor::View *view) const
+{
+    return isVisible() && m_view == view;
+}
+
+void InlineEditWidget::reposition()
+{
+    if (!m_view) {
+        return;
+    }
+    const QRect viewRect = m_view->rect();
+    const int margin = 12;
+    const int desiredWidth = qBound(380, (viewRect.width() * 72) / 100, 680);
+    const int clampedWidth = qMin(desiredWidth, qMax(240, viewRect.width() - 2 * margin));
+    setFixedWidth(clampedWidth);
+    adjustSize();
+
+    const int panelH = qMin(sizeHint().height(), qMax(140, viewRect.height() - 2 * margin));
+    resize(clampedWidth, panelH);
+
+    KTextEditor::Cursor anchorStart = m_view->cursorPosition();
+    KTextEditor::Cursor anchorEnd = anchorStart;
+    if (m_movingRange && m_movingRange->toRange().isValid()) {
+        anchorStart = m_movingRange->start().toCursor();
+        anchorEnd = m_movingRange->end().toCursor();
+    }
+
+    QPoint endPt = m_view->cursorToCoordinate(anchorEnd);
+    QPoint startPt = m_view->cursorToCoordinate(anchorStart);
+    int x = qBound(margin, (startPt.x() >= 0 ? startPt.x() : margin), qMax(margin, viewRect.width() - clampedWidth - margin));
+
+    int y = margin;
+    if (endPt.y() >= 0 && endPt.y() + 28 + panelH <= viewRect.height() - margin) {
+        y = endPt.y() + 26;
+    } else if (startPt.y() >= 0 && startPt.y() - panelH - 10 >= margin) {
+        y = startPt.y() - panelH - 10;
+    } else {
+        y = qMax(margin, viewRect.height() - panelH - margin);
+    }
+
+    move(x, y);
+}
+
+void InlineEditWidget::setStreamingState(bool streaming)
+{
+    m_streaming = streaming;
+    if (streaming) {
+        m_runBtn->setText(QStringLiteral("Detener"));
+        m_runBtn->setIcon(QIcon::fromTheme(QStringLiteral("process-stop")));
+        m_acceptBtn->setEnabled(false);
+    } else {
+        m_runBtn->setText(QStringLiteral("Generar"));
+        m_runBtn->setIcon(QIcon::fromTheme(QStringLiteral("document-send")));
+        m_acceptBtn->setEnabled(m_hasResult);
+    }
+}
+
+void InlineEditWidget::onSubmitOrStop()
+{
+    if (!m_client || !m_view || !m_doc) {
+        return;
+    }
+    if (m_streaming) {
+        m_client->cancelInlineEditStream();
+        setStreamingState(false);
+        m_statusLabel->setText(QStringLiteral("Generación detenida."));
+        m_statusLabel->show();
+        reposition();
+        return;
+    }
+
+    const QString instruction = m_instructionEdit->text().trimmed();
+    if (instruction.isEmpty()) {
+        m_instructionEdit->setFocus();
+        return;
+    }
+
+    KTextEditor::Range targetRange = m_movingRange ? m_movingRange->toRange() : KTextEditor::Range(m_view->cursorPosition(), m_view->cursorPosition());
+    if (!targetRange.isValid()) {
+        targetRange = KTextEditor::Range(m_view->cursorPosition(), m_view->cursorPosition());
+    }
+
+    // Re-read latest text from the tracked range in case user edited the buffer
+    m_originalText = m_hasSelection ? m_doc->text(targetRange) : QString();
+    const auto lines = effectiveOneBasedLines(targetRange);
+    m_startLine = lines.first;
+    m_endLine = lines.second;
+
+    const int totalLines = qMax(1, m_doc->lines());
+    const int preStart = qMax(0, targetRange.start().line() - 150);
+    const int sufEnd = qMin(totalLines - 1, targetRange.end().line() + 100);
+
+    InlineEditPayload payload;
+    payload.instruction = instruction;
+    payload.selectedText = m_originalText;
+    payload.prefix = m_doc->text(KTextEditor::Range(KTextEditor::Cursor(preStart, 0), targetRange.start()));
+    payload.suffix = m_doc->text(KTextEditor::Range(targetRange.end(), KTextEditor::Cursor(sufEnd, m_doc->lineLength(sufEnd))));
+    payload.language = m_doc->highlightingMode();
+    payload.filename = m_doc->documentName();
+    payload.filePath = m_doc->url().toLocalFile();
+    payload.workspaceDir = m_workspaceDir;
+    payload.startLine = m_startLine;
+    payload.endLine = m_endLine;
+
+    m_rawStreamed.clear();
+    m_proposedCode.clear();
+    m_hasResult = false;
+    setStreamingState(true);
+
+    m_statusLabel->setStyleSheet(QStringLiteral("font-size: 11px; color: #3daee9;"));
+    m_statusLabel->setText(QStringLiteral("⟳ Generando cambio inline…"));
+    m_statusLabel->show();
+    m_diffView->show();
+    m_diffView->setHtml(QStringLiteral("<i style=\"color:gray;\">Esperando respuesta del modelo…</i>"));
+    m_actionRow->hide();
+    reposition();
+
+    m_client->startInlineEditStream(payload);
+}
+
+void InlineEditWidget::onEditDelta(const QString &delta)
+{
+    if (!m_streaming) {
+        return;
+    }
+    m_rawStreamed.append(delta);
+    updateDiffPreview(false);
+}
+
+void InlineEditWidget::onEditFinished(const QString &cleanedCode)
+{
+    if (!m_streaming) {
+        return;
+    }
+    m_proposedCode = cleanedCode.isEmpty() && !m_rawStreamed.isEmpty() ? stripFencesQuick(m_rawStreamed) : cleanedCode;
+    m_hasResult = true;
+    setStreamingState(false);
+
+    if (m_proposedCode.isEmpty() && !m_hasSelection) {
+        m_statusLabel->setStyleSheet(QStringLiteral("font-size: 11px; color: #e67e22;"));
+        m_statusLabel->setText(QStringLiteral("El modelo no devolvió código para insertar."));
+        m_statusLabel->show();
+        m_actionRow->hide();
+        reposition();
+        return;
+    }
+
+    m_statusLabel->hide();
+    updateDiffPreview(true);
+    m_actionRow->show();
+    m_acceptBtn->setEnabled(true);
+    m_acceptBtn->setFocus();
+    reposition();
+}
+
+void InlineEditWidget::onEditError(const QString &error)
+{
+    if (!m_streaming) {
+        return;
+    }
+    setStreamingState(false);
+    m_hasResult = false;
+    m_statusLabel->setStyleSheet(QStringLiteral("font-size: 11px; color: #e74c3c;"));
+    m_statusLabel->setText(QStringLiteral("Error: %1").arg(error));
+    m_statusLabel->show();
+    m_actionRow->hide();
+    reposition();
+}
+
+void InlineEditWidget::onAcceptClicked()
+{
+    if (!m_hasResult || !m_view || !m_doc) {
+        return;
+    }
+    KTextEditor::Range targetRange = m_movingRange ? m_movingRange->toRange() : KTextEditor::Range(m_view->cursorPosition(), m_view->cursorPosition());
+    if (!targetRange.isValid()) {
+        return;
+    }
+
+    const KTextEditor::Cursor startCursor = targetRange.start();
+    const QString replacement = m_proposedCode;
+
+    clearMovingRange();
+
+    {
+        KTextEditor::Document::EditingTransaction tx(m_doc);
+        if (m_hasSelection) {
+            m_doc->replaceText(targetRange, replacement);
+        } else {
+            m_doc->insertText(startCursor, replacement);
+        }
+    }
+
+    // Move cursor to end of applied edit and select it briefly or leave cursor cleanly positioned
+    const QStringList lines = replacement.split(QLatin1Char('\n'));
+    KTextEditor::Cursor endCursor = startCursor;
+    if (lines.size() == 1) {
+        endCursor.setColumn(startCursor.column() + lines.first().size());
+    } else {
+        endCursor.setLine(startCursor.line() + static_cast<int>(lines.size()) - 1);
+        endCursor.setColumn(lines.last().size());
+    }
+    m_view->setSelection(KTextEditor::Range(startCursor, endCursor));
+    m_view->setCursorPosition(endCursor);
+
+    Q_EMIT editAccepted();
+    closePanel(true);
+}
+
+void InlineEditWidget::onCopyClicked()
+{
+    if (auto *cb = QApplication::clipboard()) {
+        cb->setText(m_hasResult ? m_proposedCode : stripFencesQuick(m_rawStreamed));
+    }
+}
+
+void InlineEditWidget::onRetryClicked()
+{
+    m_instructionEdit->setFocus();
+    m_instructionEdit->selectAll();
+}
+
+QString InlineEditWidget::stripFencesQuick(const QString &raw)
+{
+    QString s = raw;
+    s.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    static const QRegularExpression openFence(QStringLiteral("^\\s*```[a-zA-Z0-9_+-]*\\n"));
+    static const QRegularExpression closeFence(QStringLiteral("\\n?```\\s*$"));
+    s.remove(openFence);
+    s.remove(closeFence);
+    return s;
+}
+
+void InlineEditWidget::updateDiffPreview(bool finalResult)
+{
+    const QString candidate = finalResult ? m_proposedCode : stripFencesQuick(m_rawStreamed);
+    const bool isDark = (m_view ? m_view->palette() : palette()).color(QPalette::Window).lightness() < 128;
+    int added = 0;
+    int removed = 0;
+    const QString html = renderUnifiedDiffHtml(m_originalText, candidate, m_hasSelection, isDark, added, removed);
+    m_diffView->setHtml(html);
+
+    const QString addColor = isDark ? QStringLiteral("#4ade80") : QStringLiteral("#15803d");
+    const QString remColor = isDark ? QStringLiteral("#fb7185") : QStringLiteral("#be123c");
+    if (finalResult) {
+        if (m_hasSelection && candidate == m_originalText) {
+            m_diffStatsLabel->setText(QStringLiteral("Sin cambios respecto a la selección original"));
+        } else if (m_hasSelection) {
+            m_diffStatsLabel->setText(QStringLiteral("<span style=\"color:%1; font-weight:600;\">+%2</span> / <span style=\"color:%3; font-weight:600;\">-%4</span> líneas")
+                                          .arg(addColor)
+                                          .arg(added)
+                                          .arg(remColor)
+                                          .arg(removed));
+        } else {
+            m_diffStatsLabel->setText(QStringLiteral("<span style=\"color:%1; font-weight:600;\">+%2 líneas a insertar</span>").arg(addColor).arg(added));
+        }
+    }
+    if (auto *bar = m_diffView->verticalScrollBar()) {
+        bar->setValue(finalResult ? 0 : bar->maximum());
+    }
+    reposition();
+}
+
+QString InlineEditWidget::renderUnifiedDiffHtml(const QString &originalText,
+                                                const QString &proposedText,
+                                                bool hasSelection,
+                                                bool isDark,
+                                                int &addedLines,
+                                                int &removedLines)
+{
+    addedLines = 0;
+    removedLines = 0;
+
+    const QString addBg = isDark ? QStringLiteral("rgba(52,211,153,0.16)") : QStringLiteral("#dcfce7");
+    const QString addFg = isDark ? QStringLiteral("#4ade80") : QStringLiteral("#15803d");
+    const QString remBg = isDark ? QStringLiteral("rgba(251,113,133,0.16)") : QStringLiteral("#ffe4e6");
+    const QString remFg = isDark ? QStringLiteral("#fb7185") : QStringLiteral("#be123c");
+
+    QString html = QStringLiteral(
+        "<html><body style=\"margin:0; font-family:monospace; font-size:12px;\">"
+        "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"1\" style=\"border-collapse:collapse;\">");
+
+    auto appendRow = [&](const QString &marker, const QString &line, const QString &bgCss, const QString &fgCss) {
+        QString escaped = line.toHtmlEscaped();
+        escaped.replace(QLatin1Char(' '), QStringLiteral("&nbsp;"));
+        escaped.replace(QLatin1Char('\t'), QStringLiteral("&nbsp;&nbsp;&nbsp;&nbsp;"));
+        if (escaped.isEmpty()) {
+            escaped = QStringLiteral("&nbsp;");
+        }
+        html.append(QStringLiteral(
+                        "<tr style=\"background:%1;\">"
+                        "<td width=\"18\" style=\"color:%2; padding:0 4px; user-select:none;\">%3</td>"
+                        "<td style=\"color:%2; white-space:pre; padding:0 4px;\">%4</td>"
+                        "</tr>")
+                        .arg(bgCss, fgCss, marker, escaped));
+    };
+
+    const QStringList newLines = proposedText.isEmpty() ? QStringList() : proposedText.split(QLatin1Char('\n'));
+
+    if (!hasSelection) {
+        for (const QString &ln : newLines) {
+            ++addedLines;
+            appendRow(QStringLiteral("+"), ln, addBg, addFg);
+        }
+        html.append(QStringLiteral("</table></body></html>"));
+        return html;
+    }
+
+    const QStringList oldLines = originalText.isEmpty() ? QStringList() : originalText.split(QLatin1Char('\n'));
+    const int m = static_cast<int>(oldLines.size());
+    const int n = static_cast<int>(newLines.size());
+
+    // For very large selections, fall back to a clean block replacement view to keep UI instant
+    if (m * n > 90000) {
+        for (const QString &ln : oldLines) {
+            ++removedLines;
+            appendRow(QStringLiteral("-"), ln, remBg, remFg);
+        }
+        for (const QString &ln : newLines) {
+            ++addedLines;
+            appendRow(QStringLiteral("+"), ln, addBg, addFg);
+        }
+        html.append(QStringLiteral("</table></body></html>"));
+        return html;
+    }
+
+    // Standard LCS dynamic programming diff
+    std::vector<std::vector<int>> dp(static_cast<size_t>(m + 1), std::vector<int>(static_cast<size_t>(n + 1), 0));
+    for (int i = m - 1; i >= 0; --i) {
+        for (int j = n - 1; j >= 0; --j) {
+            if (oldLines.at(i) == newLines.at(j)) {
+                dp[static_cast<size_t>(i)][static_cast<size_t>(j)] = dp[static_cast<size_t>(i + 1)][static_cast<size_t>(j + 1)] + 1;
+            } else {
+                dp[static_cast<size_t>(i)][static_cast<size_t>(j)] =
+                    std::max(dp[static_cast<size_t>(i + 1)][static_cast<size_t>(j)], dp[static_cast<size_t>(i)][static_cast<size_t>(j + 1)]);
+            }
+        }
+    }
+
+    int i = 0;
+    int j = 0;
+    while (i < m || j < n) {
+        if (i < m && j < n && oldLines.at(i) == newLines.at(j)) {
+            appendRow(QStringLiteral(" "), oldLines.at(i), QStringLiteral("transparent"), QStringLiteral("inherit"));
+            ++i;
+            ++j;
+        } else if (i < m && (j == n || dp[static_cast<size_t>(i + 1)][static_cast<size_t>(j)] >= dp[static_cast<size_t>(i)][static_cast<size_t>(j + 1)])) {
+            ++removedLines;
+            appendRow(QStringLiteral("-"), oldLines.at(i), remBg, remFg);
+            ++i;
+        } else {
+            ++addedLines;
+            appendRow(QStringLiteral("+"), newLines.at(j), addBg, addFg);
+            ++j;
+        }
+    }
+
+    html.append(QStringLiteral("</table></body></html>"));
+    return html;
+}
+
+bool InlineEditWidget::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_view && event->type() == QEvent::Resize && isVisible()) {
+        reposition();
+    }
+    if (watched == m_instructionEdit && event->type() == QEvent::KeyPress) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if (ke->key() == Qt::Key_Escape) {
+            if (m_streaming) {
+                onSubmitOrStop();
+            } else {
+                closePanel(true);
+            }
+            return true;
+        }
+        if ((ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) && (ke->modifiers() & Qt::ControlModifier) && m_hasResult && !m_streaming) {
+            onAcceptClicked();
+            return true;
+        }
+    }
+    return QFrame::eventFilter(watched, event);
+}
+
+void InlineEditWidget::keyPressEvent(QKeyEvent *event)
+{
+    if (event->key() == Qt::Key_Escape) {
+        if (m_streaming) {
+            onSubmitOrStop();
+        } else {
+            closePanel(true);
+        }
+        event->accept();
+        return;
+    }
+    if ((event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) && (event->modifiers() & Qt::ControlModifier) && m_hasResult && !m_streaming) {
+        onAcceptClicked();
+        event->accept();
+        return;
+    }
+    QFrame::keyPressEvent(event);
+}

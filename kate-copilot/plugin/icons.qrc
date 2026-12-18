@@ -1,0 +1,17 @@
+<RCC>
+    <qresource prefix="/icons">
+        <file alias="kate-copilot.svg">icons/kate-copilot.svg</file>
+        <file alias="kate-copilot-inline.svg">icons/kate-copilot-inline.svg</file>
+        <file alias="kate-copilot-chat.svg">icons/kate-copilot-chat.svg</file>
+        <file alias="sidebar-documents.svg">icons/sidebar-documents.svg</file>
+        <file alias="sidebar-projects.svg">icons/sidebar-projects.svg</file>
+        <file alias="sidebar-git.svg">icons/sidebar-git.svg</file>
+        <file alias="sidebar-lsp.svg">icons/sidebar-lsp.svg</file>
+        <file alias="sidebar-diagnostics.svg">icons/sidebar-diagnostics.svg</file>
+        <file alias="sidebar-search.svg">icons/sidebar-search.svg</file>
+        <file alias="sidebar-terminal.svg">icons/sidebar-terminal.svg</file>
+        <file alias="sidebar-build.svg">icons/sidebar-build.svg</file>
+        <file alias="sidebar-symbols.svg">icons/sidebar-symbols.svg</file>
+        <file alias="sidebar-files.svg">icons/sidebar-files.svg</file>
+    </qresource>
+</RCC>

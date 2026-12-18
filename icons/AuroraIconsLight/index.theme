@@ -1,0 +1,28 @@
+[Icon Theme]
+Name=Aurora Icons Light
+Name[es]=Aurora Icons (Claro)
+Comment=Modern Aurora-accented light icons for Kate & KDE (inherits Breeze)
+Comment[es]=Iconos claros modernos con acentos Aurora para Kate y KDE (hereda de Breeze)
+Inherits=breeze,hicolor
+Directories=actions/22,places/22,apps/scalable
+
+[actions/22]
+Size=22
+Context=Actions
+Type=Scalable
+MinSize=16
+MaxSize=64
+
+[places/22]
+Size=22
+Context=Places
+Type=Scalable
+MinSize=16
+MaxSize=64
+
+[apps/scalable]
+Size=48
+Context=Applications
+Type=Scalable
+MinSize=16
+MaxSize=256

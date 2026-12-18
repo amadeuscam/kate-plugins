@@ -1,0 +1,392 @@
+"""Unit and HTTP integration tests for Kate Copilot Python backend."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from config import load_config, save_config  # noqa: E402
+from providers.anthropic import AnthropicProvider  # noqa: E402
+from providers.base import (  # noqa: E402
+    ChatMessage,
+    ChatRequest,
+    CompletionRequest,
+    ExtraFileContext,
+    InlineEditRequest,
+    augment_messages_with_selection,
+    build_inline_edit_messages,
+    build_rich_fim_prefix,
+    clean_completion,
+    clean_inline_edit,
+    format_context_block,
+    format_selection_focus_block,
+)
+from providers.gemini import GeminiProvider  # noqa: E402
+from providers.github_copilot import kate_lang_to_lsp, normalize_inline_item, normalize_quota_payload  # noqa: E402
+from providers.ollama import OllamaProvider  # noqa: E402
+from providers.openai_compat import OpenAICompatProvider  # noqa: E402
+from server import CopilotHTTPServer, CopilotState  # noqa: E402
+
+
+class TestHelpers(unittest.TestCase):
+    def test_clean_completion_strips_fences_and_overlap(self) -> None:
+        raw = "```python\n    return a + b\n```"
+        self.assertEqual(clean_completion(raw), "    return a + b")
+
+        # Duplicate prefix tail removal
+        self.assertEqual(
+            clean_completion("return a + b", prefix="def add(a, b):\n    return "),
+            "a + b",
+        )
+
+    def test_format_context_block(self) -> None:
+        ctx = {
+            "active_file": {
+                "filename": "main.cpp",
+                "language": "cpp",
+                "cursor_line": 12,
+                "content": "int main() { return 0; }",
+            },
+            "selection": {
+                "text": "return 0;",
+                "language": "cpp",
+                "start_line": 1,
+                "end_line": 1,
+            },
+        }
+        rendered = format_context_block(ctx)
+        self.assertIn("main.cpp", rendered)
+        self.assertIn("línea 12", rendered)
+        self.assertIn("return 0;", rendered)
+        self.assertIn("referencia de contexto", rendered)
+
+    def test_selection_focus_and_message_augmentation(self) -> None:
+        ctx = {
+            "active_file": {
+                "filename": "app.py",
+                "language": "Python",
+                "cursor_line": 25,
+                "content": "\n".join(f"line_{i} = {i}" for i in range(1, 3000)),
+            },
+            "selection": {
+                "filename": "app.py",
+                "language": "Python",
+                "start_line": 1500,
+                "end_line": 1502,
+                "text": "line_1500 = 1500\nline_1501 = 1501",
+            },
+        }
+        # Background context should preserve the window around the selected line in large files.
+        bg = format_context_block(ctx, include_selection=False)
+        self.assertIn("line_1500 = 1500", bg)
+        self.assertNotIn("Código seleccionado actualmente", bg)
+
+        sel_block = format_selection_focus_block(ctx)
+        self.assertIn("app.py", sel_block)
+        self.assertIn("líneas 1500-1502", sel_block)
+        self.assertIn("IMPORTANTE", sel_block)
+
+        msgs = [
+            ChatMessage("user", "Hola"),
+            ChatMessage("assistant", "Hola!"),
+            ChatMessage("user", "Optimiza esto"),
+        ]
+        aug = augment_messages_with_selection(msgs, ctx)
+        self.assertEqual(aug[0].content, "Hola")
+        self.assertIn("line_1500 = 1500", aug[-1].content)
+        self.assertIn("Optimiza esto", aug[-1].content)
+
+    def test_inline_edit_prompt_and_cleaning(self) -> None:
+        req = InlineEditRequest(
+            instruction="Convierte a comprensión de lista",
+            selected_text="res = []\nfor x in items:\n    res.append(x * 2)",
+            prefix="def double_all(items):\n",
+            suffix="\n    return res\n",
+            language="Python",
+            filename="utils.py",
+            start_line=2,
+            end_line=4,
+        )
+        sys_p, usr_p = build_inline_edit_messages(req)
+        self.assertIn("<SELECTION>", sys_p)
+        self.assertIn("<SELECTION>", usr_p)
+        self.assertIn("Convierte a comprensión de lista", usr_p)
+
+        raw = "```python\nres = [x * 2 for x in items]\n```"
+        self.assertEqual(clean_inline_edit(raw, req.selected_text), "res = [x * 2 for x in items]")
+        # Preserve trailing newline if original selection had one
+        self.assertEqual(clean_inline_edit(raw, req.selected_text + "\n"), "res = [x * 2 for x in items]\n")
+
+    def test_rich_fim_prefix_includes_header_and_neighbor_tabs(self) -> None:
+        req = CompletionRequest(
+            prefix="int sum(int a, int b) {\n    return ",
+            suffix="\n}",
+            language="C++",
+            filename="math.cpp",
+            header_text="#include <vector>\n#include \"math.h\"",
+            extra_files=[ExtraFileContext(filename="math.h", language="C++", content="int sum(int a, int b);")],
+        )
+        rich = build_rich_fim_prefix(req)
+        self.assertIn("Related file: math.h", rich)
+        self.assertIn("#include <vector>", rich)
+        self.assertIn("File: math.cpp (C++)", rich)
+
+    def test_github_copilot_inline_normalization(self) -> None:
+        full_text = "def greet(name):\n    return f"
+        item = {
+            "insertText": "    return f'Hello, {name}!'",
+            "range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 12}},
+        }
+        self.assertEqual(normalize_inline_item(item, full_text, 1, 12), "'Hello, {name}!'")
+        self.assertEqual(kate_lang_to_lsp("ISO C++", "foo.cpp"), "cpp")
+        self.assertEqual(kate_lang_to_lsp("", "script.py"), "python")
+
+    def test_normalize_quota_payload(self) -> None:
+        raw = {
+            "copilot_plan": "pro",
+            "quota_reset_date": "2027-01-01",
+            "quota_snapshots": {
+                "premium_interactions": {
+                    "entitlement": 300,
+                    "remaining": 240,
+                    "percent_remaining": 80.0,
+                    "unlimited": False,
+                },
+                "completions": {"unlimited": True},
+            },
+        }
+        q = normalize_quota_payload(raw)
+        self.assertTrue(q["available"])
+        self.assertEqual(q["primary_bucket"], "premium")
+        self.assertEqual(q["percent_used"], 20.0)
+        self.assertEqual(q["buckets"]["premium"]["used"], 60)
+        self.assertTrue(q["buckets"]["completions"]["unlimited"])
+
+
+class TestProviders(unittest.TestCase):
+    def test_ollama_fim_and_stream(self) -> None:
+        provider = OllamaProvider("http://127.0.0.1:11434")
+        with mock.patch("providers.ollama.http_json", return_value={"response": " + b"}):
+            res = provider.complete_fim(CompletionRequest(prefix="return a", suffix="\n", model="qwen2.5-coder"))
+        self.assertEqual(res, " + b")
+
+        stream_lines = [
+            json.dumps({"message": {"content": "Hola "}, "done": False}),
+            json.dumps({"message": {"content": "mundo"}, "done": True}),
+        ]
+        with mock.patch("providers.ollama.http_stream_lines", return_value=iter(stream_lines)):
+            chunks = list(provider.stream_chat(ChatRequest(messages=[ChatMessage("user", "hi")], model="m")))
+        self.assertEqual("".join(chunks), "Hola mundo")
+
+    def test_openai_fim_and_stream(self) -> None:
+        provider = OpenAICompatProvider("https://api.openai.com/v1", api_key="sk-test")
+        with mock.patch(
+            "providers.openai_compat.http_json",
+            return_value={"choices": [{"message": {"content": "x * 2"}}]},
+        ):
+            res = provider.complete_fim(CompletionRequest(prefix="return ", suffix="", model="gpt-4o-mini"))
+        self.assertEqual(res, "x * 2")
+
+        sse_lines = [
+            'data: {"choices": [{"delta": {"content": "Hi "}}]}',
+            'data: {"choices": [{"delta": {"content": "Kate"}}]}',
+            "data: [DONE]",
+        ]
+        with mock.patch("providers.openai_compat.http_stream_lines", return_value=iter(sse_lines)):
+            chunks = list(provider.stream_chat(ChatRequest(messages=[ChatMessage("user", "hi")], model="gpt-4o")))
+        self.assertEqual("".join(chunks), "Hi Kate")
+
+    def test_gemini_fim_and_stream(self) -> None:
+        provider = GeminiProvider("https://generativelanguage.googleapis.com/v1beta", api_key="gm-test")
+        with mock.patch(
+            "providers.gemini.http_json",
+            return_value={"candidates": [{"content": {"parts": [{"text": "42"}]}}]},
+        ):
+            res = provider.complete_fim(CompletionRequest(prefix="const n = ", suffix=";", model="gemini-2.5-flash"))
+        self.assertEqual(res, "42")
+
+        sse_lines = [
+            'data: {"candidates": [{"content": {"parts": [{"text": "Hola "}]}}]}',
+            'data: {"candidates": [{"content": {"parts": [{"text": "Gemini"}]}}]}',
+        ]
+        with mock.patch("providers.gemini.http_stream_lines", return_value=iter(sse_lines)):
+            chunks = list(provider.stream_chat(ChatRequest(messages=[ChatMessage("user", "hi")], model="gemini-2.5-pro")))
+        self.assertEqual("".join(chunks), "Hola Gemini")
+
+    def test_anthropic_fim_and_stream(self) -> None:
+        provider = AnthropicProvider("https://api.anthropic.com/v1", api_key="ant-test")
+        with mock.patch(
+            "providers.anthropic.http_json",
+            return_value={"content": [{"type": "text", "text": "true"}]},
+        ):
+            res = provider.complete_fim(CompletionRequest(prefix="return ", suffix=";", model="claude-haiku-4-5"))
+        self.assertEqual(res, "true")
+
+        sse_lines = [
+            'data: {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Hola "}}',
+            'data: {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Claude"}}',
+            'data: {"type": "message_stop"}',
+        ]
+        with mock.patch("providers.anthropic.http_stream_lines", return_value=iter(sse_lines)):
+            chunks = list(provider.stream_chat(ChatRequest(messages=[ChatMessage("user", "hi")], model="claude-sonnet-4-5")))
+        self.assertEqual("".join(chunks), "Hola Claude")
+
+
+class TestHTTPServer(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.cfg_path = Path(self.tmpdir.name) / "config.json"
+        save_config({}, self.cfg_path)
+        self.state = CopilotState(self.cfg_path)
+        self.server = CopilotHTTPServer(("127.0.0.1", 0), self.state)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2)
+        self.tmpdir.cleanup()
+
+    def _url(self, path: str) -> str:
+        return f"http://127.0.0.1:{self.port}{path}"
+
+    def test_health_and_config_roundtrip(self) -> None:
+        with urllib.request.urlopen(self._url("/health")) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(data["status"], "ok")
+        self.assertIn("ollama", data["providers"])
+        self.assertIn("gemini", data["providers"])
+
+        new_cfg = {"chat": {"provider": "gemini", "model": "gemini-2.5-pro"}}
+        req = urllib.request.Request(
+            self._url("/config"),
+            data=json.dumps(new_cfg).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req) as resp:
+            updated = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(updated["chat"]["provider"], "gemini")
+        self.assertEqual(load_config(self.cfg_path)["chat"]["model"], "gemini-2.5-pro")
+
+    def test_complete_and_chat_sse_endpoints(self) -> None:
+        fake_provider = mock.MagicMock()
+        fake_provider.complete_fim_multi.return_value = [
+            "std::cout << msg << std::endl;",
+            "std::cerr << msg << std::endl;",
+        ]
+        fake_provider.stream_chat.return_value = iter(["Parte 1. ", "Parte 2."])
+
+        with mock.patch("server.create_provider", return_value=fake_provider):
+            req = urllib.request.Request(
+                self._url("/complete"),
+                data=json.dumps({"prefix": "void log(auto msg) {\n    ", "suffix": "\n}"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req) as resp:
+                comp = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(comp["completion"], "std::cout << msg << std::endl;")
+            self.assertEqual(len(comp["completions"]), 2)
+
+            chat_req = urllib.request.Request(
+                self._url("/chat"),
+                data=json.dumps({"messages": [{"role": "user", "content": "Explica esto"}], "stream": True}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(chat_req) as resp:
+                raw_sse = resp.read().decode("utf-8")
+            events = [
+                json.loads(line[5:].strip())
+                for line in raw_sse.splitlines()
+                if line.startswith("data:")
+            ]
+            combined = "".join(ev.get("delta", "") for ev in events)
+            self.assertEqual(combined, "Parte 1. Parte 2.")
+            self.assertTrue(events[-1].get("done"))
+
+        # Verify /usage and /usage/accepted endpoints
+        acc_req = urllib.request.Request(
+            self._url("/usage/accepted"),
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(acc_req) as resp:
+            acc_data = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(acc_data["session"]["completions_accepted"], 1)
+
+        with urllib.request.urlopen(self._url("/usage")) as resp:
+            usage = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(usage["session"]["completions_requested"], 1)
+        self.assertEqual(usage["session"]["chat_requests"], 1)
+        self.assertGreater(usage["session"]["total_tokens"], 0)
+
+    def test_inline_edit_endpoint_sse_and_json(self) -> None:
+        fake_provider = mock.MagicMock()
+        fake_provider.stream_chat.side_effect = [
+            iter(["```python\n", "return a + b\n", "```"]),
+            iter(["```python\n", "return a * b\n", "```"]),
+        ]
+
+        with mock.patch("server.create_provider", return_value=fake_provider):
+            edit_req = urllib.request.Request(
+                self._url("/edit"),
+                data=json.dumps(
+                    {
+                        "instruction": "Suma a y b",
+                        "selected_text": "return 0",
+                        "prefix": "def f(a, b):\n    ",
+                        "suffix": "\n",
+                        "language": "Python",
+                        "filename": "math.py",
+                        "start_line": 2,
+                        "end_line": 2,
+                        "stream": True,
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(edit_req) as resp:
+                raw_sse = resp.read().decode("utf-8")
+            events = [
+                json.loads(line[5:].strip())
+                for line in raw_sse.splitlines()
+                if line.startswith("data:")
+            ]
+            self.assertTrue(events[-1].get("done"))
+            self.assertEqual(events[-1].get("cleaned"), "return a + b")
+
+            edit_req_sync = urllib.request.Request(
+                self._url("/edit"),
+                data=json.dumps(
+                    {
+                        "instruction": "Multiplica a y b",
+                        "selected_text": "return 0",
+                        "stream": False,
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(edit_req_sync) as resp:
+                sync_data = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(sync_data["code"], "return a * b")
+
+
+if __name__ == "__main__":
+    unittest.main()
