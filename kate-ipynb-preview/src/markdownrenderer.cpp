@@ -269,7 +269,13 @@ RenderPalette MarkdownRenderer::buildPalette(const KSyntaxHighlighting::Theme &t
     const QColor rawKeyword = themeTextColor(theme, KSyntaxHighlighting::Theme::Keyword, pal.foreground);
     const QColor rawFunc = themeTextColor(theme, KSyntaxHighlighting::Theme::Function, fallback.color(QPalette::Link));
     const QColor rawComment = themeTextColor(theme, KSyntaxHighlighting::Theme::Comment, pal.foreground);
-    const QColor rawError = themeTextColor(theme, KSyntaxHighlighting::Theme::Error, QColor(QStringLiteral("#F44542")));
+    const QColor rawError = themeTextColor(theme, KSyntaxHighlighting::Theme::Error, QColor(pal.isDark ? QStringLiteral("#F44542") : QStringLiteral("#C92A2A")));
+    const QColor rawWarning = themeTextColor(theme, KSyntaxHighlighting::Theme::Warning, QColor(pal.isDark ? QStringLiteral("#FFC600") : QStringLiteral("#B86E00")));
+    const QColor rawString = themeTextColor(theme, KSyntaxHighlighting::Theme::String, QColor(pal.isDark ? QStringLiteral("#3AD900") : QStringLiteral("#2B8A3E")));
+    const QColor rawDataType = themeTextColor(theme, KSyntaxHighlighting::Theme::DataType, QColor(pal.isDark ? QStringLiteral("#78DCE8") : QStringLiteral("#0B7285")));
+    const QColor rawConstant = themeTextColor(theme, KSyntaxHighlighting::Theme::Constant, QColor(pal.isDark ? QStringLiteral("#AB9DF2") : QStringLiteral("#862E9C")));
+    const QColor rawInfo = themeTextColor(theme, KSyntaxHighlighting::Theme::Information, rawDataType);
+    const QColor rawExt = themeTextColor(theme, KSyntaxHighlighting::Theme::Extension, rawString);
 
     pal.headingAccent = theme.isValid() ? blendColor(pal.foreground, rawFunc, 0.55) : pal.foreground;
     pal.linkColor = theme.isValid() ? rawFunc : fallback.color(QPalette::Link);
@@ -282,10 +288,30 @@ RenderPalette MarkdownRenderer::buildPalette(const KSyntaxHighlighting::Theme &t
     pal.borderColor = pal.isDark ? pal.background.lighter(175) : pal.background.darker(126);
     pal.promptInColor = theme.isValid() ? rawFunc : pal.linkColor;
     pal.promptOutColor = theme.isValid() ? rawKeyword : pal.linkColor;
+    pal.successColor = theme.isValid()
+        ? (rawExt.greenF() >= rawExt.redF() ? rawExt : QColor(pal.isDark ? QStringLiteral("#A9DC76") : QStringLiteral("#2B8A3E")))
+        : QColor(pal.isDark ? QStringLiteral("#A9DC76") : QStringLiteral("#2B8A3E"));
+    pal.warningColor = theme.isValid() ? rawWarning : QColor(pal.isDark ? QStringLiteral("#FFD866") : QStringLiteral("#B86E00"));
+    pal.infoColor = theme.isValid() ? rawInfo : QColor(pal.isDark ? QStringLiteral("#78DCE8") : QStringLiteral("#1864AB"));
     pal.errorForeground = rawError;
     pal.errorBackground = blendColor(pal.background, rawError, pal.isDark ? 0.22 : 0.12);
     pal.stderrForeground = blendColor(pal.foreground, rawError, 0.65);
     pal.stderrBackground = blendColor(pal.background, rawError, pal.isDark ? 0.14 : 0.08);
+
+    // Derive ANSI 16-color palette from active theme so terminal output matches the editor theme
+    pal.ansiColors[0] = pal.isDark ? blendColor(pal.background, pal.foreground, 0.35) : blendColor(pal.foreground, pal.background, 0.15);
+    pal.ansiColors[1] = rawError;
+    pal.ansiColors[2] = pal.successColor;
+    pal.ansiColors[3] = pal.warningColor;
+    pal.ansiColors[4] = pal.infoColor;
+    pal.ansiColors[5] = rawConstant;
+    pal.ansiColors[6] = rawDataType;
+    pal.ansiColors[7] = pal.foreground;
+
+    for (int i = 0; i < 8; ++i) {
+        pal.ansiBrightColors[i] = pal.isDark ? pal.ansiColors[i].lighter(115) : pal.ansiColors[i].darker(115);
+    }
+    pal.ansiBrightColors[0] = pal.quoteText;
     return pal;
 }
 

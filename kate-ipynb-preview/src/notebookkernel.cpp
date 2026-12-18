@@ -5,9 +5,11 @@
 #include "notebookkernel.h"
 
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QStandardPaths>
 
 #ifdef Q_OS_UNIX
@@ -24,7 +26,9 @@ const char *kWorkerScript = R"PY(
 import ast
 import atexit
 import base64
+import builtins
 import contextlib
+import getpass
 import io
 import json
 import os
@@ -32,7 +36,9 @@ import queue
 import re
 import subprocess
 import sys
+import time
 import traceback
+import types
 
 _proto_out = sys.stdout
 _proto_in = sys.stdin
@@ -140,11 +146,60 @@ def _collect_matplotlib(outputs):
     except Exception:
         pass
 
-def _run_code_builtin(code, exec_count):
+def _read_input_reply(req_id, prompt, password):
+    _send({
+        "type": "input_request",
+        "id": req_id,
+        "prompt": str(prompt or ""),
+        "password": bool(password),
+    })
+    while True:
+        line = _proto_in.readline()
+        if not line:
+            raise EOFError("Kernel stdin closed")
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+        mtype = msg.get("type")
+        if mtype == "input_reply":
+            return str(msg.get("value", ""))
+        if mtype == "shutdown":
+            raise KeyboardInterrupt("Shutdown requested")
+
+class _LiveStream(io.TextIOBase):
+    def __init__(self, stream_name, outputs, req_id, flush_cb):
+        self._name = stream_name
+        self._outputs = outputs
+        self._req_id = req_id
+        self._flush_cb = flush_cb
+
+    def write(self, s):
+        if not s:
+            return 0
+        if self._outputs and self._outputs[-1].get("output_type") == "stream" and self._outputs[-1].get("name") == self._name:
+            self._outputs[-1]["text"] += s
+        else:
+            self._outputs.append({"output_type": "stream", "name": self._name, "text": s})
+        self._flush_cb(False)
+        return len(s)
+
+    def flush(self):
+        self._flush_cb(True)
+
+def _run_code_builtin(code, exec_count, req_id):
     outputs = []
-    stdout_buf = io.StringIO()
-    stderr_buf = io.StringIO()
     had_error = False
+    last_emit = [0.0]
+
+    def emit_update(force=False):
+        now = time.monotonic()
+        if force or (now - last_emit[0]) >= 0.04:
+            last_emit[0] = now
+            _send({"type": "output_update", "id": req_id, "outputs": outputs})
 
     stripped = code.lstrip()
     if stripped.startswith("%%bash\n") or stripped.startswith("%%sh\n"):
@@ -190,29 +245,42 @@ def _run_code_builtin(code, exec_count):
 
     result_val = None
     has_result = False
-    with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
-        try:
-            if tree.body:
-                exec(compile(tree, f"<cell-{exec_count}>", "exec"), _ns, _ns)
-            if last_expr is not None:
-                result_val = eval(compile(last_expr, f"<cell-{exec_count}>", "eval"), _ns, _ns)
-                has_result = result_val is not None
-        except BaseException as exc:
-            had_error = True
-            tb_lines = traceback.format_exception(type(exc), exc, exc.__traceback__)
-            outputs.append({
-                "output_type": "error",
-                "ename": type(exc).__name__,
-                "evalue": str(exc),
-                "traceback": [line.rstrip("\n") for line in tb_lines],
-            })
+    stdout_stream = _LiveStream("stdout", outputs, req_id, emit_update)
+    stderr_stream = _LiveStream("stderr", outputs, req_id, emit_update)
 
-    out_s = stdout_buf.getvalue()
-    err_s = stderr_buf.getvalue()
-    if out_s:
-        outputs.insert(0, {"output_type": "stream", "name": "stdout", "text": out_s})
-    if err_s:
-        outputs.insert(1 if out_s else 0, {"output_type": "stream", "name": "stderr", "text": err_s})
+    orig_input = builtins.input
+    orig_getpass = getpass.getpass
+
+    def _custom_input(prompt=""):
+        emit_update(True)
+        return _read_input_reply(req_id, prompt, False)
+
+    def _custom_getpass(prompt="Password: ", stream=None):
+        emit_update(True)
+        return _read_input_reply(req_id, prompt, True)
+
+    builtins.input = _custom_input
+    getpass.getpass = _custom_getpass
+    try:
+        with contextlib.redirect_stdout(stdout_stream), contextlib.redirect_stderr(stderr_stream):
+            try:
+                if tree.body:
+                    exec(compile(tree, f"<cell-{exec_count}>", "exec"), _ns, _ns)
+                if last_expr is not None:
+                    result_val = eval(compile(last_expr, f"<cell-{exec_count}>", "eval"), _ns, _ns)
+                    has_result = result_val is not None
+            except BaseException as exc:
+                had_error = True
+                tb_lines = traceback.format_exception(type(exc), exc, exc.__traceback__)
+                outputs.append({
+                    "output_type": "error",
+                    "ename": type(exc).__name__,
+                    "evalue": str(exc),
+                    "traceback": [line.rstrip("\n") for line in tb_lines],
+                })
+    finally:
+        builtins.input = orig_input
+        getpass.getpass = orig_getpass
 
     if has_result and not had_error:
         outputs.append({
@@ -225,22 +293,66 @@ def _run_code_builtin(code, exec_count):
     _collect_matplotlib(outputs)
     return outputs, had_error
 
-def _run_code_ipykernel(code):
+def _run_code_ipykernel(code, req_id):
     while True:
         try:
             _kc.get_iopub_msg(timeout=0)
         except queue.Empty:
             break
+    while True:
+        try:
+            _kc.get_stdin_msg(timeout=0)
+        except queue.Empty:
+            break
 
-    msg_id = _kc.execute(code, store_history=True)
+    msg_id = _kc.execute(code, store_history=True, allow_stdin=True)
     outputs = []
     had_error = False
     exec_count = 0
+    last_emit = 0.0
+    dirty = False
+
+    def maybe_emit(force=False):
+        nonlocal last_emit, dirty
+        if not dirty and not force:
+            return
+        now = time.monotonic()
+        if force or (now - last_emit) >= 0.04:
+            last_emit = now
+            dirty = False
+            _send({"type": "output_update", "id": req_id, "outputs": outputs})
 
     while True:
         try:
-            msg = _kc.get_iopub_msg(timeout=0.4)
+            stdin_msg = _kc.get_stdin_msg(timeout=0)
+            if stdin_msg.get("parent_header", {}).get("msg_id") == msg_id and stdin_msg.get("msg_type") == "input_request":
+                maybe_emit(True)
+                sc = stdin_msg.get("content", {})
+                try:
+                    reply_val = _read_input_reply(req_id, sc.get("prompt", ""), sc.get("password", False))
+                    _kc.input(reply_val)
+                except KeyboardInterrupt:
+                    try:
+                        _km.interrupt_kernel()
+                    except Exception:
+                        pass
+                except Exception:
+                    try:
+                        _kc.input("")
+                    except Exception:
+                        pass
         except queue.Empty:
+            pass
+        except KeyboardInterrupt:
+            try:
+                _km.interrupt_kernel()
+            except Exception:
+                pass
+
+        try:
+            msg = _kc.get_iopub_msg(timeout=0.05)
+        except queue.Empty:
+            maybe_emit(False)
             continue
         except KeyboardInterrupt:
             try:
@@ -264,12 +376,16 @@ def _run_code_ipykernel(code):
                 outputs[-1]["text"] += text
             else:
                 outputs.append({"output_type": "stream", "name": name, "text": text})
+            dirty = True
+            maybe_emit(False)
         elif mtype == "display_data":
             outputs.append({
                 "output_type": "display_data",
                 "data": content.get("data", {}),
                 "metadata": content.get("metadata", {}),
             })
+            dirty = True
+            maybe_emit(True)
         elif mtype == "execute_result":
             ec = content.get("execution_count", 0)
             if ec:
@@ -280,6 +396,8 @@ def _run_code_ipykernel(code):
                 "data": content.get("data", {}),
                 "metadata": content.get("metadata", {}),
             })
+            dirty = True
+            maybe_emit(True)
         elif mtype == "error":
             had_error = True
             outputs.append({
@@ -288,8 +406,12 @@ def _run_code_ipykernel(code):
                 "evalue": content.get("evalue", ""),
                 "traceback": content.get("traceback", []),
             })
+            dirty = True
+            maybe_emit(True)
         elif mtype == "clear_output":
             outputs.clear()
+            dirty = True
+            maybe_emit(True)
 
     while True:
         try:
@@ -304,8 +426,69 @@ def _run_code_ipykernel(code):
 
     return outputs, had_error, exec_count
 
+def _summarize_namespace(ns_dict):
+    rows = []
+    for name, val in sorted(ns_dict.items()):
+        if name.startswith("_"):
+            continue
+        if isinstance(val, (types.ModuleType, types.FunctionType, types.BuiltinFunctionType, type)):
+            continue
+        tname = type(val).__name__
+        size_str = ""
+        shape = getattr(val, "shape", None)
+        if shape is not None:
+            dtype = getattr(val, "dtype", None)
+            size_str = str(shape) + (f" ({dtype})" if dtype is not None else "")
+        elif isinstance(val, (list, tuple, dict, set, frozenset, bytes, bytearray, str)):
+            size_str = f"len={len(val)}"
+        try:
+            preview = repr(val).replace("\n", " ")
+            if len(preview) > 120:
+                preview = preview[:117] + "..."
+        except Exception:
+            preview = "<unrepresentable>"
+        rows.append({
+            "name": name,
+            "type": tname,
+            "size": size_str,
+            "preview": preview,
+        })
+        if len(rows) >= 120:
+            break
+    return rows
+
+def _inspect_vars_ipykernel():
+    expr = (
+        "__import__('json').dumps(["
+        "{'name': k, 'type': type(v).__name__, "
+        "'size': (str(v.shape) + (f' ({v.dtype})' if hasattr(v, 'dtype') else '')) if hasattr(v, 'shape') "
+        "else (f'len={len(v)}' if isinstance(v, (list, tuple, dict, set, frozenset, bytes, bytearray, str)) else ''), "
+        "'preview': (repr(v).replace('\\n', ' ')[:117] + '...') if len(repr(v).replace('\\n', ' ')) > 120 else repr(v).replace('\\n', ' ')} "
+        "for k, v in sorted(globals().items()) "
+        "if not k.startswith('_') and k not in ('In', 'Out', 'get_ipython', 'exit', 'quit', 'open') "
+        "and not isinstance(v, (__import__('types').ModuleType, __import__('types').FunctionType, __import__('types').BuiltinFunctionType, type))"
+        "][:120])"
+    )
+    try:
+        mid = _kc.execute("", silent=True, store_history=False, user_expressions={"v": expr})
+        while True:
+            reply = _kc.get_shell_msg(timeout=2.0)
+            if reply.get("parent_header", {}).get("msg_id") == mid:
+                uexpr = reply.get("content", {}).get("user_expressions", {}).get("v", {})
+                raw = uexpr.get("data", {}).get("text/plain", "")
+                if raw:
+                    try:
+                        parsed = ast.literal_eval(raw)
+                        if isinstance(parsed, str):
+                            return json.loads(parsed)
+                    except Exception:
+                        pass
+                break
+    except Exception:
+        pass
+    return []
+
 def _complete_builtin(expr, all_code):
-    import builtins
     import keyword
 
     matches = set()
@@ -596,20 +779,23 @@ while True:
         continue
     if rtype == "format":
         req_id = req.get("id")
-        cell_idx = req.get("cell", -1)
         code = req.get("code", "")
-        _send({"type": "formatted", "id": req_id, "cell": cell_idx, "code": _format_python(code)})
+        _send({"type": "formatted", "id": req_id, "code": _format_python(code)})
+        continue
+    if rtype == "vars":
+        rows = _inspect_vars_ipykernel() if _USE_IPYKERNEL else _summarize_namespace(_ns)
+        _send({"type": "vars", "items": rows})
         continue
     if rtype == "execute":
         req_id = req.get("id")
         code = req.get("code", "")
         if _USE_IPYKERNEL:
-            outputs, had_error, ec = _run_code_ipykernel(code)
+            outputs, had_error, ec = _run_code_ipykernel(code, req_id)
             _exec_count = ec or (_exec_count + 1)
         else:
             _exec_count += 1
             try:
-                outputs, had_error = _run_code_builtin(code, _exec_count)
+                outputs, had_error = _run_code_builtin(code, _exec_count, req_id)
             except KeyboardInterrupt:
                 outputs = [{
                     "output_type": "error",
@@ -642,20 +828,140 @@ NotebookKernel::~NotebookKernel()
     shutdown();
 }
 
+QList<PythonEnvironment> NotebookKernel::discoverEnvironments(const QString &workingDir)
+{
+    QList<PythonEnvironment> envs;
+    QSet<QString> seenPaths;
+
+    auto addEnv = [&envs, &seenPaths](const QString &rawPath, const QString &label, const QString &source) {
+        const QFileInfo fi(rawPath);
+        if (!fi.exists() || !fi.isExecutable() || fi.isDir()) {
+            return;
+        }
+        const QString absPath = QDir::cleanPath(fi.absoluteFilePath());
+        const QString canon = fi.canonicalFilePath().isEmpty() ? absPath : fi.canonicalFilePath();
+        if (seenPaths.contains(absPath) || seenPaths.contains(canon)) {
+            return;
+        }
+        seenPaths.insert(absPath);
+        seenPaths.insert(canon);
+        envs.append({label, absPath, source});
+    };
+
+    // 1. Walk up from workingDir looking for virtualenvs (.venv, venv, env, .env)
+    if (!workingDir.isEmpty()) {
+        QDir dir(workingDir);
+        for (int depth = 0; depth < 5 && dir.exists(); ++depth) {
+            const QString dirName = dir.dirName().isEmpty() ? dir.absolutePath() : dir.dirName();
+            for (const QString &vname : {QStringLiteral(".venv"), QStringLiteral("venv"), QStringLiteral("env"), QStringLiteral(".conda")}) {
+                const QString cand = dir.filePath(vname + QStringLiteral("/bin/python"));
+                if (QFileInfo::exists(cand)) {
+                    addEnv(cand, QStringLiteral("%1 (%2)").arg(vname, dirName), QStringLiteral("venv"));
+                }
+            }
+            if (QFileInfo::exists(dir.filePath(QStringLiteral(".git")))) {
+                break;
+            }
+            if (!dir.cdUp()) {
+                break;
+            }
+        }
+    }
+
+    // 2. Jupyter kernelspecs (~/.local/share/jupyter/kernels, /usr/local/..., /usr/share/...)
+    const QString home = QDir::homePath();
+    const QStringList kernelDirs = {
+        home + QStringLiteral("/.local/share/jupyter/kernels"),
+        QStringLiteral("/usr/local/share/jupyter/kernels"),
+        QStringLiteral("/usr/share/jupyter/kernels"),
+    };
+    for (const QString &kdir : kernelDirs) {
+        const QDir d(kdir);
+        if (!d.exists()) {
+            continue;
+        }
+        for (const QFileInfo &entry : d.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            QFile kf(entry.absoluteFilePath() + QStringLiteral("/kernel.json"));
+            if (!kf.open(QIODevice::ReadOnly)) {
+                continue;
+            }
+            const QJsonObject kobj = QJsonDocument::fromJson(kf.readAll()).object();
+            const QJsonArray argv = kobj.value(QStringLiteral("argv")).toArray();
+            if (argv.isEmpty()) {
+                continue;
+            }
+            QString exe = argv.at(0).toString();
+            if (!exe.contains(QLatin1Char('/'))) {
+                exe = QStandardPaths::findExecutable(exe);
+            }
+            if (exe.isEmpty()) {
+                continue;
+            }
+            const QString display = kobj.value(QStringLiteral("display_name")).toString(entry.fileName());
+            addEnv(exe, QStringLiteral("%1 [Jupyter]").arg(display), QStringLiteral("jupyter"));
+        }
+    }
+
+    // 3. Conda / Mamba / Miniforge / Pyenv environments
+    const QStringList condaRoots = {
+        home + QStringLiteral("/miniforge3"),
+        home + QStringLiteral("/mambaforge"),
+        home + QStringLiteral("/miniconda3"),
+        home + QStringLiteral("/anaconda3"),
+        home + QStringLiteral("/.conda"),
+    };
+    for (const QString &root : condaRoots) {
+        addEnv(root + QStringLiteral("/bin/python"),
+               QStringLiteral("conda: base (%1)").arg(QFileInfo(root).fileName()),
+               QStringLiteral("conda"));
+        const QDir envDir(root + QStringLiteral("/envs"));
+        if (envDir.exists()) {
+            for (const QFileInfo &e : envDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+                addEnv(e.absoluteFilePath() + QStringLiteral("/bin/python"),
+                       QStringLiteral("conda: %1").arg(e.fileName()),
+                       QStringLiteral("conda"));
+            }
+        }
+    }
+
+    const QDir pyenvDir(home + QStringLiteral("/.pyenv/versions"));
+    if (pyenvDir.exists()) {
+        for (const QFileInfo &e : pyenvDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            addEnv(e.absoluteFilePath() + QStringLiteral("/bin/python"),
+                   QStringLiteral("pyenv: %1").arg(e.fileName()),
+                   QStringLiteral("pyenv"));
+        }
+    }
+
+    // 4. System python3 / python
+    const QString sysPy3 = QStandardPaths::findExecutable(QStringLiteral("python3"));
+    if (!sysPy3.isEmpty()) {
+        addEnv(sysPy3, QStringLiteral("System python3"), QStringLiteral("system"));
+    }
+    const QString sysPy = QStandardPaths::findExecutable(QStringLiteral("python"));
+    if (!sysPy.isEmpty()) {
+        addEnv(sysPy, QStringLiteral("System python"), QStringLiteral("system"));
+    }
+
+    return envs;
+}
+
 QString NotebookKernel::detectPython(const QString &workingDir)
 {
     if (!workingDir.isEmpty()) {
-        const QDir dir(workingDir);
-        const QStringList candidates = {
-            dir.filePath(QStringLiteral(".venv/bin/python")),
-            dir.filePath(QStringLiteral("venv/bin/python")),
-            dir.filePath(QStringLiteral("../.venv/bin/python")),
-            dir.filePath(QStringLiteral("../venv/bin/python")),
-        };
-        for (const QString &cand : candidates) {
-            const QFileInfo fi(cand);
-            if (fi.exists() && fi.isExecutable()) {
-                return QDir::cleanPath(fi.absoluteFilePath());
+        QDir dir(workingDir);
+        for (int depth = 0; depth < 5 && dir.exists(); ++depth) {
+            for (const QString &vname : {QStringLiteral(".venv"), QStringLiteral("venv")}) {
+                const QFileInfo fi(dir.filePath(vname + QStringLiteral("/bin/python")));
+                if (fi.exists() && fi.isExecutable()) {
+                    return QDir::cleanPath(fi.absoluteFilePath());
+                }
+            }
+            if (QFileInfo::exists(dir.filePath(QStringLiteral(".git")))) {
+                break;
+            }
+            if (!dir.cdUp()) {
+                break;
             }
         }
     }
@@ -715,7 +1021,10 @@ void NotebookKernel::ensureStarted()
 
     m_ready = false;
     m_busy = false;
+    m_waitingForInput = false;
     m_stdoutBuffer.clear();
+    m_pendingCompletions.clear();
+    m_pendingFormats.clear();
 
     m_process = new QProcess(this);
     if (!m_workingDir.isEmpty() && QDir(m_workingDir).exists()) {
@@ -742,7 +1051,14 @@ void NotebookKernel::warmUp()
 
 void NotebookKernel::enqueueCell(int cellIndex, const QString &code)
 {
-    m_queue.enqueue({cellIndex, code});
+    m_queue.enqueue({cellIndex, QString(), code});
+    ensureStarted();
+    dispatchNext();
+}
+
+void NotebookKernel::enqueueCellById(const QString &cellId, const QString &code)
+{
+    m_queue.enqueue({-1, cellId, code});
     ensureStarted();
     dispatchNext();
 }
@@ -753,8 +1069,24 @@ void NotebookKernel::requestCompletions(int cellIndex, const QString &expr, cons
         return;
     }
     const int reqId = m_nextRequestId++;
-    m_activeCompleteCell = cellIndex;
-    m_activeCompleteExpr = expr;
+    m_pendingCompletions.insert(reqId, {cellIndex, QString(), expr});
+
+    QJsonObject req;
+    req.insert(QStringLiteral("type"), QStringLiteral("complete"));
+    req.insert(QStringLiteral("id"), reqId);
+    req.insert(QStringLiteral("expr"), expr);
+    req.insert(QStringLiteral("all_code"), allCode);
+
+    m_process->write(QJsonDocument(req).toJson(QJsonDocument::Compact) + '\n');
+}
+
+void NotebookKernel::requestCompletionsById(const QString &cellId, const QString &expr, const QString &allCode)
+{
+    if (!m_ready || m_busy || !isRunning()) {
+        return;
+    }
+    const int reqId = m_nextRequestId++;
+    m_pendingCompletions.insert(reqId, {-1, cellId, expr});
 
     QJsonObject req;
     req.insert(QStringLiteral("type"), QStringLiteral("complete"));
@@ -772,11 +1104,48 @@ void NotebookKernel::requestFormat(int cellIndex, const QString &code)
         return;
     }
     const int reqId = m_nextRequestId++;
+    m_pendingFormats.insert(reqId, {cellIndex, QString()});
     QJsonObject req;
     req.insert(QStringLiteral("type"), QStringLiteral("format"));
     req.insert(QStringLiteral("id"), reqId);
-    req.insert(QStringLiteral("cell"), cellIndex);
     req.insert(QStringLiteral("code"), code);
+    m_process->write(QJsonDocument(req).toJson(QJsonDocument::Compact) + '\n');
+}
+
+void NotebookKernel::requestFormatById(const QString &cellId, const QString &code)
+{
+    ensureStarted();
+    if (!m_ready || !isRunning()) {
+        return;
+    }
+    const int reqId = m_nextRequestId++;
+    m_pendingFormats.insert(reqId, {-1, cellId});
+    QJsonObject req;
+    req.insert(QStringLiteral("type"), QStringLiteral("format"));
+    req.insert(QStringLiteral("id"), reqId);
+    req.insert(QStringLiteral("code"), code);
+    m_process->write(QJsonDocument(req).toJson(QJsonDocument::Compact) + '\n');
+}
+
+void NotebookKernel::requestVariables()
+{
+    if (!m_ready || m_busy || !isRunning()) {
+        return;
+    }
+    QJsonObject req;
+    req.insert(QStringLiteral("type"), QStringLiteral("vars"));
+    m_process->write(QJsonDocument(req).toJson(QJsonDocument::Compact) + '\n');
+}
+
+void NotebookKernel::sendInputReply(const QString &value)
+{
+    if (!isRunning()) {
+        return;
+    }
+    m_waitingForInput = false;
+    QJsonObject req;
+    req.insert(QStringLiteral("type"), QStringLiteral("input_reply"));
+    req.insert(QStringLiteral("value"), value);
     m_process->write(QJsonDocument(req).toJson(QJsonDocument::Compact) + '\n');
 }
 
@@ -789,6 +1158,7 @@ void NotebookKernel::dispatchNext()
     m_activeTask = m_queue.dequeue();
     m_activeRequestId = m_nextRequestId++;
     m_busy = true;
+    m_waitingForInput = false;
 
     QJsonObject req;
     req.insert(QStringLiteral("type"), QStringLiteral("execute"));
@@ -799,7 +1169,12 @@ void NotebookKernel::dispatchNext()
     m_process->write(payload);
 
     Q_EMIT kernelStateChanged(true, true, QStringLiteral("Python %1 · %2 (busy)").arg(m_pythonVersion, m_backendName));
-    Q_EMIT cellStarted(m_activeTask.cellIndex);
+    if (!m_activeTask.cellId.isEmpty()) {
+        Q_EMIT cellStartedById(m_activeTask.cellId);
+    }
+    if (m_activeTask.cellIndex >= 0) {
+        Q_EMIT cellStarted(m_activeTask.cellIndex);
+    }
 }
 
 void NotebookKernel::onReadyReadStdout()
@@ -834,17 +1209,72 @@ void NotebookKernel::onReadyReadStdout()
             Q_EMIT kernelStateChanged(true, false, QStringLiteral("Python %1 · %2 (ready)").arg(m_pythonVersion, m_backendName));
             dispatchNext();
         } else if (type == QStringLiteral("completions")) {
+            const int reqId = obj.value(QStringLiteral("id")).toInt(-1);
+            if (!m_pendingCompletions.contains(reqId)) {
+                continue;
+            }
+            const PendingCompletion pending = m_pendingCompletions.take(reqId);
             QStringList items;
             const QJsonArray arr = obj.value(QStringLiteral("items")).toArray();
             items.reserve(arr.size());
             for (const QJsonValue &v : arr) {
                 items.append(v.toString());
             }
-            Q_EMIT completionsReady(m_activeCompleteCell, m_activeCompleteExpr, items);
+            if (!pending.cellId.isEmpty()) {
+                Q_EMIT completionsReadyById(pending.cellId, pending.expr, items);
+            }
+            if (pending.cellIndex >= 0) {
+                Q_EMIT completionsReady(pending.cellIndex, pending.expr, items);
+            }
         } else if (type == QStringLiteral("formatted")) {
-            const int cellIdx = obj.value(QStringLiteral("cell")).toInt(-1);
+            const int reqId = obj.value(QStringLiteral("id")).toInt(-1);
+            if (!m_pendingFormats.contains(reqId)) {
+                continue;
+            }
+            const PendingFormat pending = m_pendingFormats.take(reqId);
             const QString formattedCode = obj.value(QStringLiteral("code")).toString();
-            Q_EMIT formatReady(cellIdx, formattedCode);
+            if (!pending.cellId.isEmpty()) {
+                Q_EMIT formatReadyById(pending.cellId, formattedCode);
+            }
+            if (pending.cellIndex >= 0) {
+                Q_EMIT formatReady(pending.cellIndex, formattedCode);
+            }
+        } else if (type == QStringLiteral("vars")) {
+            QList<KernelVariable> vars;
+            const QJsonArray arr = obj.value(QStringLiteral("items")).toArray();
+            vars.reserve(arr.size());
+            for (const QJsonValue &v : arr) {
+                const QJsonObject o = v.toObject();
+                vars.append({
+                    o.value(QStringLiteral("name")).toString(),
+                    o.value(QStringLiteral("type")).toString(),
+                    o.value(QStringLiteral("size")).toString(),
+                    o.value(QStringLiteral("preview")).toString(),
+                });
+            }
+            Q_EMIT variablesReady(vars);
+        } else if (type == QStringLiteral("input_request")) {
+            const int id = obj.value(QStringLiteral("id")).toInt(-1);
+            if (id != m_activeRequestId) {
+                continue;
+            }
+            m_waitingForInput = true;
+            Q_EMIT inputRequested(
+                m_activeTask.cellId,
+                obj.value(QStringLiteral("prompt")).toString(),
+                obj.value(QStringLiteral("password")).toBool());
+        } else if (type == QStringLiteral("output_update")) {
+            const int id = obj.value(QStringLiteral("id")).toInt(-1);
+            if (id != m_activeRequestId) {
+                continue;
+            }
+            const QJsonArray outputs = obj.value(QStringLiteral("outputs")).toArray();
+            if (!m_activeTask.cellId.isEmpty()) {
+                Q_EMIT cellOutputUpdatedById(m_activeTask.cellId, outputs);
+            }
+            if (m_activeTask.cellIndex >= 0) {
+                Q_EMIT cellOutputUpdated(m_activeTask.cellIndex, outputs);
+            }
         } else if (type == QStringLiteral("result")) {
             const int id = obj.value(QStringLiteral("id")).toInt(-1);
             if (id != m_activeRequestId) {
@@ -854,15 +1284,22 @@ void NotebookKernel::onReadyReadStdout()
             const QJsonArray outputs = obj.value(QStringLiteral("outputs")).toArray();
             const bool hadError = obj.value(QStringLiteral("had_error")).toBool();
             const int cellIdx = m_activeTask.cellIndex;
+            const QString cellId = m_activeTask.cellId;
 
             m_busy = false;
+            m_waitingForInput = false;
             m_activeRequestId = -1;
             if (hadError) {
                 m_queue.clear();
             }
 
             Q_EMIT kernelStateChanged(true, false, QStringLiteral("Python %1 · %2 (ready)").arg(m_pythonVersion, m_backendName));
-            Q_EMIT cellFinished(cellIdx, execCount, outputs, hadError);
+            if (!cellId.isEmpty()) {
+                Q_EMIT cellFinishedById(cellId, execCount, outputs, hadError);
+            }
+            if (cellIdx >= 0) {
+                Q_EMIT cellFinished(cellIdx, execCount, outputs, hadError);
+            }
             dispatchNext();
         }
     }
@@ -872,20 +1309,29 @@ void NotebookKernel::onProcessFinished(int, QProcess::ExitStatus)
 {
     const bool wasBusy = m_busy;
     const int failedCell = m_activeTask.cellIndex;
+    const QString failedCellId = m_activeTask.cellId;
 
     m_ready = false;
     m_busy = false;
+    m_waitingForInput = false;
     m_activeRequestId = -1;
     m_queue.clear();
+    m_pendingCompletions.clear();
+    m_pendingFormats.clear();
 
-    if (wasBusy && failedCell >= 0) {
+    if (wasBusy && (failedCell >= 0 || !failedCellId.isEmpty())) {
         const QString errOut = m_process ? QString::fromUtf8(m_process->readAllStandardError()).trimmed() : QString();
         QJsonObject errObj;
         errObj.insert(QStringLiteral("output_type"), QStringLiteral("error"));
         errObj.insert(QStringLiteral("ename"), QStringLiteral("KernelExited"));
         errObj.insert(QStringLiteral("evalue"), errOut.isEmpty() ? QStringLiteral("Python kernel terminated") : errOut);
         errObj.insert(QStringLiteral("traceback"), QJsonArray{errObj.value(QStringLiteral("evalue"))});
-        Q_EMIT cellFinished(failedCell, 0, QJsonArray{errObj}, true);
+        if (!failedCellId.isEmpty()) {
+            Q_EMIT cellFinishedById(failedCellId, 0, QJsonArray{errObj}, true);
+        }
+        if (failedCell >= 0) {
+            Q_EMIT cellFinished(failedCell, 0, QJsonArray{errObj}, true);
+        }
     }
 
     Q_EMIT kernelStateChanged(false, false, QStringLiteral("Kernel stopped"));
@@ -896,6 +1342,11 @@ void NotebookKernel::interrupt()
     m_queue.clear();
     if (!isRunning()) {
         return;
+    }
+    if (m_waitingForInput) {
+        m_waitingForInput = false;
+        // Unblock readline if waiting for input
+        m_process->write("{\"type\":\"input_reply\",\"value\":\"\"}\n");
     }
 #ifdef Q_OS_UNIX
     const qint64 pid = m_process->processId();
@@ -914,8 +1365,11 @@ void NotebookKernel::restart()
 void NotebookKernel::shutdown()
 {
     m_queue.clear();
+    m_pendingCompletions.clear();
+    m_pendingFormats.clear();
     m_ready = false;
     m_busy = false;
+    m_waitingForInput = false;
     m_activeRequestId = -1;
     if (!m_process) {
         return;

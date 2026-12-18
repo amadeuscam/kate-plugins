@@ -2,6 +2,7 @@
     SPDX-License-Identifier: LGPL-2.0-or-later
 */
 
+#include "notebookansi.h"
 #include "notebookkernel.h"
 #include "notebooklsp.h"
 #include "notebookrenderer.h"
@@ -19,6 +20,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMainWindow>
 #include <QPushButton>
 #include <QScrollBar>
@@ -30,6 +32,7 @@
 #include <QTextDocument>
 #include <QTextFrame>
 #include <QTextTable>
+#include <QTreeWidget>
 #include <QtTest/QtTest>
 
 using namespace KateNotebook;
@@ -61,6 +64,14 @@ private Q_SLOTS:
     void savesEditedCellsAndStructure();
     void opensAndSavesNotebookWithLongOutputLine();
     void keepsLongReadOnlyNotebookProtected();
+    void streamsLiveOutputsAndSupportsInput();
+    void inspectsVariablesAndDiscoversEnvironments();
+    void routesExecutionByStableCellIdAcrossInsertions();
+    void incrementalMutationsPreserveCellUndoAndSupportNotebookUndo();
+    void formattingIsUndoableWithCtrlZ();
+    void commandModeNavigationAndFindBarWork();
+    void lineNumbersLatexOutputAndUnifiedAnsiWork();
+    void richPopupsAndStyledCompletionsRenderCleanly();
 
 private:
     KSyntaxHighlighting::Repository m_repo;
@@ -1005,6 +1016,348 @@ void TestNotebookRenderer::keepsLongReadOnlyNotebookProtected()
     QCOMPARE(file.readAll(), original);
     delete widget;
     delete doc;
+}
+
+void TestNotebookRenderer::streamsLiveOutputsAndSupportsInput()
+{
+    NotebookKernel kernel;
+    if (kernel.pythonExecutable().isEmpty()) {
+        QSKIP("Python 3 not available");
+    }
+
+    QSignalSpy updateSpy(&kernel, &NotebookKernel::cellOutputUpdatedById);
+    QSignalSpy finishSpy(&kernel, &NotebookKernel::cellFinishedById);
+
+    kernel.enqueueCellById(
+        QStringLiteral("stream-cell"),
+        QStringLiteral("import time\nprint('chunk1', flush=True)\ntime.sleep(0.1)\nprint('chunk2', flush=True)"));
+    QVERIFY(finishSpy.wait(8000));
+    QCOMPARE(finishSpy.count(), 1);
+    QCOMPARE(finishSpy.at(0).at(0).toString(), QStringLiteral("stream-cell"));
+    QVERIFY2(updateSpy.count() >= 1, "Expected at least one live streaming output update before completion");
+
+    // Test interactive stdin input() support
+    finishSpy.clear();
+    QString seenPrompt;
+    connect(&kernel, &NotebookKernel::inputRequested, &kernel, [&](const QString &, const QString &prompt, bool) {
+        seenPrompt = prompt;
+        kernel.sendInputReply(QStringLiteral("KateUser"));
+    });
+
+    kernel.enqueueCellById(
+        QStringLiteral("input-cell"),
+        QStringLiteral("val = input('Your name? ')\nprint('Hello ' + val)"));
+    QVERIFY(finishSpy.wait(8000));
+    QCOMPARE(finishSpy.count(), 1);
+    QCOMPARE(finishSpy.at(0).at(3).toBool(), false);
+    QVERIFY(seenPrompt.contains(QStringLiteral("Your name?")));
+    const QJsonArray outs = finishSpy.at(0).at(2).value<QJsonArray>();
+    QString combined;
+    for (const QJsonValue &v : outs) {
+        combined.append(v.toObject().value(QStringLiteral("text")).toString());
+    }
+    QVERIFY2(combined.contains(QStringLiteral("Hello KateUser")), qPrintable(combined));
+}
+
+void TestNotebookRenderer::inspectsVariablesAndDiscoversEnvironments()
+{
+    const auto envs = NotebookKernel::discoverEnvironments(QDir::currentPath());
+    QVERIFY(!envs.isEmpty());
+    QVERIFY(!envs.first().label.isEmpty());
+    QVERIFY(QFileInfo::exists(envs.first().pythonPath));
+
+    NotebookKernel kernel;
+    if (kernel.pythonExecutable().isEmpty()) {
+        QSKIP("Python 3 not available");
+    }
+    QSignalSpy finishSpy(&kernel, &NotebookKernel::cellFinishedById);
+    QSignalSpy varsSpy(&kernel, &NotebookKernel::variablesReady);
+
+    kernel.enqueueCellById(QStringLiteral("v1"), QStringLiteral("nums = [10, 20, 30]\nmsg = 'hello'"));
+    QVERIFY(finishSpy.wait(8000));
+    QCOMPARE(finishSpy.at(0).at(3).toBool(), false);
+
+    kernel.requestVariables();
+    QVERIFY(varsSpy.wait(5000));
+    const auto vars = varsSpy.at(0).at(0).value<QList<KernelVariable>>();
+    bool foundNums = false;
+    bool foundMsg = false;
+    for (const KernelVariable &v : vars) {
+        if (v.name == QStringLiteral("nums") && v.typeName == QStringLiteral("list") && v.sizeOrShape == QStringLiteral("len=3")) {
+            foundNums = true;
+        }
+        if (v.name == QStringLiteral("msg") && v.typeName == QStringLiteral("str")) {
+            foundMsg = true;
+        }
+    }
+    QVERIFY(foundNums);
+    QVERIFY(foundMsg);
+}
+
+void TestNotebookRenderer::routesExecutionByStableCellIdAcrossInsertions()
+{
+    auto *doc = KTextEditor::Editor::instance()->createDocument(nullptr);
+    QVERIFY(doc->setText(QStringLiteral(
+        "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":["
+        "{\"id\":\"target-id\",\"cell_type\":\"code\",\"metadata\":{},\"execution_count\":null,\"outputs\":[],\"source\":[\"x = 1\"]}]}")));
+
+    auto *widget = new NotebookWidget(doc, m_repo);
+    widget->show();
+    QCoreApplication::processEvents();
+
+    // Enter command mode and press 'a' to insert a new cell ABOVE target-id
+    widget->setFocus();
+    QTest::keyClick(widget, Qt::Key_A);
+    QCoreApplication::processEvents();
+
+    const auto cards = widget->findChildren<CellCardWidget *>();
+    QCOMPARE(cards.size(), 2);
+    // Find which card has target-id (should now be index 1)
+    CellCardWidget *targetCard = nullptr;
+    for (CellCardWidget *c : cards) {
+        if (c->cellId() == QStringLiteral("target-id")) {
+            targetCard = c;
+            break;
+        }
+    }
+    QVERIFY(targetCard != nullptr);
+    QCOMPARE(targetCard->index(), 1);
+
+    auto *kernel = widget->findChild<NotebookKernel *>();
+    QVERIFY(kernel != nullptr);
+    const QJsonArray outArr{QJsonObject{
+        {QStringLiteral("output_type"), QStringLiteral("stream")},
+        {QStringLiteral("name"), QStringLiteral("stdout")},
+        {QStringLiteral("text"), QStringLiteral("routed-ok")},
+    }};
+    QVERIFY(QMetaObject::invokeMethod(kernel, "cellFinishedById", Qt::DirectConnection,
+                                      Q_ARG(QString, QStringLiteral("target-id")),
+                                      Q_ARG(int, 9),
+                                      Q_ARG(QJsonArray, outArr),
+                                      Q_ARG(bool, false)));
+
+    const QJsonArray savedCells = QJsonDocument::fromJson(doc->text().toUtf8()).object().value(QStringLiteral("cells")).toArray();
+    QCOMPARE(savedCells.size(), 2);
+    QVERIFY(savedCells.at(0).toObject().value(QStringLiteral("outputs")).toArray().isEmpty());
+    QCOMPARE(savedCells.at(1).toObject().value(QStringLiteral("execution_count")).toInt(), 9);
+    QCOMPARE(savedCells.at(1).toObject().value(QStringLiteral("outputs")).toArray().size(), 1);
+
+    delete widget;
+    delete doc;
+}
+
+void TestNotebookRenderer::incrementalMutationsPreserveCellUndoAndSupportNotebookUndo()
+{
+    auto *doc = KTextEditor::Editor::instance()->createDocument(nullptr);
+    QVERIFY(doc->setText(QStringLiteral(
+        "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":["
+        "{\"id\":\"c0\",\"cell_type\":\"code\",\"metadata\":{},\"execution_count\":null,\"outputs\":[],\"source\":[\"orig\"]}]}")));
+
+    auto *widget = new NotebookWidget(doc, m_repo);
+    widget->show();
+    QCoreApplication::processEvents();
+
+    CellCardWidget *firstCard = widget->findChildren<CellCardWidget *>().at(0);
+    CellCodeEditor *firstEditor = firstCard->editor();
+    QVERIFY(firstEditor != nullptr);
+
+    // Edit cell 0 via cursor so undo stack has an entry
+    firstEditor->setFocus();
+    QTextCursor tc = firstEditor->textCursor();
+    tc.movePosition(QTextCursor::End);
+    firstEditor->setTextCursor(tc);
+    QTest::keyClicks(firstEditor, QStringLiteral("_edited"));
+    QCOMPARE(firstEditor->toPlainText(), QStringLiteral("orig_edited"));
+
+    // Add a cell below via toolbar button (must be incremental, NOT destroy firstCard/firstEditor!)
+    QPushButton *addMd = nullptr;
+    for (QPushButton *b : widget->findChildren<QPushButton *>()) {
+        if (b->toolTip() == QStringLiteral("Add Markdown cell")) {
+            addMd = b;
+            break;
+        }
+    }
+    QVERIFY(addMd != nullptr);
+    addMd->click();
+    QCoreApplication::processEvents();
+
+    QCOMPARE(widget->findChildren<CellCardWidget *>().size(), 2);
+    // Undo inside cell 0 MUST still work because cell 0 was never destroyed!
+    firstEditor->undo();
+    QCOMPARE(firstEditor->toPlainText(), QStringLiteral("orig"));
+
+    // Undo adding the cell at notebook level
+    QVERIFY(widget->undoStack()->canUndo());
+    widget->undoStack()->undo();
+    QCoreApplication::processEvents();
+    QCOMPARE(widget->findChildren<CellCardWidget *>().size(), 1);
+
+    // Redo restores it
+    widget->undoStack()->redo();
+    QCoreApplication::processEvents();
+    QCOMPARE(widget->findChildren<CellCardWidget *>().size(), 2);
+
+    delete widget;
+    delete doc;
+}
+
+void TestNotebookRenderer::formattingIsUndoableWithCtrlZ()
+{
+    CellCodeEditor editor;
+    editor.setPlainText(QStringLiteral("x=1+2"));
+    editor.applyFormattedTextUndoable(QStringLiteral("x = 1 + 2"));
+    QCOMPARE(editor.toPlainText(), QStringLiteral("x = 1 + 2"));
+
+    editor.undo();
+    QCOMPARE(editor.toPlainText(), QStringLiteral("x=1+2"));
+}
+
+void TestNotebookRenderer::commandModeNavigationAndFindBarWork()
+{
+    auto *doc = KTextEditor::Editor::instance()->createDocument(nullptr);
+    QVERIFY(doc->setText(QStringLiteral(
+        "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":["
+        "{\"id\":\"c0\",\"cell_type\":\"code\",\"metadata\":{},\"execution_count\":null,\"outputs\":[],\"source\":[\"alpha_token = 1\"]},"
+        "{\"id\":\"c1\",\"cell_type\":\"code\",\"metadata\":{},\"execution_count\":null,\"outputs\":[],\"source\":[\"beta = alpha_token + 2\"]}]}")));
+
+    auto *widget = new NotebookWidget(doc, m_repo);
+    widget->resize(900, 700);
+    widget->show();
+    QCoreApplication::processEvents();
+
+    // Command-mode: focus widget, move down with 'j', convert cell 1 to markdown with 'm', undo back to code
+    widget->setFocus();
+    QTest::keyClick(widget, Qt::Key_J);
+    QTest::keyClick(widget, Qt::Key_M);
+    QCoreApplication::processEvents();
+
+    bool foundMd = false;
+    for (CellCardWidget *c : widget->findChildren<CellCardWidget *>()) {
+        if (c->index() == 1 && c->cellType() == QStringLiteral("markdown")) {
+            foundMd = true;
+        }
+    }
+    QVERIFY(foundMd);
+
+    widget->undoStack()->undo();
+    QCoreApplication::processEvents();
+
+    // Integrated Find Bar across cells
+    widget->openFindBar();
+    auto *findInput = widget->findChild<QLineEdit *>();
+    QVERIFY(findInput != nullptr);
+    QVERIFY(findInput->isVisible());
+    findInput->setText(QStringLiteral("alpha_token"));
+    QCoreApplication::processEvents();
+
+    bool sawTwoMatches = false;
+    for (const QLabel *lbl : widget->findChildren<QLabel *>()) {
+        if (lbl->text().contains(QStringLiteral("/ 2"))) {
+            sawTwoMatches = true;
+            break;
+        }
+    }
+    QVERIFY(sawTwoMatches);
+
+    widget->closeFindBar();
+    QVERIFY(!findInput->isVisible());
+
+    delete widget;
+    delete doc;
+}
+
+void TestNotebookRenderer::lineNumbersLatexOutputAndUnifiedAnsiWork()
+{
+    auto *doc = KTextEditor::Editor::instance()->createDocument(nullptr);
+    QVERIFY(doc->setText(QStringLiteral(
+        "{\"nbformat\":4,\"nbformat_minor\":5,\"metadata\":{},\"cells\":["
+        "{\"id\":\"c0\",\"cell_type\":\"code\",\"metadata\":{},\"execution_count\":1,"
+        "\"outputs\":[{\"output_type\":\"display_data\",\"metadata\":{},\"data\":{\"text/latex\":\"\\\\frac{a}{b}\"}}],"
+        "\"source\":[\"x = 1\\ny = 2\"]}]}")));
+
+    auto *widget = new NotebookWidget(doc, m_repo);
+    widget->resize(800, 600);
+    widget->show();
+    QCoreApplication::processEvents();
+
+    auto *editor = widget->findChild<CellCodeEditor *>();
+    QVERIFY(editor != nullptr);
+    QCOMPARE(editor->lineNumberAreaWidth(), 0);
+    widget->setLineNumbersVisible(true);
+    QVERIFY(editor->lineNumberAreaWidth() > 0);
+
+    bool foundLatex = false;
+    for (const QTextBrowser *tb : widget->findChildren<QTextBrowser *>()) {
+        if (tb->toPlainText().contains(QStringLiteral("\\frac{a}{b}"))) {
+            foundLatex = true;
+            break;
+        }
+    }
+    QVERIFY(foundLatex);
+
+    // Unified ANSI helper with 256-color, TrueColor, bold, italic, underline
+    const RenderPalette pal = MarkdownRenderer::buildPalette(m_repo.defaultTheme(KSyntaxHighlighting::Repository::DarkTheme), QApplication::palette());
+    const QString html = ansiToHtml(
+        QStringLiteral("\x1b[1;3;4;38;2;10;20;30mrgb\x1b[0m \x1b[38;5;196m256\x1b[0m"),
+        pal.foreground,
+        pal);
+    QVERIFY(html.contains(QStringLiteral("#0a141e")));
+    QVERIFY(html.contains(QStringLiteral("font-weight:bold")));
+    QVERIFY(html.contains(QStringLiteral("font-style:italic")));
+    QVERIFY(html.contains(QStringLiteral("text-decoration:underline")));
+    QVERIFY(html.contains(QStringLiteral("256")));
+
+    delete widget;
+    delete doc;
+}
+
+void TestNotebookRenderer::richPopupsAndStyledCompletionsRenderCleanly()
+{
+    CellCodeEditor editor;
+    const KSyntaxHighlighting::Theme darkTheme = m_repo.defaultTheme(KSyntaxHighlighting::Repository::DarkTheme);
+    const RenderPalette pal = MarkdownRenderer::buildPalette(darkTheme, QApplication::palette());
+    editor.setAutocompleteEnabled(true);
+    editor.setPopupAppearance(pal, darkTheme, QApplication::font(), QFontDatabase::systemFont(QFontDatabase::FixedFont), &m_repo);
+    editor.resize(500, 120);
+    editor.show();
+    editor.setFocus();
+    QCoreApplication::processEvents();
+
+    // Rich completion popup with delegate + companion doc card
+    QTest::keyClicks(&editor, QStringLiteral("Sta"));
+    const QList<LspCompletionItem> items = {
+        {QStringLiteral("StateGraph"), QStringLiteral("StateGraph"), QStringLiteral("<class 'StateGraph'>"), QStringLiteral("Build a stateful LangGraph workflow."), 7},
+        {QStringLiteral("stack_data"), QStringLiteral("stack_data"), QStringLiteral("import stack_data"), QString(), 9},
+    };
+    editor.showRichCompletions(QStringLiteral("Sta"), items);
+    QCoreApplication::processEvents();
+
+    auto *completer = editor.findChild<QCompleter *>();
+    QVERIFY(completer != nullptr);
+    QVERIFY(completer->popup()->isVisible());
+    QVERIFY(qobject_cast<CompletionItemDelegate *>(completer->popup()->itemDelegate()) != nullptr);
+
+    // Rich hover card & diagnostic card
+    RichInfoPopup *popup = editor.infoPopup();
+    QVERIFY(popup != nullptr);
+    popup->showMarkdown(RichInfoPopup::Kind::Hover,
+                        QStringLiteral("Symbol Info"),
+                        QStringLiteral("```python\ndef add_node(name: str, action: Callable) -> StateGraph\n```\n\nAdds a node to the graph."),
+                        editor.mapToGlobal(QPoint(20, 20)));
+    QVERIFY(popup->isVisible());
+    auto *tb = popup->findChild<QTextBrowser *>();
+    QVERIFY(tb != nullptr);
+    QVERIFY(tb->toPlainText().contains(QStringLiteral("add_node")));
+
+    const QList<LspDiagnostic> diags = {
+        {0, 0, 3, 1, QStringLiteral("Unresolved reference `Sta`"), QStringLiteral("ty")},
+    };
+    popup->showDiagnostics(diags, editor.mapToGlobal(QPoint(20, 20)));
+    QVERIFY(popup->isVisible());
+    QVERIFY(tb->toPlainText().contains(QStringLiteral("Unresolved reference")));
+
+    editor.hidePopups();
+    QVERIFY(!popup->isVisible());
 }
 
 QTEST_MAIN(TestNotebookRenderer)

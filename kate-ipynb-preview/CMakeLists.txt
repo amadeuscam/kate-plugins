@@ -24,12 +24,20 @@ find_package(KF6 REQUIRED COMPONENTS
 )
 
 add_library(notebookrenderer STATIC
+    src/cellcardwidget.cpp
+    src/cellcardwidget.h
+    src/cellcodeeditor.cpp
+    src/cellcodeeditor.h
     src/markdownrenderer.cpp
     src/markdownrenderer.h
+    src/notebookansi.cpp
+    src/notebookansi.h
     src/notebookkernel.cpp
     src/notebookkernel.h
     src/notebooklsp.cpp
     src/notebooklsp.h
+    src/notebookpopups.cpp
+    src/notebookpopups.h
     src/notebookrenderer.cpp
     src/notebookrenderer.h
     src/notebookwidget.cpp
@@ -47,6 +55,7 @@ target_link_libraries(notebookrenderer
 )
 
 target_include_directories(notebookrenderer PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(notebookrenderer PRIVATE TRANSLATION_DOMAIN="kateipynbpreview")
 set_target_properties(notebookrenderer PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 kcoreaddons_add_plugin(kateipynbpreview

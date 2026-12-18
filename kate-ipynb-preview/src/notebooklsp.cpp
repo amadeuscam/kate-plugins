@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QPoint>
+#include <QSet>
 #include <QStandardPaths>
 #include <QUrl>
 
@@ -25,7 +26,7 @@ QString findExecutableInDirs(const QString &name, const QStringList &extraDirs)
             continue;
         }
         const QFileInfo fi(QDir(dir).filePath(name));
-        if (fi.exists() && fi.isExecutable()) {
+        if (fi.exists() && fi.isExecutable() && !fi.isDir()) {
             return fi.absoluteFilePath();
         }
     }
@@ -44,14 +45,29 @@ NotebookLspClient::~NotebookLspClient()
     shutdown();
 }
 
-QString NotebookLspClient::detectServer(const QString &workingDir, QStringList *argsOut)
+QString NotebookLspClient::detectServer(const QString &workingDir,
+                                        QStringList *argsOut,
+                                        const QString &pythonExecutable)
 {
     QStringList extraDirs;
+    if (!pythonExecutable.isEmpty()) {
+        const QFileInfo pyFi(pythonExecutable);
+        if (pyFi.exists()) {
+            extraDirs << pyFi.absolutePath();
+        }
+    }
     if (!workingDir.isEmpty()) {
-        const QDir d(workingDir);
-        extraDirs << d.filePath(QStringLiteral(".venv/bin"))
-                  << d.filePath(QStringLiteral("venv/bin"))
-                  << d.filePath(QStringLiteral("../.venv/bin"));
+        QDir d(workingDir);
+        for (int depth = 0; depth < 5 && d.exists(); ++depth) {
+            extraDirs << d.filePath(QStringLiteral(".venv/bin"))
+                      << d.filePath(QStringLiteral("venv/bin"));
+            if (QFileInfo::exists(d.filePath(QStringLiteral(".git")))) {
+                break;
+            }
+            if (!d.cdUp()) {
+                break;
+            }
+        }
     }
     extraDirs << QDir::homePath() + QStringLiteral("/.local/bin");
 
@@ -86,7 +102,7 @@ QString NotebookLspClient::serverName() const
 void NotebookLspClient::configure(const QString &workingDir, const QString &documentUri, const QString &pythonExecutable)
 {
     QStringList args;
-    const QString detected = detectServer(workingDir, &args);
+    const QString detected = detectServer(workingDir, &args, pythonExecutable);
 
     const bool changed = (m_workingDir != workingDir)
         || (m_documentUri != documentUri)
@@ -114,6 +130,7 @@ void NotebookLspClient::startIfNeeded()
     m_initialized = false;
     m_docOpened = false;
     m_docVersion = 0;
+    m_lastSentText.clear();
     m_readBuffer.clear();
 
     m_process = new QProcess(this);
@@ -122,17 +139,32 @@ void NotebookLspClient::startIfNeeded()
     }
     m_process->setProcessChannelMode(QProcess::SeparateChannels);
 
+    connect(m_process, &QProcess::started, this, &NotebookLspClient::sendInitialize);
     connect(m_process, &QProcess::readyReadStandardOutput, this, &NotebookLspClient::onReadyReadStdout);
+    connect(m_process, &QProcess::readyReadStandardError, this, [this]() {
+        if (m_process) {
+            m_process->readAllStandardError();
+        }
+    });
     connect(m_process, &QProcess::finished, this, [this]() {
         m_initialized = false;
         m_docOpened = false;
         Q_EMIT serverStateChanged(false, serverName());
     });
+    connect(m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError err) {
+        if (err == QProcess::FailedToStart && m_process) {
+            m_process->deleteLater();
+            m_process = nullptr;
+            Q_EMIT serverStateChanged(false, serverName());
+        }
+    });
 
     m_process->start(m_serverPath, m_serverArgs);
-    if (!m_process->waitForStarted(2000)) {
-        m_process->deleteLater();
-        m_process = nullptr;
+}
+
+void NotebookLspClient::sendInitialize()
+{
+    if (!m_process || m_process->state() != QProcess::Running) {
         return;
     }
 
@@ -149,10 +181,16 @@ void NotebookLspClient::startIfNeeded()
             {QStringLiteral("completion"), QJsonObject{
                 {QStringLiteral("completionItem"), QJsonObject{
                     {QStringLiteral("snippetSupport"), false},
+                    {QStringLiteral("documentationFormat"), QJsonArray{QStringLiteral("plaintext"), QStringLiteral("markdown")}},
                 }},
             }},
             {QStringLiteral("hover"), QJsonObject{
                 {QStringLiteral("contentFormat"), QJsonArray{QStringLiteral("plaintext"), QStringLiteral("markdown")}},
+            }},
+            {QStringLiteral("signatureHelp"), QJsonObject{
+                {QStringLiteral("signatureInformation"), QJsonObject{
+                    {QStringLiteral("documentationFormat"), QJsonArray{QStringLiteral("plaintext"), QStringLiteral("markdown")}},
+                }},
             }},
             {QStringLiteral("publishDiagnostics"), QJsonObject{}},
         }},
@@ -198,6 +236,11 @@ void NotebookLspClient::updateDocument(const QString &text)
         return;
     }
 
+    if (m_docOpened && m_latestText == m_lastSentText) {
+        return;
+    }
+
+    m_lastSentText = m_latestText;
     if (!m_docOpened) {
         m_docOpened = true;
         m_docVersion = 1;
@@ -237,7 +280,26 @@ void NotebookLspClient::requestCompletion(int line, int character, int cellIndex
         return;
     }
     const int id = m_nextId++;
-    m_pendingCompletions.insert(id, {cellIndex, expr});
+    m_pendingCompletions.insert(id, {cellIndex, QString(), expr});
+
+    sendMessage(QJsonObject{
+        {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+        {QStringLiteral("id"), id},
+        {QStringLiteral("method"), QStringLiteral("textDocument/completion")},
+        {QStringLiteral("params"), QJsonObject{
+            {QStringLiteral("textDocument"), QJsonObject{{QStringLiteral("uri"), m_documentUri}}},
+            {QStringLiteral("position"), QJsonObject{{QStringLiteral("line"), line}, {QStringLiteral("character"), character}}},
+        }},
+    });
+}
+
+void NotebookLspClient::requestCompletionById(int line, int character, const QString &cellId, const QString &expr)
+{
+    if (!m_initialized || !m_docOpened || m_documentUri.isEmpty()) {
+        return;
+    }
+    const int id = m_nextId++;
+    m_pendingCompletions.insert(id, {-1, cellId, expr});
 
     sendMessage(QJsonObject{
         {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
@@ -256,12 +318,50 @@ void NotebookLspClient::requestHover(int line, int character, int cellIndex, con
         return;
     }
     const int id = m_nextId++;
-    m_pendingHovers.insert(id, {cellIndex, globalPos});
+    m_pendingHovers.insert(id, {cellIndex, QString(), globalPos});
 
     sendMessage(QJsonObject{
         {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
         {QStringLiteral("id"), id},
         {QStringLiteral("method"), QStringLiteral("textDocument/hover")},
+        {QStringLiteral("params"), QJsonObject{
+            {QStringLiteral("textDocument"), QJsonObject{{QStringLiteral("uri"), m_documentUri}}},
+            {QStringLiteral("position"), QJsonObject{{QStringLiteral("line"), line}, {QStringLiteral("character"), character}}},
+        }},
+    });
+}
+
+void NotebookLspClient::requestHoverById(int line, int character, const QString &cellId, const QPoint &globalPos)
+{
+    if (!m_initialized || !m_docOpened || m_documentUri.isEmpty()) {
+        return;
+    }
+    const int id = m_nextId++;
+    m_pendingHovers.insert(id, {-1, cellId, globalPos});
+
+    sendMessage(QJsonObject{
+        {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+        {QStringLiteral("id"), id},
+        {QStringLiteral("method"), QStringLiteral("textDocument/hover")},
+        {QStringLiteral("params"), QJsonObject{
+            {QStringLiteral("textDocument"), QJsonObject{{QStringLiteral("uri"), m_documentUri}}},
+            {QStringLiteral("position"), QJsonObject{{QStringLiteral("line"), line}, {QStringLiteral("character"), character}}},
+        }},
+    });
+}
+
+void NotebookLspClient::requestSignatureHelpById(int line, int character, const QString &cellId, const QPoint &globalPos)
+{
+    if (!m_initialized || !m_docOpened || m_documentUri.isEmpty()) {
+        return;
+    }
+    const int id = m_nextId++;
+    m_pendingSignatures.insert(id, {cellId, globalPos});
+
+    sendMessage(QJsonObject{
+        {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+        {QStringLiteral("id"), id},
+        {QStringLiteral("method"), QStringLiteral("textDocument/signatureHelp")},
         {QStringLiteral("params"), QJsonObject{
             {QStringLiteral("textDocument"), QJsonObject{{QStringLiteral("uri"), m_documentUri}}},
             {QStringLiteral("position"), QJsonObject{{QStringLiteral("line"), line}, {QStringLiteral("character"), character}}},
@@ -342,21 +442,47 @@ void NotebookLspClient::handleMessage(const QJsonObject &msg)
         } else if (res.isObject()) {
             arr = res.toObject().value(QStringLiteral("items")).toArray();
         }
-        QStringList items;
-        items.reserve(arr.size());
+
+        QStringList plainItems;
+        QList<LspCompletionItem> richItems;
+        QSet<QString> seen;
+        plainItems.reserve(qMin(80, static_cast<int>(arr.size())));
+        richItems.reserve(qMin(80, static_cast<int>(arr.size())));
+
         for (const QJsonValue &v : arr) {
             const QJsonObject item = v.toObject();
-            const QString label = item.value(QStringLiteral("insertText")).toString().isEmpty()
-                ? item.value(QStringLiteral("label")).toString()
-                : item.value(QStringLiteral("insertText")).toString();
-            if (!label.isEmpty() && !items.contains(label)) {
-                items.append(label);
+            const QString label = item.value(QStringLiteral("label")).toString();
+            const QString ins = item.value(QStringLiteral("insertText")).toString();
+            const QString effective = ins.isEmpty() ? label : ins;
+            if (effective.isEmpty() || seen.contains(effective)) {
+                continue;
             }
-            if (items.size() >= 80) {
+            seen.insert(effective);
+            plainItems.append(effective);
+
+            LspCompletionItem ri;
+            ri.label = label.isEmpty() ? effective : label;
+            ri.insertText = effective;
+            ri.detail = item.value(QStringLiteral("detail")).toString();
+            const QJsonValue docVal = item.value(QStringLiteral("documentation"));
+            if (docVal.isString()) {
+                ri.documentation = docVal.toString().trimmed();
+            } else if (docVal.isObject()) {
+                ri.documentation = docVal.toObject().value(QStringLiteral("value")).toString().trimmed();
+            }
+            ri.kind = item.value(QStringLiteral("kind")).toInt(0);
+            richItems.append(ri);
+
+            if (plainItems.size() >= 80) {
                 break;
             }
         }
-        Q_EMIT completionReceived(req.cellIndex, req.expr, items);
+        if (!req.cellId.isEmpty()) {
+            Q_EMIT richCompletionReceivedById(req.cellId, req.expr, richItems);
+        }
+        if (req.cellIndex >= 0) {
+            Q_EMIT completionReceived(req.cellIndex, req.expr, plainItems);
+        }
         return;
     }
 
@@ -381,7 +507,71 @@ void NotebookLspClient::handleMessage(const QJsonObject &msg)
             text = parts.join(QStringLiteral("\n\n"));
         }
         if (!text.trimmed().isEmpty()) {
-            Q_EMIT hoverReceived(req.cellIndex, req.globalPos, text.trimmed());
+            if (!req.cellId.isEmpty()) {
+                Q_EMIT hoverReceivedById(req.cellId, req.globalPos, text.trimmed());
+            }
+            if (req.cellIndex >= 0) {
+                Q_EMIT hoverReceived(req.cellIndex, req.globalPos, text.trimmed());
+            }
+        }
+        return;
+    }
+
+    if (id >= 0 && m_pendingSignatures.contains(id)) {
+        const PendingSignature req = m_pendingSignatures.take(id);
+        const QJsonObject res = msg.value(QStringLiteral("result")).toObject();
+        const QJsonArray sigs = res.value(QStringLiteral("signatures")).toArray();
+        if (!sigs.isEmpty()) {
+            const int activeIdx = qBound(0, res.value(QStringLiteral("activeSignature")).toInt(0), static_cast<int>(sigs.size()) - 1);
+            const QJsonObject sig = sigs.at(activeIdx).toObject();
+            const QString sigLabel = sig.value(QStringLiteral("label")).toString().trimmed();
+            const int activeParam = res.value(QStringLiteral("activeParameter")).toInt(
+                sig.value(QStringLiteral("activeParameter")).toInt(-1));
+            const QJsonArray params = sig.value(QStringLiteral("parameters")).toArray();
+
+            QString md;
+            if (!sigLabel.isEmpty()) {
+                md = QStringLiteral("```python\n%1\n```").arg(sigLabel);
+            }
+            if (activeParam >= 0 && activeParam < params.size()) {
+                const QJsonObject pObj = params.at(activeParam).toObject();
+                const QJsonValue pLabelVal = pObj.value(QStringLiteral("label"));
+                QString pName;
+                if (pLabelVal.isString()) {
+                    pName = pLabelVal.toString();
+                } else if (pLabelVal.isArray()) {
+                    const QJsonArray rng = pLabelVal.toArray();
+                    if (rng.size() == 2) {
+                        const int s = rng.at(0).toInt();
+                        const int e = rng.at(1).toInt();
+                        if (s >= 0 && e > s && e <= sigLabel.size()) {
+                            pName = sigLabel.mid(s, e - s);
+                        }
+                    }
+                }
+                if (!pName.isEmpty()) {
+                    md.append(QStringLiteral("\n\n**Parameter:** `%1`").arg(pName));
+                }
+                const QJsonValue pDocVal = pObj.value(QStringLiteral("documentation"));
+                QString pDoc = pDocVal.isString() ? pDocVal.toString() : pDocVal.toObject().value(QStringLiteral("value")).toString();
+                if (!pDoc.trimmed().isEmpty()) {
+                    md.append(QStringLiteral(" — ") + pDoc.trimmed());
+                }
+            }
+            const QJsonValue docVal = sig.value(QStringLiteral("documentation"));
+            QString docStr;
+            if (docVal.isString()) {
+                docStr = docVal.toString();
+            } else if (docVal.isObject()) {
+                docStr = docVal.toObject().value(QStringLiteral("value")).toString();
+            }
+            if (!docStr.trimmed().isEmpty()) {
+                const QString firstPara = docStr.trimmed().section(QStringLiteral("\n\n"), 0, 0);
+                md.append(QStringLiteral("\n\n") + (firstPara.size() <= 320 ? firstPara : (firstPara.left(317) + QStringLiteral("..."))));
+            }
+            if (!md.trimmed().isEmpty()) {
+                Q_EMIT signatureHelpReceivedById(req.cellId, req.globalPos, md.trimmed());
+            }
         }
         return;
     }
@@ -418,22 +608,26 @@ void NotebookLspClient::shutdown()
 {
     m_pendingCompletions.clear();
     m_pendingHovers.clear();
+    m_pendingSignatures.clear();
     m_initialized = false;
     m_docOpened = false;
+    m_lastSentText.clear();
     if (!m_process) {
         return;
     }
-    if (m_process->state() == QProcess::Running) {
-        sendMessage(QJsonObject{
-            {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
-            {QStringLiteral("id"), m_nextId++},
-            {QStringLiteral("method"), QStringLiteral("shutdown")},
-        });
-        sendMessage(QJsonObject{
-            {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
-            {QStringLiteral("method"), QStringLiteral("exit")},
-        });
-        m_process->closeWriteChannel();
+    if (m_process->state() != QProcess::NotRunning) {
+        if (m_process->state() == QProcess::Running) {
+            sendMessage(QJsonObject{
+                {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+                {QStringLiteral("id"), m_nextId++},
+                {QStringLiteral("method"), QStringLiteral("shutdown")},
+            });
+            sendMessage(QJsonObject{
+                {QStringLiteral("jsonrpc"), QStringLiteral("2.0")},
+                {QStringLiteral("method"), QStringLiteral("exit")},
+            });
+            m_process->closeWriteChannel();
+        }
         if (!m_process->waitForFinished(300)) {
             m_process->kill();
             m_process->waitForFinished(300);

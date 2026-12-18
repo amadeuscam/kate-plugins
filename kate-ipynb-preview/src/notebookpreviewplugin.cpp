@@ -153,9 +153,12 @@ void NotebookPreviewPluginView::onActiveViewChanged(KTextEditor::View *view)
                     return;
                 }
                 updateFloatingButton();
-                if (auto nb = m_notebooks.value(m_activeView->document())) {
-                    const QFont mono = m_activeView->configValue(QStringLiteral("font")).value<QFont>();
-                    nb->applyAppearance(m_activeView->theme(), mono);
+                const QFont mono = m_activeView->configValue(QStringLiteral("font")).value<QFont>();
+                const KSyntaxHighlighting::Theme theme = m_activeView->theme();
+                for (const QPointer<NotebookWidget> &nb : std::as_const(m_notebooks)) {
+                    if (nb) {
+                        nb->applyAppearance(theme, mono);
+                    }
                 }
             });
         }
@@ -207,6 +210,13 @@ void NotebookPreviewPluginView::openVisualNotebook(KTextEditor::Document *doc, K
         if (sourceView) {
             const QFont mono = sourceView->configValue(QStringLiteral("font")).value<QFont>();
             nb->applyAppearance(sourceView->theme(), mono);
+            QPointer<KTextEditor::View> svPtr(sourceView);
+            connect(sourceView, &KTextEditor::View::configChanged, nb, [nb, svPtr]() {
+                if (nb && svPtr) {
+                    const QFont f = svPtr->configValue(QStringLiteral("font")).value<QFont>();
+                    nb->applyAppearance(svPtr->theme(), f);
+                }
+            });
         }
 
         connect(nb, &NotebookWidget::viewJsonRequested, this, [this, doc]() {

@@ -41,10 +41,15 @@ struct RenderPalette {
     QColor borderColor;
     QColor promptInColor;
     QColor promptOutColor;
+    QColor successColor;
+    QColor warningColor;
+    QColor infoColor;
     QColor errorBackground;
     QColor errorForeground;
     QColor stderrBackground;
     QColor stderrForeground;
+    QColor ansiColors[8];
+    QColor ansiBrightColors[8];
     bool isDark = false;
 };
 

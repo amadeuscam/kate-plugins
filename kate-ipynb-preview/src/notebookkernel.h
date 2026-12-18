@@ -4,7 +4,9 @@
 
 #pragma once
 
+#include <QHash>
 #include <QJsonArray>
+#include <QList>
 #include <QObject>
 #include <QProcess>
 #include <QQueue>
@@ -12,6 +14,19 @@
 
 namespace KateNotebook
 {
+
+struct PythonEnvironment {
+    QString label;
+    QString pythonPath;
+    QString source;
+};
+
+struct KernelVariable {
+    QString name;
+    QString typeName;
+    QString sizeOrShape;
+    QString preview;
+};
 
 class NotebookKernel final : public QObject
 {
@@ -22,6 +37,7 @@ public:
     ~NotebookKernel() override;
 
     static QString detectPython(const QString &workingDir);
+    static QList<PythonEnvironment> discoverEnvironments(const QString &workingDir);
 
     void setPythonExecutable(const QString &pythonPath);
     QString pythonExecutable() const { return m_pythonExecutable; }
@@ -34,8 +50,13 @@ public:
 
     void warmUp();
     void enqueueCell(int cellIndex, const QString &code);
+    void enqueueCellById(const QString &cellId, const QString &code);
     void requestCompletions(int cellIndex, const QString &expr, const QString &allCode);
+    void requestCompletionsById(const QString &cellId, const QString &expr, const QString &allCode);
     void requestFormat(int cellIndex, const QString &code);
+    void requestFormatById(const QString &cellId, const QString &code);
+    void requestVariables();
+    void sendInputReply(const QString &value);
     void interrupt();
     void restart();
     void shutdown();
@@ -43,15 +64,35 @@ public:
 Q_SIGNALS:
     void kernelStateChanged(bool running, bool busy, const QString &info);
     void cellStarted(int cellIndex);
+    void cellStartedById(const QString &cellId);
+    void cellOutputUpdated(int cellIndex, const QJsonArray &outputs);
+    void cellOutputUpdatedById(const QString &cellId, const QJsonArray &outputs);
     void cellFinished(int cellIndex, int executionCount, const QJsonArray &outputs, bool hadError);
+    void cellFinishedById(const QString &cellId, int executionCount, const QJsonArray &outputs, bool hadError);
     void completionsReady(int cellIndex, const QString &expr, const QStringList &items);
+    void completionsReadyById(const QString &cellId, const QString &expr, const QStringList &items);
     void formatReady(int cellIndex, const QString &formattedCode);
+    void formatReadyById(const QString &cellId, const QString &formattedCode);
+    void inputRequested(const QString &cellId, const QString &prompt, bool password);
+    void variablesReady(const QList<KernelVariable> &variables);
     void kernelError(const QString &message);
 
 private:
     struct PendingTask {
         int cellIndex = -1;
+        QString cellId;
         QString code;
+    };
+
+    struct PendingCompletion {
+        int cellIndex = -1;
+        QString cellId;
+        QString expr;
+    };
+
+    struct PendingFormat {
+        int cellIndex = -1;
+        QString cellId;
     };
 
     void ensureStarted();
@@ -67,10 +108,11 @@ private:
     PendingTask m_activeTask;
     int m_nextRequestId = 1;
     int m_activeRequestId = -1;
-    int m_activeCompleteCell = -1;
-    QString m_activeCompleteExpr;
+    QHash<int, PendingCompletion> m_pendingCompletions;
+    QHash<int, PendingFormat> m_pendingFormats;
     bool m_ready = false;
     bool m_busy = false;
+    bool m_waitingForInput = false;
     QString m_pythonVersion;
     QString m_backendName;
 };
