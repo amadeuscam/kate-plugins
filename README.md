@@ -1,24 +1,45 @@
 # Kate 6 Plugins & Themes Pack (`kate-plugins`)
 
-> **Native C++ / Qt 6 / KDE Frameworks 6 plugins and themes for the KDE Kate text editor** — including an interactive **Jupyter Notebook (`.ipynb`) editor & Python runner**, **live Markdown renderer**, **inline Git Blame**, **inline LSP diagnostics**, **AI Copilot (`kate-copilot`) with Ghost Text, Chat, and Inline Edit**, and the **Aurora Obsidian / Aurora Daylight / Monokai Pro / Cobalt2** themes, window color schemes, and icons.
+> **Turn KDE Kate into a fast, native IDE — without Electron or QtWebEngine.**
+> A modular collection of **C++ / Qt 6 / KDE Frameworks 6** plugins, themes, window color schemes, and icons: an interactive **Jupyter Notebook (`.ipynb`) editor & Python runner**, **live Markdown preview**, **inline Git Blame**, **inline LSP diagnostics**, **AI Copilot** (Ghost Text, Chat, Agent mode, and Inline Edit), optional **VS Code keybindings**, and the **Aurora Obsidian / Aurora Daylight** visual suite.
+
+Install everything with one command (user-local, no `sudo`), or pick only the components you want with `./install.sh --only <name>`.
 
 Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wayland & X11).
 
 ---
 
+## Screenshots
+
+### Kate Copilot, Inline Git Blame & Aurora Obsidian
+![Kate with Aurora Obsidian theme, Aurora Icons, inline Git Blame, and Kate Copilot chat sidebar](images/kate-copilot-git-blame.png)
+*Kate styled with **Aurora Obsidian** + **Aurora Icons**, showing inline [`kate-git-blame`](#3-inline-git-blame-kate-git-blame) on the active line and the [`kate-copilot`](#5-kate-copilot--ai-ghost-text-chat--inline-edit-kate-copilot) chat panel on the right.*
+
+### Interactive Jupyter Notebook Editor & Runner
+![Jupyter Notebook running inside Kate with ipykernel, LSP integration, execution timings, and inline PNG plot output](images/kate-ipynb-preview.png)
+*Visual [`.ipynb` notebook tab](#1-jupyter-notebook-editor--runner-kate-ipynb-preview) with `ipykernel`, live LSP (`ty`), per-cell execution timers (`✓ 128ms`), inline PNG output, toolbar (`Run All`, `Restart`, `Format`, `Vars`, `Lines`, `HTML`, `{ } JSON`), and zero WebEngine.*
+
+### Inline LSP Diagnostics
+![Inline LSP error diagnostic pill inside Kate using ty on Python code](images/kate-inline-diagnostics.png)
+*[`kate-inline-diagnostics`](#4-inline-lsp-diagnostics-kate-inline-diagnostics) displaying a Python type error inline directly at the end of the line (powered by Kate's native LSP Client).*
+
+---
+
 ## Table of Contents
 
+- [Screenshots](#screenshots)
 - [Overview](#overview)
 - [1. Jupyter Notebook Editor & Runner (`kate-ipynb-preview`)](#1-jupyter-notebook-editor--runner-kate-ipynb-preview)
 - [2. Live Markdown Preview (`kate-markdown-preview`)](#2-live-markdown-preview-kate-markdown-preview)
 - [3. Inline Git Blame (`kate-git-blame`)](#3-inline-git-blame-kate-git-blame)
 - [4. Inline LSP Diagnostics (`kate-inline-diagnostics`)](#4-inline-lsp-diagnostics-kate-inline-diagnostics)
-- [5. Cobalt2 Color Theme (`themes/Cobalt2.theme`)](#5-cobalt2-color-theme-themescobalt2theme)
-- [6. VS Code Keybindings (`kate-vscode-keybindings`)](#6-vs-code-keybindings-kate-vscode-keybindings)
+- [5. Kate Copilot — AI Ghost Text, Chat & Inline Edit (`kate-copilot`)](#5-kate-copilot--ai-ghost-text-chat--inline-edit-kate-copilot)
+- [6. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)](#6-color-themes-window-schemes--aurora-icons-themes-color-schemes-icons)
+- [7. VS Code Keybindings (`kate-vscode-keybindings`)](#7-vs-code-keybindings-kate-vscode-keybindings)
 - [Requirements](#requirements)
 - [Quick Install (Everything)](#quick-install-everything)
-- [Installing Plugins or Theme Separately](#installing-plugins-or-theme-separately)
-- [Enabling Plugins & Theme in Kate](#enabling-plugins--theme-in-kate)
+- [Installing Plugins or Themes Separately](#installing-plugins-or-themes-separately)
+- [Enabling Plugins & Themes in Kate](#enabling-plugins--themes-in-kate)
 - [Troubleshooting](#troubleshooting)
 - [License](#license)
 
@@ -49,9 +70,10 @@ Turns Kate into a fast, native **Jupyter Notebook (`.ipynb`) IDE** without Elect
   - **Real `ipykernel` + `jupyter_client`** automatically used when installed in your active `.venv` / Python environment — full support for IPython `%magics` (`%pwd`, `%timeit`, `%matplotlib`), `!shell` commands, Jedi completion, and rich `_repr_*_` outputs.
   - **Built-in zero-dependency Python runner** (`ast` + `exec`/`eval` + `contextlib`) fallback when `ipykernel` is not installed, keeping persistent variables across cells and capturing `stdout`, `stderr`, tracebacks, and `matplotlib` figures.
   - Auto-detects `.venv` / `venv` next to your notebook, or lets you pick any Python interpreter from the toolbar.
-- **Per-Cell Status & Controls**:
+- **Per-Cell Status, Toolbar & Controls**:
   - Visual run button states: neutral `▶`, running `●`, green **`✓ <duration>`**, red **`✗ <duration>`**, and amber **`• mod`** when edited after execution.
-  - Inline code editing with Kate's `KSyntaxHighlighting` and auto-expanding multi-line height.
+  - Toolbar controls for **+ Code / + Markdown**, **Run All**, **Stop**, **Restart**, **Format**, **Clear Outputs**, line numbers (**Lines**), variable inspector (**Vars**), **search**, interpreter picker, **zoom**, **HTML** export, and **`{ } JSON`** toggle.
+  - Inline code editing with Kate's `KSyntaxHighlighting`, optional LSP integration (e.g., `ty`), and auto-expanding multi-line height.
   - Inline Markdown cells: rendered cleanly by default; **double-click** (or click `✎`) to edit, `Ctrl+Enter` to re-render.
   - Rich outputs: PNG/JPEG/WEBP/GIF/SVG plots, ANSI-colored `stdout`/`stderr` & tracebacks, and VS Code-style borderless **pandas DataFrame HTML tables** with horizontal scrolling.
 - **Live Python Autocomplete**: powered by `ipykernel`/Jedi or `dir()` introspection on live objects in memory (`df.`, `pd.`), Python builtins, keywords, and notebook identifiers (`Ctrl+Space` or automatic).
@@ -70,7 +92,7 @@ Fast, lightweight Markdown renderer built directly on Qt's `md4c` parser (`QText
 
 - **Floating `Preview Markdown` button** inside `.md` / `.markdown` tabs (no permanent icon cluttering Kate's right sidebar when editing non-Markdown files).
 - **Syntax-highlighted fenced code blocks** (`Rust`, `C++`, `Python`, `Bash`, `JSON`, etc.) using your active Kate color theme.
-- **Theme-synchronized**: automatically adapts background, headings, inline code pills, blockquotes, links, and tables to **Cobalt2**, **Tokyo Night**, **Breeze Dark/Light**, or any Kate theme.
+- **Theme-synchronized**: automatically adapts background, headings, inline code pills, blockquotes, links, and tables to **Aurora Obsidian**, **Aurora Daylight**, **Monokai Pro**, **Cobalt2**, **Tokyo Night**, **Breeze Dark/Light**, or any Kate theme.
 - **Bidirectional scroll sync**, **Pin** (keep a Markdown doc open while editing code), **Zoom**, clickable local `.md` links, and **HTML export**.
 
 ---
@@ -92,6 +114,7 @@ Displays compiler and linter diagnostics directly inline at the end of lines usi
 - Prioritizes errors when multiple diagnostics share a line and indicates remaining count.
 - Hover popup card displays full untruncated messages for every diagnostic on that line.
 - Automatically clears stale hints as you type and refreshes when new diagnostics arrive.
+- **Hover- & Ghost-Text-aware**: coordinates cleanly with `kate-git-blame` and `kate-copilot` so inline annotations never overlap or fight over hover cards — when Copilot Ghost Text is shown on a line (including multiline previews), overlapping blame/diagnostic hints are temporarily hidden and restored immediately when dismissed.
 
 ---
 
@@ -99,7 +122,7 @@ Displays compiler and linter diagnostics directly inline at the end of lines usi
 
 Native C++ / KF6 AI assistant plugin with a zero-dependency local Python backend supporting **GitHub Copilot (LSP + CLI)**, **Ollama / llama.cpp**, **OpenAI / compatible**, **Google Gemini**, and **Anthropic Claude**:
 
-- **Ghost Text Inline Completions**: automatic suggestions with floating multiline preview (`Tab` accept all, `Ctrl+→` accept word, `Alt+]`/`Alt+[` cycle candidates, `Esc` dismiss, `Alt+\` trigger).
+- **Ghost Text Inline Completions**: automatic suggestions with floating multiline preview (`Tab` accept all, `Ctrl+→` accept word, `Alt+]`/`Alt+[` cycle candidates, `Esc` dismiss, `Alt+\` trigger), cleanly suppressing overlapping `kate-git-blame` and `kate-inline-diagnostics` hints on covered lines.
 - **Inline Edit (`Ctrl+Alt+I`)**: floating editor panel anchored to your selection or cursor (Wayland & X11 compatible) with quick chips (*Corregir*, *Refactorizar*, *Optimizar*, *Documentar*), live color-coded unified diff preview (`+`/`-`), and single-undo `Ctrl+Enter` apply.
 - **Selection-Aware Chat Panel**: live selection chip with **Pin** support, context badges on every message, `[✓ Revisar y aplicar]` diff approval dialog on code blocks, optional **Agente (editar)** mode for direct workspace edits via Copilot CLI, and editor right-click **Kate Copilot** submenu.
 - **Kate UI Polish**: modern duotone Aurora SVG icons for Kate's sidebars (configurable) and always-visible `+` / vertical split / horizontal split buttons on Kate's Terminal tab bar.
@@ -206,7 +229,7 @@ Builds and runs all unit/integration tests, installs `.so` plugins into `~/.loca
 
 ---
 
-## Installing Plugins or Theme Separately
+## Installing Plugins or Themes Separately
 
 ### Option A — Using `./install.sh --only`
 
@@ -267,15 +290,24 @@ echo "QT_PLUGIN_PATH=$HOME/.local/lib64/plugins:$(qtpaths6 --plugin-dir)" > ~/.c
 systemctl --user set-environment "QT_PLUGIN_PATH=$HOME/.local/lib64/plugins:$(qtpaths6 --plugin-dir)"
 ```
 
-**3. Only the Cobalt2 theme:**
+**3. Only the themes, window color schemes, or icons:**
 ```sh
+# Syntax themes (AuroraObsidian, AuroraDaylight, MonokaiPro, Cobalt2)
 mkdir -p ~/.local/share/org.kde.syntax-highlighting/themes
-cp themes/Cobalt2.theme ~/.local/share/org.kde.syntax-highlighting/themes/
+cp themes/*.theme ~/.local/share/org.kde.syntax-highlighting/themes/
+
+# Window color schemes (AuroraObsidian, AuroraDaylight)
+mkdir -p ~/.local/share/color-schemes
+cp color-schemes/*.colors ~/.local/share/color-schemes/
+
+# Aurora icon packs
+mkdir -p ~/.local/share/icons
+cp -a icons/* ~/.local/share/icons/
 ```
 
 ---
 
-## Enabling Plugins & Theme in Kate
+## Enabling Plugins & Themes in Kate
 
 1. **Restart Kate** completely so it picks up newly installed plugins and `QT_PLUGIN_PATH`.
 2. Go to **Settings → Configure Kate → Plugins** and check:
