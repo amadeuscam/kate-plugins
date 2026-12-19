@@ -360,19 +360,20 @@ private:
         } else if (watched == m_view) {
             if (event->type() == QEvent::Hide || event->type() == QEvent::Resize) {
                 hideCard();
-            } else if (event->type() == QEvent::DynamicPropertyChange
-                       && static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == "_kateCopilotGhostInline") {
-                hideCard();
-                publishInlineNote();
-                if (m_cursorLine >= 0) {
-                    Q_EMIT inlineNotesChanged(m_cursorLine);
-                } else {
-                    Q_EMIT inlineNotesReset();
+            } else if (event->type() == QEvent::DynamicPropertyChange) {
+                const QByteArray prop = static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName();
+                if (prop == "_kateCopilotGhostInline") {
+                    hideCard();
+                    publishInlineNote();
+                    if (m_cursorLine >= 0) {
+                        Q_EMIT inlineNotesChanged(m_cursorLine);
+                    } else {
+                        Q_EMIT inlineNotesReset();
+                    }
+                } else if (prop == "_kateInlineHoverOwner"
+                           && m_view->property("_kateInlineHoverOwner").toString() != QLatin1String("blame")) {
+                    hideCard();
                 }
-            } else if (event->type() == QEvent::DynamicPropertyChange
-                       && static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == "_kateInlineHoverOwner"
-                       && m_view->property("_kateInlineHoverOwner").toString() != QLatin1String("blame")) {
-                hideCard();
             }
         }
         return KTextEditor::InlineNoteProvider::eventFilter(watched, event);

@@ -261,15 +261,15 @@ private:
         } else if (watched == m_view) {
             if (event->type() == QEvent::Hide || event->type() == QEvent::Resize) {
                 hideCard();
-            } else if (event->type() == QEvent::DynamicPropertyChange
-                       && (static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == "_kateLineBlameInline"
-                           || static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == "_kateCopilotGhostInline")) {
-                hideCard();
-                Q_EMIT inlineNotesReset();
-            } else if (event->type() == QEvent::DynamicPropertyChange
-                       && static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == "_kateInlineHoverOwner"
-                       && m_view->property("_kateInlineHoverOwner").toString() != QLatin1String("diagnostics")) {
-                hideCard();
+            } else if (event->type() == QEvent::DynamicPropertyChange) {
+                const QByteArray prop = static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName();
+                if (prop == "_kateLineBlameInline" || prop == "_kateCopilotGhostInline") {
+                    hideCard();
+                    Q_EMIT inlineNotesReset();
+                } else if (prop == "_kateInlineHoverOwner"
+                           && m_view->property("_kateInlineHoverOwner").toString() != QLatin1String("diagnostics")) {
+                    hideCard();
+                }
             }
         }
         return KTextEditor::InlineNoteProvider::eventFilter(watched, event);

@@ -236,7 +236,8 @@ void InlineEditWidget::applyThemeStyle()
 
     if (m_acceptBtn) {
         m_acceptBtn->setStyleSheet(QStringLiteral(
-                                       "QPushButton { background-color: %1; color: #ffffff; border: none; border-radius: 6px; padding: 5px 12px; font-weight: 600; }"
+                                       "QPushButton { background-color: %1; color: #ffffff; border: none; "
+                                       "border-radius: 6px; padding: 5px 12px; font-weight: 600; }"
                                        "QPushButton:hover { background-color: %2; }"
                                        "QPushButton:disabled { opacity: 0.45; }")
                                        .arg(accentBg, accentHover));
@@ -628,7 +629,9 @@ void InlineEditWidget::updateDiffPreview(bool finalResult)
         if (m_hasSelection && candidate == m_originalText) {
             m_diffStatsLabel->setText(QStringLiteral("Sin cambios respecto a la selección original"));
         } else if (m_hasSelection) {
-            m_diffStatsLabel->setText(QStringLiteral("<span style=\"color:%1; font-weight:600;\">+%2</span> / <span style=\"color:%3; font-weight:600;\">-%4</span> líneas")
+            m_diffStatsLabel->setText(QStringLiteral(
+                                          "<span style=\"color:%1; font-weight:600;\">+%2</span> / "
+                                          "<span style=\"color:%3; font-weight:600;\">-%4</span> líneas")
                                           .arg(addColor)
                                           .arg(added)
                                           .arg(remColor)
