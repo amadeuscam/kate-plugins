@@ -303,7 +303,8 @@ public:
 
     QList<int> inlineNotes(int line) const override
     {
-        if (!m_view || line != m_cursorLine || line < 0 || line >= m_lines.size()) {
+        if (!m_view || line != m_cursorLine || line < 0 || line >= m_lines.size()
+            || textForLine(line).isEmpty() || isCoveredByCopilot(line)) {
             return {};
         }
         return {m_view->document()->lineLength(line) + 4};
@@ -326,7 +327,7 @@ public:
     void inlineNoteFocusInEvent(const KTextEditor::InlineNote &note, const QPoint &globalPos) override
     {
         const int index = note.position().line();
-        if (!m_view || index < 0 || index >= m_lines.size()) {
+        if (!m_view || index < 0 || index >= m_lines.size() || isCoveredByCopilot(index)) {
             return;
         }
         if (!m_card) {
@@ -360,6 +361,15 @@ private:
             if (event->type() == QEvent::Hide || event->type() == QEvent::Resize) {
                 hideCard();
             } else if (event->type() == QEvent::DynamicPropertyChange
+                       && static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == "_kateCopilotGhostInline") {
+                hideCard();
+                publishInlineNote();
+                if (m_cursorLine >= 0) {
+                    Q_EMIT inlineNotesChanged(m_cursorLine);
+                } else {
+                    Q_EMIT inlineNotesReset();
+                }
+            } else if (event->type() == QEvent::DynamicPropertyChange
                        && static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == "_kateInlineHoverOwner"
                        && m_view->property("_kateInlineHoverOwner").toString() != QLatin1String("blame")) {
                 hideCard();
@@ -378,6 +388,20 @@ private:
         }
     }
 
+    bool isCoveredByCopilot(int line) const
+    {
+        if (!m_view) {
+            return false;
+        }
+        const auto ghost = m_view->property("_kateCopilotGhostInline").toMap();
+        if (ghost.isEmpty()) {
+            return false;
+        }
+        const int startLine = ghost.value(QStringLiteral("line"), -1).toInt();
+        const int endLine = ghost.value(QStringLiteral("endLine"), startLine).toInt();
+        return line >= startLine && line <= endLine;
+    }
+
     QString textForLine(int index) const
     {
         if (index < 0 || index >= m_lines.size()) {
@@ -391,14 +415,20 @@ private:
         if (!m_view) {
             return;
         }
-        if (m_cursorLine < 0 || m_cursorLine >= m_lines.size()) {
-            m_view->setProperty("_kateLineBlameInline", QVariant());
+        const QString text = textForLine(m_cursorLine);
+        if (m_cursorLine < 0 || m_cursorLine >= m_lines.size() || text.isEmpty() || isCoveredByCopilot(m_cursorLine)) {
+            if (!m_view->property("_kateLineBlameInline").isNull()) {
+                m_view->setProperty("_kateLineBlameInline", QVariant());
+            }
             return;
         }
-        m_view->setProperty("_kateLineBlameInline", QVariantMap{
+        const QVariantMap published{
             {QStringLiteral("line"), m_cursorLine},
-            {QStringLiteral("text"), textForLine(m_cursorLine)},
-        });
+            {QStringLiteral("text"), text},
+        };
+        if (m_view->property("_kateLineBlameInline").toMap() != published) {
+            m_view->setProperty("_kateLineBlameInline", published);
+        }
     }
 
     void cancelProcess()

@@ -25,6 +25,7 @@ public:
     void setSuggestion(KTextEditor::View *view, const KTextEditor::Cursor &pos, const QString &suggestion);
     void setSuggestions(KTextEditor::View *view, const KTextEditor::Cursor &pos, const QStringList &candidates);
     void clear();
+    void onViewScrolled(KTextEditor::View *view);
 
     bool nextSuggestion();
     bool previousSuggestion();
@@ -55,8 +56,11 @@ private:
     void updateDisplayStrings();
     void updateMultilinePopup();
     void hideMultilinePopup();
+    void publishGhostState();
+    void clearGhostState(KTextEditor::View *view);
 
     QPointer<KTextEditor::View> m_view;
+    QPointer<KTextEditor::View> m_publishedView;
     KTextEditor::Cursor m_pos = KTextEditor::Cursor::invalid();
     QStringList m_candidates;
     int m_candidateIndex = 0;
@@ -66,6 +70,7 @@ private:
     QString m_badgeText;
     QString m_extraLinesPreview;
     int m_extraLines = 0;
+    int m_popupLineCount = 0;
     bool m_accepting = false;
 
     QPointer<QLabel> m_popup;

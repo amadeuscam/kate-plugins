@@ -91,6 +91,7 @@ private Q_SLOTS:
 #ifndef BLAME_PLUGIN_PATH
         QSKIP("Git Blame plugin build not available");
 #else
+        QStandardPaths::setTestModeEnabled(true);
         QFETCH(bool, blameFirst);
         QFETCH(bool, proportionalFont);
         QTemporaryDir dir;
@@ -209,6 +210,39 @@ private Q_SLOTS:
         QTRY_COMPARE(notes->inlineNotes(0).first(), doc->lineLength(0) + 2);
         QVERIFY(view->setCursorPosition(KTextEditor::Cursor(0, 0)));
         QTRY_COMPARE(notes->inlineNotes(0).first(), diagnosticColumn);
+
+        // Copilot ghost text (single-line and multiline) must cleanly suppress both blame and diagnostics
+        // on the covered lines, close hover cards, and restore exact non-overlapping positions afterward.
+        addDiagnostic(fileItem, 1, DiagnosticSeverity::Warning, QStringLiteral("Aviso en linea 1"));
+        QTRY_COMPARE_WITH_TIMEOUT(notes->inlineNotes(1).size(), 1, 2000);
+        view->setProperty("_kateInlineHoverOwner", QStringLiteral("copilot"));
+        view->setProperty("_kateCopilotGhostInline", QVariantMap{
+            {QStringLiteral("line"), 0},
+            {QStringLiteral("column"), doc->lineLength(0)},
+            {QStringLiteral("endLine"), 0},
+        });
+        QVERIFY(blameNotes->inlineNotes(0).isEmpty());
+        QVERIFY(view->property("_kateLineBlameInline").isNull());
+        QVERIFY(notes->inlineNotes(0).isEmpty());
+        QCOMPARE(notes->inlineNotes(1).size(), 1);
+        QVERIFY(!blameCard->isVisible());
+
+        // Multiline ghost preview covering lines 0..1 hides diagnostics on line 1 too.
+        view->setProperty("_kateCopilotGhostInline", QVariantMap{
+            {QStringLiteral("line"), 0},
+            {QStringLiteral("column"), doc->lineLength(0)},
+            {QStringLiteral("endLine"), 1},
+        });
+        QVERIFY(notes->inlineNotes(0).isEmpty());
+        QVERIFY(notes->inlineNotes(1).isEmpty());
+
+        // Clearing Copilot ghost text restores blame + non-overlapping diagnostics immediately.
+        view->setProperty("_kateCopilotGhostInline", QVariant());
+        QCOMPARE(blameNotes->inlineNotes(0).size(), 1);
+        QCOMPARE(view->property("_kateLineBlameInline").toMap().value(QStringLiteral("line")).toInt(), 0);
+        QCOMPARE(notes->inlineNotes(0).first(), diagnosticColumn);
+        QCOMPARE(notes->inlineNotes(1).size(), 1);
+
         delete blameViewPlugin;
         QCOMPARE(notes->inlineNotes(0).first(), doc->lineLength(0) + 2);
         delete diagnosticsViewPlugin;

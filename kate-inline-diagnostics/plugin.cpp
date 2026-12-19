@@ -14,6 +14,7 @@
 #include <QDynamicPropertyChangeEvent>
 #include <QEvent>
 #include <QFontMetrics>
+#include <QFontMetricsF>
 #include <QFrame>
 #include <QLabel>
 #include <QLoggingCategory>
@@ -25,6 +26,7 @@
 #include <QTreeView>
 #include <QVBoxLayout>
 
+#include <cmath>
 #include <utility>
 
 Q_LOGGING_CATEGORY(inlineDiagnosticsLog, "kate.inline.diagnostics", QtInfoMsg)
@@ -171,16 +173,20 @@ public:
 
     QList<int> inlineNotes(int line) const override
     {
-        if (!m_view || !m_diagnostics.contains(line)) {
+        if (!m_view || !m_diagnostics.contains(line) || isCoveredByCopilot(line)) {
             return {};
         }
         const auto blame = m_view->property("_kateLineBlameInline").toMap();
         if (!blame.isEmpty() && blame.value(QStringLiteral("line")).toInt() == line) {
             // Separate providers' virtual columns do not reserve space for each other in Kate.
-            const QFontMetrics metrics(m_view->configValue(QStringLiteral("font")).value<QFont>());
-            const int spaceWidth = qMax(1, metrics.horizontalAdvance(QLatin1Char(' ')));
-            const int blameWidth = metrics.horizontalAdvance(blame.value(QStringLiteral("text")).toString()) + 8;
-            return {m_view->document()->lineLength(line) + 4 + (blameWidth + spaceWidth - 1) / spaceWidth + 2};
+            const QFont font = m_view->configValue(QStringLiteral("font")).value<QFont>();
+            const QFontMetrics metrics(font);
+            const QFontMetricsF metricsF(font);
+            const qreal spaceWidth = qMax<qreal>(1.0, metricsF.horizontalAdvance(QLatin1Char(' ')));
+            const QString blameText = blame.value(QStringLiteral("text")).toString();
+            const qreal blameWidth = qMax<qreal>(metrics.horizontalAdvance(blameText), metricsF.horizontalAdvance(blameText)) + 8.0;
+            const int blameCols = static_cast<int>(std::ceil(blameWidth / spaceWidth));
+            return {m_view->document()->lineLength(line) + 4 + blameCols + 2};
         }
         return {m_view->document()->lineLength(line) + 2};
     }
@@ -222,7 +228,7 @@ public:
     void inlineNoteFocusInEvent(const KTextEditor::InlineNote &note, const QPoint &globalPos) override
     {
         const auto it = m_diagnostics.constFind(note.position().line());
-        if (!m_view || it == m_diagnostics.cend()) {
+        if (!m_view || it == m_diagnostics.cend() || isCoveredByCopilot(note.position().line())) {
             return;
         }
         if (!m_card) {
@@ -256,7 +262,8 @@ private:
             if (event->type() == QEvent::Hide || event->type() == QEvent::Resize) {
                 hideCard();
             } else if (event->type() == QEvent::DynamicPropertyChange
-                       && static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == "_kateLineBlameInline") {
+                       && (static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == "_kateLineBlameInline"
+                           || static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == "_kateCopilotGhostInline")) {
                 hideCard();
                 Q_EMIT inlineNotesReset();
             } else if (event->type() == QEvent::DynamicPropertyChange
@@ -266,6 +273,20 @@ private:
             }
         }
         return KTextEditor::InlineNoteProvider::eventFilter(watched, event);
+    }
+
+    bool isCoveredByCopilot(int line) const
+    {
+        if (!m_view) {
+            return false;
+        }
+        const auto ghost = m_view->property("_kateCopilotGhostInline").toMap();
+        if (ghost.isEmpty()) {
+            return false;
+        }
+        const int startLine = ghost.value(QStringLiteral("line"), -1).toInt();
+        const int endLine = ghost.value(QStringLiteral("endLine"), startLine).toInt();
+        return line >= startLine && line <= endLine;
     }
 
     void hideCard()

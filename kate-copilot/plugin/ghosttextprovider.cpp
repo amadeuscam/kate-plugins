@@ -8,6 +8,7 @@
 #include <QPainter>
 #include <QPalette>
 #include <QRegularExpression>
+#include <QVariantMap>
 #include <cmath>
 
 GhostTextProvider::GhostTextProvider(QObject *parent)
@@ -18,6 +19,7 @@ GhostTextProvider::GhostTextProvider(QObject *parent)
 
 GhostTextProvider::~GhostTextProvider()
 {
+    clearGhostState(m_publishedView.data());
     hideMultilinePopup();
     if (m_popup) {
         m_popup->deleteLater();
@@ -47,6 +49,10 @@ void GhostTextProvider::setSuggestions(KTextEditor::View *view, const KTextEdito
     }
 
     const int oldLine = m_pos.isValid() ? m_pos.line() : -1;
+    KTextEditor::View *oldView = m_publishedView.data();
+    if (oldView && oldView != view) {
+        clearGhostState(oldView);
+    }
     m_view = view;
     m_pos = pos;
     m_candidates = clean;
@@ -68,6 +74,7 @@ void GhostTextProvider::applyCurrentCandidate()
     m_suggestion = m_candidates.at(m_candidateIndex);
     updateDisplayStrings();
     updateMultilinePopup();
+    publishGhostState();
 }
 
 bool GhostTextProvider::nextSuggestion()
@@ -96,7 +103,11 @@ bool GhostTextProvider::previousSuggestion()
 void GhostTextProvider::clear()
 {
     hideMultilinePopup();
+    KTextEditor::View *prevView = m_publishedView.data();
     if (!hasSuggestion() && m_candidates.isEmpty()) {
+        if (prevView) {
+            clearGhostState(prevView);
+        }
         return;
     }
     const int oldLine = m_pos.isValid() ? m_pos.line() : -1;
@@ -109,11 +120,22 @@ void GhostTextProvider::clear()
     m_badgeText.clear();
     m_extraLinesPreview.clear();
     m_extraLines = 0;
+    m_popupLineCount = 0;
+    clearGhostState(prevView);
     if (oldLine >= 0) {
         Q_EMIT inlineNotesChanged(oldLine);
     } else {
         Q_EMIT inlineNotesReset();
     }
+}
+
+void GhostTextProvider::onViewScrolled(KTextEditor::View *view)
+{
+    if (!hasSuggestion() || m_view.data() != view) {
+        return;
+    }
+    updateMultilinePopup();
+    publishGhostState();
 }
 
 bool GhostTextProvider::hasSuggestionAt(KTextEditor::View *view, const KTextEditor::Cursor &pos) const
@@ -161,8 +183,10 @@ void GhostTextProvider::updateDisplayStrings()
             joined.append(QStringLiteral("\n… (+%1 líneas más)").arg(m_extraLines - kMaxPreviewLines));
         }
         m_extraLinesPreview = joined;
+        m_popupLineCount = static_cast<int>(tail.size()) + (truncated ? 1 : 0);
     } else {
         m_extraLinesPreview.clear();
+        m_popupLineCount = 0;
     }
 }
 
@@ -220,6 +244,37 @@ void GhostTextProvider::hideMultilinePopup()
 {
     if (m_popup) {
         m_popup->hide();
+    }
+}
+
+void GhostTextProvider::publishGhostState()
+{
+    if (!hasSuggestion() || !m_view) {
+        clearGhostState(m_publishedView.data());
+        return;
+    }
+    const int coveredExtra = (m_popup && m_popup->isVisible()) ? m_popupLineCount : 0;
+    const QVariantMap state{
+        {QStringLiteral("line"), m_pos.line()},
+        {QStringLiteral("column"), m_pos.column()},
+        {QStringLiteral("endLine"), m_pos.line() + coveredExtra},
+    };
+    m_publishedView = m_view;
+    if (m_view->property("_kateInlineHoverOwner").toString() != QLatin1String("copilot")) {
+        m_view->setProperty("_kateInlineHoverOwner", QStringLiteral("copilot"));
+    }
+    if (m_view->property("_kateCopilotGhostInline").toMap() != state) {
+        m_view->setProperty("_kateCopilotGhostInline", state);
+    }
+}
+
+void GhostTextProvider::clearGhostState(KTextEditor::View *view)
+{
+    if (view && !view->property("_kateCopilotGhostInline").isNull()) {
+        view->setProperty("_kateCopilotGhostInline", QVariant());
+    }
+    if (m_publishedView.data() == view) {
+        m_publishedView = nullptr;
     }
 }
 

@@ -269,6 +269,7 @@ void InlineEditWidget::openForView(KTextEditor::View *view, const QString &works
 
     setParent(view);
     view->installEventFilter(this);
+    view->setProperty("_kateInlineHoverOwner", QStringLiteral("copilot"));
     m_viewDestroyedConn = connect(view, &QObject::destroyed, this, [this]() {
         m_movingRange = nullptr;
         m_view = nullptr;

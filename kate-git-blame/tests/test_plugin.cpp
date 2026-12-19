@@ -145,6 +145,19 @@ private Q_SLOTS:
         QVERIFY(awayTarget);
         QTest::mouseMove(awayTarget, awayTarget->mapFrom(view, away));
         QTRY_VERIFY_WITH_TIMEOUT(!card->isVisible(), 1500);
+
+        // Copilot ghost text on the cursor line must suppress blame and clear its published state.
+        view->setProperty("_kateCopilotGhostInline", QVariantMap{
+            {QStringLiteral("line"), 1},
+            {QStringLiteral("column"), doc->lineLength(1)},
+            {QStringLiteral("endLine"), 1},
+        });
+        QVERIFY(provider->inlineNotes(1).isEmpty());
+        QVERIFY(view->property("_kateLineBlameInline").isNull());
+        view->setProperty("_kateCopilotGhostInline", QVariant());
+        QCOMPARE(provider->inlineNotes(1).size(), 1);
+        QCOMPARE(view->property("_kateLineBlameInline").toMap().value(QStringLiteral("line")).toInt(), 1);
+
         QVERIFY(doc->insertText(KTextEditor::Cursor(1, 0), QStringLiteral("nueva\n")));
         QVERIFY(provider->inlineNotes(0).isEmpty());
         QVERIFY(view->setCursorPosition(KTextEditor::Cursor(2, 0)));

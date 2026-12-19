@@ -513,6 +513,12 @@ void KateCopilotView::attachToView(KTextEditor::View *view)
         }
     });
 
+    connect(view, &KTextEditor::View::displayRangeChanged, this, [this](KTextEditor::View *v) {
+        if (m_ghostProvider) {
+            m_ghostProvider->onViewScrolled(v);
+        }
+    });
+
     connect(view, &KTextEditor::View::contextMenuAboutToShow, this, &KateCopilotView::onContextMenuAboutToShow);
 
     if (KTextEditor::Document *doc = view->document()) {
