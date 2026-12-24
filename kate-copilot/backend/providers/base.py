@@ -532,6 +532,10 @@ class BaseProvider(ABC):
         single = self.complete_fim(req)
         return [single] if single else []
 
+    def complete_fim_items(self, req: CompletionRequest) -> list[dict[str, Any]]:
+        """Return inline completion items with optional LSP replacement ranges."""
+        return [{"text": text} for text in self.complete_fim_multi(req) if text]
+
     @abstractmethod
     def stream_chat(self, req: ChatRequest) -> Iterator[str]:
         """Yield incremental text chunks for a chat completion."""

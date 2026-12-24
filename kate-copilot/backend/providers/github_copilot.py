@@ -245,29 +245,114 @@ def find_copilot_cli_binary() -> str | None:
     return shutil.which("copilot")
 
 
-def normalize_inline_item(item: dict[str, Any], full_text: str, cursor_line: int, cursor_col: int) -> str:
-    """Convert an LSP InlineCompletionItem {insertText, range} into ghost text starting at cursor."""
+def _utf16_col_to_py_col(line_text: str, utf16_col: int) -> int:
+    """Convert an LSP UTF-16 code-unit offset on a single line into a Python str index."""
+    if utf16_col <= 0:
+        return 0
+    units = 0
+    for idx, ch in enumerate(line_text):
+        units += 2 if ord(ch) > 0xFFFF else 1
+        if units > utf16_col:
+            return idx
+        if units == utf16_col:
+            return idx + 1
+    return len(line_text)
+
+
+def _range_slice(lines: list[str], s_line: int, s_col: int, e_line: int, e_col: int) -> str:
+    """Extract text covered by [s_line:s_col .. e_line:e_col] from splitlines."""
+    if s_line > e_line or (s_line == e_line and s_col >= e_col):
+        return ""
+    if s_line == e_line:
+        return lines[s_line][s_col:e_col]
+    parts = [lines[s_line][s_col:]]
+    for ln in range(s_line + 1, e_line):
+        parts.append(lines[ln])
+    parts.append(lines[e_line][:e_col])
+    return "\n".join(parts)
+
+
+def normalize_inline_completion_item(
+    item: dict[str, Any], full_text: str, cursor_line: int, cursor_col: int
+) -> dict[str, Any] | None:
+    """Convert an LSP InlineCompletionItem {insertText, range} into a normalized replacement item.
+
+    Preserves the LSP replacement range (including `range.end` past the cursor) so accepting
+    a completion overwrites existing trailing characters (e.g. `:`, `)`, `"`) instead of
+    duplicating them.
+    """
     insert_text = str(item.get("insertText") or "").replace("\r\n", "\n")
     if not insert_text:
-        return ""
+        return None
+
+    lines = full_text.split("\n")
+    if not lines:
+        lines = [""]
+    cur_line = max(0, min(cursor_line, len(lines) - 1))
+    cur_line_text = lines[cur_line]
+    cur_col = max(0, min(cursor_col, len(cur_line_text)))
+
+    rs_line, rs_col = cur_line, cur_col
+    re_line, re_col = cur_line, cur_col
 
     rng = item.get("range")
     if isinstance(rng, dict):
         start = rng.get("start") or {}
-        s_line = int(start.get("line", cursor_line))
-        s_char = int(start.get("character", cursor_col))
-        if s_line == cursor_line and 0 <= s_char <= cursor_col:
-            lines = full_text.split("\n")
-            if 0 <= cursor_line < len(lines):
-                line_text = lines[cursor_line]
-                prefix_slice = line_text[s_char:cursor_col]
-                if prefix_slice and insert_text.startswith(prefix_slice):
-                    insert_text = insert_text[len(prefix_slice):]
-                elif s_char < cursor_col and len(insert_text) > (cursor_col - s_char):
-                    # If only leading whitespace differs, strip up to cursor_col.
-                    if line_text[s_char:cursor_col].strip() == insert_text[: cursor_col - s_char].strip():
-                        insert_text = insert_text[cursor_col - s_char:]
-    return insert_text
+        end = rng.get("end") or {}
+        raw_s_line = max(0, min(int(start.get("line", cur_line)), len(lines) - 1))
+        raw_s_col = _utf16_col_to_py_col(lines[raw_s_line], int(start.get("character", cur_col)))
+        raw_e_line = max(raw_s_line, min(int(end.get("line", raw_s_line)), len(lines) - 1))
+        raw_e_col = _utf16_col_to_py_col(lines[raw_e_line], int(end.get("character", raw_s_col)))
+        if raw_e_line == raw_s_line and raw_e_col < raw_s_col:
+            raw_e_col = raw_s_col
+
+        rs_line, rs_col = raw_s_line, raw_s_col
+        re_line, re_col = raw_e_line, raw_e_col
+
+        if rs_line == cur_line and rs_col <= cur_col:
+            prefix_slice = cur_line_text[rs_col:cur_col]
+            if prefix_slice and insert_text.startswith(prefix_slice):
+                insert_text = insert_text[len(prefix_slice):]
+                rs_col = cur_col
+            elif rs_col < cur_col and len(insert_text) > (cur_col - rs_col):
+                # If only leading whitespace differs, strip up to cursor_col.
+                if prefix_slice.strip() == insert_text[: cur_col - rs_col].strip():
+                    insert_text = insert_text[cur_col - rs_col:]
+                    rs_col = cur_col
+                else:
+                    # Trim whatever exact leading characters match to minimize replace range.
+                    common = 0
+                    limit = min(len(prefix_slice), len(insert_text))
+                    while common < limit and prefix_slice[common] == insert_text[common]:
+                        common += 1
+                    if common > 0:
+                        insert_text = insert_text[common:]
+                        rs_col += common
+
+        # Ensure end is never before start.
+        if (re_line, re_col) < (rs_line, rs_col):
+            re_line, re_col = rs_line, rs_col
+
+    if not insert_text:
+        return None
+
+    # Drop no-op suggestions whose text equals what is already in the replace range.
+    if (re_line, re_col) > (rs_line, rs_col):
+        existing = _range_slice(lines, rs_line, rs_col, re_line, re_col)
+        if insert_text == existing:
+            return None
+
+    return {
+        "text": insert_text,
+        "replace_start": {"line": rs_line, "character": rs_col},
+        "replace_end": {"line": re_line, "character": re_col},
+    }
+
+
+def normalize_inline_item(item: dict[str, Any], full_text: str, cursor_line: int, cursor_col: int) -> str:
+    """Convert an LSP InlineCompletionItem {insertText, range} into ghost text starting at cursor."""
+    norm = normalize_inline_completion_item(item, full_text, cursor_line, cursor_col)
+    return norm["text"] if norm else ""
 
 
 class CopilotLspBridge:
@@ -638,7 +723,7 @@ class CopilotLspBridge:
         res = self._send_request("signOut", {}, timeout=10.0) or {}
         return {"status": str(res.get("status") or "NotSignedIn")}
 
-    def inline_completions(self, req: CompletionRequest, custom_path: str = "") -> list[str]:
+    def inline_completion_items(self, req: CompletionRequest, custom_path: str = "") -> list[dict[str, Any]]:
         self.ensure_started(custom_path)
 
         if req.workspace_dir:
@@ -679,16 +764,24 @@ class CopilotLspBridge:
         elif isinstance(res, list):
             items = res
 
-        results: list[str] = []
-        seen: set[str] = set()
+        results: list[dict[str, Any]] = []
+        seen: set[tuple[str, int, int, int, int]] = set()
         for item in items:
             if not isinstance(item, dict):
                 continue
-            text = normalize_inline_item(item, full_text, req.cursor_line, req.cursor_col)
-            if text and text not in seen:
-                seen.add(text)
-                results.append(text)
+            norm = normalize_inline_completion_item(item, full_text, req.cursor_line, req.cursor_col)
+            if not norm:
+                continue
+            rs = norm["replace_start"]
+            re_ = norm["replace_end"]
+            key = (norm["text"], rs["line"], rs["character"], re_["line"], re_["character"])
+            if key not in seen:
+                seen.add(key)
+                results.append(norm)
         return results
+
+    def inline_completions(self, req: CompletionRequest, custom_path: str = "") -> list[str]:
+        return [item["text"] for item in self.inline_completion_items(req, custom_path=custom_path)]
 
 
 _LSP_BRIDGE = CopilotLspBridge()
@@ -709,6 +802,9 @@ class GitHubCopilotProvider(BaseProvider):
 
     def complete_fim_multi(self, req: CompletionRequest) -> list[str]:
         return _LSP_BRIDGE.inline_completions(req, custom_path=self.base_url)
+
+    def complete_fim_items(self, req: CompletionRequest) -> list[dict[str, Any]]:
+        return _LSP_BRIDGE.inline_completion_items(req, custom_path=self.base_url)
 
     def stream_chat(self, req: ChatRequest) -> Iterator[str]:
         cli = find_copilot_cli_binary()

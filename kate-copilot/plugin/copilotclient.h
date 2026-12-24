@@ -29,6 +29,19 @@ struct CompletionPayload {
     QJsonArray extraFiles;
 };
 
+struct CompletionItem {
+    QString text;
+    int replaceStartLine = -1;
+    int replaceStartCol = -1;
+    int replaceEndLine = -1;
+    int replaceEndCol = -1;
+
+    bool hasReplaceRange() const
+    {
+        return replaceStartLine >= 0 && replaceStartCol >= 0 && replaceEndLine >= 0 && replaceEndCol >= 0;
+    }
+};
+
 struct InlineEditPayload {
     QString instruction;
     QString selectedText;
@@ -80,6 +93,7 @@ public:
 Q_SIGNALS:
     void backendStatusChanged(bool online, const QString &message);
     void completionsReady(int requestId, const QStringList &completions);
+    void completionItemsReady(int requestId, const QList<CompletionItem> &items);
     void completionError(int requestId, const QString &error);
     void chatDelta(const QString &text);
     void chatFinished();

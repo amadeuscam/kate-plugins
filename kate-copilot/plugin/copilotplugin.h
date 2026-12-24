@@ -1,9 +1,11 @@
 #pragma once
 
 #include "copilotconfig.h"
+#include "copilotclient.h"
 
 #include <KTextEditor/Cursor>
 #include <KTextEditor/Plugin>
+#include <KTextEditor/Range>
 #include <KXMLGUIClient>
 #include <QColor>
 #include <QJsonObject>
@@ -11,11 +13,14 @@
 #include <QSet>
 #include <QTimer>
 
+class QAbstractItemModel;
 class QAction;
 class QEvent;
 class QMenu;
 class QTabWidget;
 class QToolButton;
+class QTreeView;
+class QUrl;
 
 class ChatWidget;
 class CopilotClient;
@@ -73,6 +78,7 @@ private Q_SLOTS:
     void showStatusMenu();
     void onDebounceTimeout();
     void onCompletionsReady(int requestId, const QStringList &completions);
+    void onCompletionItemsReady(int requestId, const QList<CompletionItem> &items);
     void onCompletionError(int requestId, const QString &error);
     void triggerCompletionNow();
     void acceptCompletionAction();
@@ -82,12 +88,26 @@ private Q_SLOTS:
     void askCopilotAboutSelection();
     void openChatPanel();
     void openInlineEdit();
+    void fixCurrentDiagnosticWithAI();
     void onContextMenuAboutToShow(KTextEditor::View *view, QMenu *menu);
 
 private:
+    struct DiagnosticEntry {
+        int line = -1;
+        KTextEditor::Range range = KTextEditor::Range::invalid();
+        int severity = 0;
+        QString message;
+    };
+
     void attachToView(KTextEditor::View *view);
     void detachFromView(KTextEditor::View *view);
     void setupStatusBarWidget();
+    void setupDiagnosticsFixHook();
+    void enhanceDiagnosticsFixMenu(QMenu *menu);
+    QList<DiagnosticEntry> readDiagnosticsForDocument(const QUrl &url) const;
+    DiagnosticEntry findDiagnosticForAction(KTextEditor::View *view, bool preferHintOrTree = true) const;
+    void fixDiagnosticWithAI(KTextEditor::View *view, const DiagnosticEntry &diag);
+    void explainDiagnosticInChat(KTextEditor::View *view, const DiagnosticEntry &diag);
     void applyModernSidebarIcons();
     void enhanceTerminalPanel();
     void updateStatusBarDisplay(bool busy = false);
@@ -114,6 +134,10 @@ private:
     QString m_lastStatusStyle;
     QPointer<QTabWidget> m_terminalTabs;
     bool m_terminalTriggersHooked = false;
+    QPointer<QObject> m_diagnosticsView;
+    QPointer<QTreeView> m_diagnosticsTree;
+    QPointer<QAbstractItemModel> m_diagnosticsModel;
+    QPointer<QObject> m_diagMenuFilter;
     QJsonObject m_lastUsage;
     bool m_backendOnline = false;
 

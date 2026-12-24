@@ -16,7 +16,7 @@
 
 namespace
 {
-constexpr auto kExpectedBackendVersion = "0.3.1";
+constexpr auto kExpectedBackendVersion = "0.3.2";
 }
 
 CopilotClient::CopilotClient(QObject *parent)
@@ -86,10 +86,14 @@ void CopilotClient::checkHealthAndAutoStart()
             const QJsonObject obj = QJsonDocument::fromJson(body).object();
             const QString ver = obj.value(QStringLiteral("version")).toString();
             const qint64 remotePid = static_cast<qint64>(obj.value(QStringLiteral("pid")).toInteger(0));
-            if (m_config.autoStart && ver != QLatin1String(kExpectedBackendVersion) && remotePid > 0 && m_startRetries < 6) {
-                // Outdated/orphaned backend from a previous version is still occupying the port: restart it.
+            const qint64 remoteParentPid = static_cast<qint64>(obj.value(QStringLiteral("parent_pid")).toInteger(0));
+            const bool parentDead = remoteParentPid > 0
+                && remoteParentPid != QCoreApplication::applicationPid()
+                && ::kill(static_cast<pid_t>(remoteParentPid), 0) != 0;
+            if (m_config.autoStart && (ver != QLatin1String(kExpectedBackendVersion) || parentDead) && remotePid > 0 && m_startRetries < 6) {
+                // Outdated or dying backend from a previous Kate instance is still occupying the port: restart it.
                 m_online = false;
-                Q_EMIT backendStatusChanged(false, QStringLiteral("Actualizando backend local (%1 → %2)...").arg(ver, QLatin1String(kExpectedBackendVersion)));
+                Q_EMIT backendStatusChanged(false, QStringLiteral("Reiniciando backend local..."));
                 ::kill(static_cast<pid_t>(remotePid), SIGTERM);
                 scheduleHealthRetry();
                 return;
@@ -204,20 +208,55 @@ int CopilotClient::requestCompletion(const CompletionPayload &comp)
         }
         m_online = true;
         QStringList items;
-        const QJsonArray arr = obj.value(QStringLiteral("completions")).toArray();
-        for (const QJsonValue &val : arr) {
-            const QString s = val.toString();
-            if (!s.isEmpty()) {
-                items.append(s);
+        QList<CompletionItem> richItems;
+        const QJsonArray richArr = obj.value(QStringLiteral("completion_items")).toArray();
+        for (const QJsonValue &val : richArr) {
+            if (!val.isObject()) {
+                continue;
+            }
+            const QJsonObject itemObj = val.toObject();
+            const QString s = itemObj.value(QStringLiteral("text")).toString();
+            if (s.isEmpty()) {
+                continue;
+            }
+            CompletionItem ci;
+            ci.text = s;
+            const QJsonValue rsVal = itemObj.value(QStringLiteral("replace_start"));
+            const QJsonValue reVal = itemObj.value(QStringLiteral("replace_end"));
+            if (rsVal.isObject() && reVal.isObject()) {
+                const QJsonObject rs = rsVal.toObject();
+                const QJsonObject re = reVal.toObject();
+                ci.replaceStartLine = rs.value(QStringLiteral("line")).toInt(-1);
+                ci.replaceStartCol = rs.value(QStringLiteral("character")).toInt(-1);
+                ci.replaceEndLine = re.value(QStringLiteral("line")).toInt(-1);
+                ci.replaceEndCol = re.value(QStringLiteral("character")).toInt(-1);
+            }
+            items.append(s);
+            richItems.append(ci);
+        }
+        if (items.isEmpty()) {
+            const QJsonArray arr = obj.value(QStringLiteral("completions")).toArray();
+            for (const QJsonValue &val : arr) {
+                const QString s = val.toString();
+                if (!s.isEmpty()) {
+                    items.append(s);
+                    CompletionItem ci;
+                    ci.text = s;
+                    richItems.append(ci);
+                }
             }
         }
         if (items.isEmpty()) {
             const QString single = obj.value(QStringLiteral("completion")).toString();
             if (!single.isEmpty()) {
                 items.append(single);
+                CompletionItem ci;
+                ci.text = single;
+                richItems.append(ci);
             }
         }
         Q_EMIT completionsReady(reqId, items);
+        Q_EMIT completionItemsReady(reqId, richItems);
     });
 
     return reqId;
@@ -284,6 +323,10 @@ void CopilotClient::startChatStream(const QJsonArray &messages, const QJsonObjec
             return;
         }
         if (netErr != QNetworkReply::NoError) {
+            if (netErr == QNetworkReply::ConnectionRefusedError && m_config.autoStart) {
+                m_online = false;
+                checkHealthAndAutoStart();
+            }
             QString msg = errStr;
             const QJsonDocument doc = QJsonDocument::fromJson(m_sseBuffer);
             if (doc.isObject() && doc.object().contains(QStringLiteral("error"))) {
@@ -403,6 +446,10 @@ void CopilotClient::startInlineEditStream(const InlineEditPayload &edit)
             return;
         }
         if (netErr != QNetworkReply::NoError) {
+            if (netErr == QNetworkReply::ConnectionRefusedError && m_config.autoStart) {
+                m_online = false;
+                checkHealthAndAutoStart();
+            }
             QString msg = errStr;
             const QJsonDocument doc = QJsonDocument::fromJson(m_editSseBuffer);
             if (doc.isObject() && doc.object().contains(QStringLiteral("error"))) {
@@ -474,8 +521,13 @@ void CopilotClient::fetchModels(const QString &provider)
     req.setTransferTimeout(10000);
     QNetworkReply *reply = m_nam.get(req);
     connect(reply, &QNetworkReply::finished, this, [this, reply, provider]() {
+        const auto netErr = reply->error();
         const QByteArray body = reply->readAll();
         reply->deleteLater();
+        if (netErr == QNetworkReply::ConnectionRefusedError && m_config.autoStart) {
+            m_online = false;
+            checkHealthAndAutoStart();
+        }
         QStringList models;
         const QJsonDocument doc = QJsonDocument::fromJson(body);
         const QJsonArray arr = doc.object().value(QStringLiteral("models")).toArray();

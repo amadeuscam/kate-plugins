@@ -26,21 +26,90 @@ GhostTextProvider::~GhostTextProvider()
     }
 }
 
+namespace
+{
+KTextEditor::Cursor clampCursor(KTextEditor::Document *doc, const KTextEditor::Cursor &c)
+{
+    if (!doc || doc->lines() <= 0) {
+        return c;
+    }
+    const int line = qBound(0, c.line(), doc->lines() - 1);
+    const int col = qBound(0, c.column(), qMax(0, doc->lineLength(line)));
+    return KTextEditor::Cursor(line, col);
+}
+
+KTextEditor::Range normalizedRangeForDoc(KTextEditor::Document *doc,
+                                          const KTextEditor::Cursor &fallbackPos,
+                                          const KTextEditor::Range &raw)
+{
+    if (!raw.isValid()) {
+        return KTextEditor::Range(fallbackPos, fallbackPos);
+    }
+    const KTextEditor::Cursor s = clampCursor(doc, raw.start());
+    const KTextEditor::Cursor e = clampCursor(doc, raw.end());
+    if (e < s) {
+        return KTextEditor::Range(s, s);
+    }
+    return KTextEditor::Range(s, e);
+}
+
+KTextEditor::Cursor endCursorAfterInsert(const KTextEditor::Cursor &start, const QString &text)
+{
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    if (lines.size() == 1) {
+        return KTextEditor::Cursor(start.line(), start.column() + lines.first().size());
+    }
+    return KTextEditor::Cursor(start.line() + static_cast<int>(lines.size()) - 1, lines.last().size());
+}
+} // namespace
+
 void GhostTextProvider::setSuggestion(KTextEditor::View *view, const KTextEditor::Cursor &pos, const QString &suggestion)
 {
     if (suggestion.isEmpty()) {
         clear();
         return;
     }
-    setSuggestions(view, pos, {suggestion});
+    setSuggestion(view, pos, GhostSuggestion{suggestion, KTextEditor::Range::invalid()});
+}
+
+void GhostTextProvider::setSuggestion(KTextEditor::View *view, const KTextEditor::Cursor &pos, const GhostSuggestion &suggestion)
+{
+    if (suggestion.text.isEmpty()) {
+        clear();
+        return;
+    }
+    setSuggestions(view, pos, QList<GhostSuggestion>{suggestion});
 }
 
 void GhostTextProvider::setSuggestions(KTextEditor::View *view, const KTextEditor::Cursor &pos, const QStringList &candidates)
 {
-    QStringList clean;
+    QList<GhostSuggestion> rich;
+    rich.reserve(candidates.size());
     for (const QString &c : candidates) {
-        if (!c.isEmpty() && !clean.contains(c)) {
-            clean.append(c);
+        if (!c.isEmpty()) {
+            rich.append(GhostSuggestion{c, KTextEditor::Range::invalid()});
+        }
+    }
+    setSuggestions(view, pos, rich);
+}
+
+void GhostTextProvider::setSuggestions(KTextEditor::View *view, const KTextEditor::Cursor &pos, const QList<GhostSuggestion> &candidates)
+{
+    KTextEditor::Document *doc = view ? view->document() : nullptr;
+    QList<GhostSuggestion> clean;
+    for (const GhostSuggestion &c : candidates) {
+        if (c.text.isEmpty()) {
+            continue;
+        }
+        GhostSuggestion item = c;
+        if (item.replaceRange.isValid() && doc) {
+            item.replaceRange = normalizedRangeForDoc(doc, pos, item.replaceRange);
+            if (item.replaceRange.end() > item.replaceRange.start() && doc->text(item.replaceRange) == item.text) {
+                continue; // skip no-op suggestion
+            }
+        }
+        if (!clean.contains(item)) {
+            clean.append(item);
         }
     }
     if (!view || !pos.isValid() || clean.isEmpty()) {
@@ -65,13 +134,47 @@ void GhostTextProvider::setSuggestions(KTextEditor::View *view, const KTextEdito
     Q_EMIT inlineNotesChanged(m_pos.line());
 }
 
+bool GhostTextProvider::advanceByTypedText(KTextEditor::View *view, const KTextEditor::Cursor &newCursor, const QString &typedText)
+{
+    if (!hasSuggestion() || m_view.data() != view || typedText.isEmpty() || !m_suggestion.startsWith(typedText)) {
+        return false;
+    }
+    const QString rest = m_suggestion.mid(typedText.size());
+    if (rest.isEmpty()) {
+        clear();
+        return true;
+    }
+
+    KTextEditor::Range nextRange = KTextEditor::Range::invalid();
+    if (m_replaceRange.isValid() && m_replaceRange.end() > m_replaceRange.start()) {
+        const KTextEditor::Cursor oldPos = m_pos;
+        const int oldEndLine = m_replaceRange.end().line();
+        const int oldEndCol = m_replaceRange.end().column();
+        if (!typedText.contains(QLatin1Char('\n'))) {
+            const int shiftedEndCol = (oldEndLine == oldPos.line()) ? (oldEndCol + typedText.size()) : oldEndCol;
+            nextRange = KTextEditor::Range(newCursor, KTextEditor::Cursor(oldEndLine, shiftedEndCol));
+        } else {
+            const int nlCount = static_cast<int>(typedText.count(QLatin1Char('\n')));
+            const int newEndLine = oldEndLine + nlCount;
+            const int newEndCol = (oldEndLine == oldPos.line())
+                ? (newCursor.column() + qMax(0, oldEndCol - oldPos.column()))
+                : oldEndCol;
+            nextRange = KTextEditor::Range(newCursor, KTextEditor::Cursor(newEndLine, newEndCol));
+        }
+    }
+    setSuggestion(view, newCursor, GhostSuggestion{rest, nextRange});
+    return true;
+}
+
 void GhostTextProvider::applyCurrentCandidate()
 {
     if (m_candidates.isEmpty() || m_candidateIndex < 0 || m_candidateIndex >= m_candidates.size()) {
         clear();
         return;
     }
-    m_suggestion = m_candidates.at(m_candidateIndex);
+    const GhostSuggestion &cur = m_candidates.at(m_candidateIndex);
+    m_suggestion = cur.text;
+    m_replaceRange = cur.replaceRange;
     updateDisplayStrings();
     updateMultilinePopup();
     publishGhostState();
@@ -116,6 +219,7 @@ void GhostTextProvider::clear()
     m_candidates.clear();
     m_candidateIndex = 0;
     m_suggestion.clear();
+    m_replaceRange = KTextEditor::Range::invalid();
     m_firstLine.clear();
     m_badgeText.clear();
     m_extraLinesPreview.clear();
@@ -286,28 +390,25 @@ bool GhostTextProvider::acceptFull()
     QPointer<KTextEditor::View> view(m_view);
     KTextEditor::Document *doc = view->document();
     const KTextEditor::Cursor insertPos = m_pos;
+    const KTextEditor::Range replaceRange = m_replaceRange;
     const QString text = m_suggestion;
 
     clear();
+
+    const KTextEditor::Range effectiveRange = normalizedRangeForDoc(doc, insertPos, replaceRange);
+    const bool useReplace = effectiveRange.end() > effectiveRange.start();
+    const KTextEditor::Cursor opStart = useReplace ? effectiveRange.start() : insertPos;
 
     m_accepting = true;
     bool ok = false;
     {
         KTextEditor::Document::EditingTransaction tx(doc);
-        ok = doc->insertText(insertPos, text);
+        ok = useReplace ? doc->replaceText(effectiveRange, text) : doc->insertText(insertPos, text);
     }
     m_accepting = false;
 
     if (ok && view) {
-        const QStringList lines = text.split(QLatin1Char('\n'));
-        KTextEditor::Cursor endCursor = insertPos;
-        if (lines.size() == 1) {
-            endCursor.setColumn(insertPos.column() + lines.first().size());
-        } else {
-            endCursor.setLine(insertPos.line() + static_cast<int>(lines.size()) - 1);
-            endCursor.setColumn(lines.last().size());
-        }
-        view->setCursorPosition(endCursor);
+        view->setCursorPosition(endCursorAfterInsert(opStart, text));
         Q_EMIT suggestionAccepted();
     }
     return ok;
@@ -322,18 +423,42 @@ bool GhostTextProvider::acceptNextWord()
     const QRegularExpressionMatch m = wordRe.match(m_suggestion);
     const QString chunk = m.hasMatch() ? m.captured(0) : m_suggestion;
     const QString remaining = m_suggestion.mid(chunk.size());
+    if (remaining.isEmpty()) {
+        return acceptFull();
+    }
 
     QPointer<KTextEditor::View> view(m_view);
     KTextEditor::Document *doc = view->document();
     const KTextEditor::Cursor insertPos = m_pos;
+    const KTextEditor::Range effectiveRange = normalizedRangeForDoc(doc, insertPos, m_replaceRange);
+    const bool hasReplace = effectiveRange.end() > effectiveRange.start();
+
+    bool useReplace = hasReplace;
+    KTextEditor::Range nextReplaceRange = KTextEditor::Range::invalid();
+
+    if (hasReplace && effectiveRange.start() == insertPos && effectiveRange.start().line() == effectiveRange.end().line()) {
+        const QString existing = doc->text(effectiveRange);
+        if (!existing.isEmpty() && remaining.endsWith(existing) && !chunk.startsWith(existing)) {
+            // Preserve the trailing character(s) until the remaining suggestion finishes consuming them.
+            useReplace = false;
+            const KTextEditor::Cursor nextPos = endCursorAfterInsert(insertPos, chunk);
+            const int newEndLine = effectiveRange.end().line() + (nextPos.line() - insertPos.line());
+            const int newEndCol = (nextPos.line() == insertPos.line())
+                ? (effectiveRange.end().column() + chunk.size())
+                : (nextPos.column() + (effectiveRange.end().column() - insertPos.column()));
+            nextReplaceRange = KTextEditor::Range(nextPos, KTextEditor::Cursor(newEndLine, newEndCol));
+        }
+    }
 
     clear();
+
+    const KTextEditor::Cursor opStart = useReplace ? effectiveRange.start() : insertPos;
 
     m_accepting = true;
     bool ok = false;
     {
         KTextEditor::Document::EditingTransaction tx(doc);
-        ok = doc->insertText(insertPos, chunk);
+        ok = useReplace ? doc->replaceText(effectiveRange, chunk) : doc->insertText(insertPos, chunk);
     }
     m_accepting = false;
 
@@ -341,19 +466,9 @@ bool GhostTextProvider::acceptNextWord()
         return ok;
     }
 
-    KTextEditor::Cursor nextPos = insertPos;
-    if (chunk.contains(QLatin1Char('\n'))) {
-        const QStringList lines = chunk.split(QLatin1Char('\n'));
-        nextPos.setLine(insertPos.line() + static_cast<int>(lines.size()) - 1);
-        nextPos.setColumn(lines.last().size());
-    } else {
-        nextPos.setColumn(insertPos.column() + chunk.size());
-    }
+    const KTextEditor::Cursor nextPos = endCursorAfterInsert(opStart, chunk);
     view->setCursorPosition(nextPos);
-
-    if (!remaining.isEmpty()) {
-        setSuggestion(view.data(), nextPos, remaining);
-    }
+    setSuggestion(view.data(), nextPos, GhostSuggestion{remaining, nextReplaceRange});
     Q_EMIT suggestionAccepted();
     return true;
 }

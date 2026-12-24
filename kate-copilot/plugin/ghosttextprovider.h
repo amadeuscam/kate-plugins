@@ -3,9 +3,21 @@
 #include <KTextEditor/Cursor>
 #include <KTextEditor/InlineNote>
 #include <KTextEditor/InlineNoteProvider>
+#include <KTextEditor/Range>
+#include <QList>
 #include <QPointer>
 #include <QString>
 #include <QStringList>
+
+struct GhostSuggestion {
+    QString text;
+    KTextEditor::Range replaceRange = KTextEditor::Range::invalid();
+
+    bool operator==(const GhostSuggestion &other) const
+    {
+        return text == other.text && replaceRange == other.replaceRange;
+    }
+};
 
 class QLabel;
 
@@ -23,7 +35,10 @@ public:
     ~GhostTextProvider() override;
 
     void setSuggestion(KTextEditor::View *view, const KTextEditor::Cursor &pos, const QString &suggestion);
+    void setSuggestion(KTextEditor::View *view, const KTextEditor::Cursor &pos, const GhostSuggestion &suggestion);
     void setSuggestions(KTextEditor::View *view, const KTextEditor::Cursor &pos, const QStringList &candidates);
+    void setSuggestions(KTextEditor::View *view, const KTextEditor::Cursor &pos, const QList<GhostSuggestion> &candidates);
+    bool advanceByTypedText(KTextEditor::View *view, const KTextEditor::Cursor &newCursor, const QString &typedText);
     void clear();
     void onViewScrolled(KTextEditor::View *view);
 
@@ -36,6 +51,7 @@ public:
     bool hasSuggestionAt(KTextEditor::View *view, const KTextEditor::Cursor &pos) const;
     bool isAccepting() const { return m_accepting; }
     QString suggestion() const { return m_suggestion; }
+    KTextEditor::Range replaceRange() const { return m_replaceRange; }
     KTextEditor::Cursor position() const { return m_pos; }
     KTextEditor::View *targetView() const { return m_view.data(); }
 
@@ -62,10 +78,11 @@ private:
     QPointer<KTextEditor::View> m_view;
     QPointer<KTextEditor::View> m_publishedView;
     KTextEditor::Cursor m_pos = KTextEditor::Cursor::invalid();
-    QStringList m_candidates;
+    QList<GhostSuggestion> m_candidates;
     int m_candidateIndex = 0;
 
     QString m_suggestion;
+    KTextEditor::Range m_replaceRange = KTextEditor::Range::invalid();
     QString m_firstLine;
     QString m_badgeText;
     QString m_extraLinesPreview;

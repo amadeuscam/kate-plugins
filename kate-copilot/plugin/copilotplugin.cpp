@@ -14,8 +14,12 @@
 #include <KTextEditor/View>
 #include <KXMLGUIFactory>
 #include <QAbstractButton>
+#include <QAbstractItemModel>
+#include <QAbstractProxyModel>
 #include <QAction>
+#include <QApplication>
 #include <QBoxLayout>
+#include <QCursor>
 #include <QDir>
 #include <QEvent>
 #include <QFileInfo>
@@ -26,10 +30,14 @@
 #include <QKeySequence>
 #include <QMainWindow>
 #include <QMenu>
+#include <QScreen>
 #include <QStatusBar>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QTextEdit>
 #include <QToolButton>
+#include <QTreeView>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -140,6 +148,11 @@ KateCopilotView::KateCopilotView(KateCopilotPlugin *plugin, KTextEditor::MainWin
     actionCollection()->setDefaultShortcut(inlineEditAction, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_I));
     connect(inlineEditAction, &QAction::triggered, this, &KateCopilotView::openInlineEdit);
 
+    auto *fixDiagAction = actionCollection()->addAction(QStringLiteral("copilot_fix_diagnostic"));
+    fixDiagAction->setText(QStringLiteral("Kate Copilot: Fix with AI (corregir diagnóstico)"));
+    actionCollection()->setDefaultShortcut(fixDiagAction, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Period));
+    connect(fixDiagAction, &QAction::triggered, this, &KateCopilotView::fixCurrentDiagnosticWithAI);
+
     auto *openChatAction = actionCollection()->addAction(QStringLiteral("copilot_open_chat"));
     openChatAction->setText(QStringLiteral("Kate Copilot: Abrir panel de chat"));
     actionCollection()->setDefaultShortcut(openChatAction, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_K));
@@ -157,7 +170,7 @@ KateCopilotView::KateCopilotView(KateCopilotPlugin *plugin, KTextEditor::MainWin
     connect(m_plugin, &KateCopilotPlugin::configChanged, this, &KateCopilotView::onConfigChanged);
     connect(m_plugin->client(), &CopilotClient::backendStatusChanged, this, &KateCopilotView::onBackendStatusChanged);
     connect(m_plugin->client(), &CopilotClient::usageUpdated, this, &KateCopilotView::onUsageUpdated);
-    connect(m_plugin->client(), &CopilotClient::completionsReady, this, &KateCopilotView::onCompletionsReady);
+    connect(m_plugin->client(), &CopilotClient::completionItemsReady, this, &KateCopilotView::onCompletionItemsReady);
     connect(m_plugin->client(), &CopilotClient::completionError, this, &KateCopilotView::onCompletionError);
     connect(m_plugin->client(), &CopilotClient::chatFinished, this, [this]() {
         updateStatusBarDisplay(false);
@@ -182,8 +195,11 @@ KateCopilotView::KateCopilotView(KateCopilotPlugin *plugin, KTextEditor::MainWin
     }
 
     setupStatusBarWidget();
+    setupDiagnosticsFixHook();
     QTimer::singleShot(250, this, &KateCopilotView::applyModernSidebarIcons);
+    QTimer::singleShot(400, this, &KateCopilotView::setupDiagnosticsFixHook);
     QTimer::singleShot(1500, this, &KateCopilotView::applyModernSidebarIcons);
+    QTimer::singleShot(1600, this, &KateCopilotView::setupDiagnosticsFixHook);
     QTimer::singleShot(350, this, &KateCopilotView::enhanceTerminalPanel);
     QTimer::singleShot(1800, this, &KateCopilotView::enhanceTerminalPanel);
     m_usageRefreshTimer.setInterval(5 * 60 * 1000); // refresh Copilot quota every 5 min
@@ -203,6 +219,10 @@ KateCopilotView::~KateCopilotView()
 {
     m_debounceTimer.stop();
     m_usageRefreshTimer.stop();
+    if (m_diagMenuFilter && qApp) {
+        qApp->removeEventFilter(m_diagMenuFilter);
+        delete m_diagMenuFilter.data();
+    }
     if (m_inlineEdit) {
         m_inlineEdit->closePanel(false);
         delete m_inlineEdit.data();
@@ -531,16 +551,9 @@ void KateCopilotView::attachToView(KTextEditor::View *view)
             if (self->m_mainWindow->activeView() != safeView.data()) {
                 return;
             }
-            // If user typed the exact prefix of current ghost text, trim seamlessly.
+            // If user typed the exact prefix of current ghost text, trim seamlessly (preserving replace range).
             if (self->m_ghostProvider->hasSuggestion() && self->m_ghostProvider->targetView() == safeView.data()) {
-                const QString cur = self->m_ghostProvider->suggestion();
-                if (!text.isEmpty() && cur.startsWith(text)) {
-                    const QString rest = cur.mid(text.size());
-                    if (!rest.isEmpty()) {
-                        self->m_ghostProvider->setSuggestion(safeView.data(), safeView->cursorPosition(), rest);
-                        return;
-                    }
-                    self->m_ghostProvider->clear();
+                if (self->m_ghostProvider->advanceByTypedText(safeView.data(), safeView->cursorPosition(), text)) {
                     return;
                 }
             }
@@ -735,11 +748,23 @@ void KateCopilotView::sendCompletionRequest(bool manual)
 
 void KateCopilotView::onCompletionsReady(int requestId, const QStringList &completions)
 {
+    QList<CompletionItem> items;
+    items.reserve(completions.size());
+    for (const QString &c : completions) {
+        CompletionItem ci;
+        ci.text = c;
+        items.append(ci);
+    }
+    onCompletionItemsReady(requestId, items);
+}
+
+void KateCopilotView::onCompletionItemsReady(int requestId, const QList<CompletionItem> &items)
+{
     updateStatusBarDisplay(false);
     if (m_plugin && m_plugin->client()) {
         m_plugin->client()->fetchUsage(false);
     }
-    if (requestId != m_pendingRequestId || completions.isEmpty()) {
+    if (requestId != m_pendingRequestId || items.isEmpty()) {
         return;
     }
     KTextEditor::View *view = m_pendingView.data();
@@ -749,7 +774,21 @@ void KateCopilotView::onCompletionsReady(int requestId, const QStringList &compl
     if (view->cursorPosition() != m_pendingCursor) {
         return;
     }
-    m_ghostProvider->setSuggestions(view, m_pendingCursor, completions);
+    QList<GhostSuggestion> ghosts;
+    ghosts.reserve(items.size());
+    for (const CompletionItem &ci : items) {
+        if (ci.text.isEmpty()) {
+            continue;
+        }
+        GhostSuggestion gs;
+        gs.text = ci.text;
+        if (ci.hasReplaceRange()) {
+            gs.replaceRange = KTextEditor::Range(KTextEditor::Cursor(ci.replaceStartLine, ci.replaceStartCol),
+                                                 KTextEditor::Cursor(ci.replaceEndLine, ci.replaceEndCol));
+        }
+        ghosts.append(gs);
+    }
+    m_ghostProvider->setSuggestions(view, m_pendingCursor, ghosts);
 }
 
 void KateCopilotView::onCompletionError(int requestId, const QString &)
@@ -838,6 +877,379 @@ void KateCopilotView::openInlineEdit()
     m_inlineEdit->openForView(view, ws);
 }
 
+void KateCopilotView::setupDiagnosticsFixHook()
+{
+    if (!m_mainWindow) {
+        return;
+    }
+    if (!m_diagnosticsView) {
+        m_diagnosticsView = m_mainWindow->property("diagnosticsView").value<QObject *>();
+    }
+    if (!m_diagnosticsView) {
+        return;
+    }
+    if (!m_diagnosticsTree) {
+        m_diagnosticsTree = m_diagnosticsView->findChild<QTreeView *>();
+    }
+    if (!m_diagnosticsModel && m_diagnosticsTree) {
+        QAbstractItemModel *model = m_diagnosticsTree->model();
+        while (auto *proxy = qobject_cast<QAbstractProxyModel *>(model)) {
+            model = proxy->sourceModel();
+        }
+        m_diagnosticsModel = model;
+    }
+    if (!m_diagMenuFilter && qApp) {
+        class DiagnosticsMenuFilter final : public QObject
+        {
+        public:
+            DiagnosticsMenuFilter(KateCopilotView *owner, QObject *diagView)
+                : QObject(owner)
+                , m_owner(owner)
+                , m_diagView(diagView)
+            {
+            }
+
+            bool eventFilter(QObject *watched, QEvent *event) override
+            {
+                const QEvent::Type et = event->type();
+                if ((et == QEvent::Polish || et == QEvent::Show) && m_owner && m_diagView && watched && watched->parent() == m_diagView) {
+                    if (auto *menu = qobject_cast<QMenu *>(watched)) {
+                        m_owner->enhanceDiagnosticsFixMenu(menu);
+                    }
+                }
+                return QObject::eventFilter(watched, event);
+            }
+
+        private:
+            QPointer<KateCopilotView> m_owner;
+            QPointer<QObject> m_diagView;
+        };
+
+        m_diagMenuFilter = new DiagnosticsMenuFilter(this, m_diagnosticsView);
+        qApp->installEventFilter(m_diagMenuFilter);
+    }
+}
+
+QList<KateCopilotView::DiagnosticEntry> KateCopilotView::readDiagnosticsForDocument(const QUrl &url) const
+{
+    QList<DiagnosticEntry> entries;
+    if (!m_diagnosticsModel || url.isEmpty()) {
+        return entries;
+    }
+
+    constexpr int rangeRole = Qt::UserRole + 2;
+    constexpr int severityRole = Qt::UserRole + 3;
+
+    for (int fileRow = 0; fileRow < m_diagnosticsModel->rowCount(); ++fileRow) {
+        const QModelIndex fileIdx = m_diagnosticsModel->index(fileRow, 0);
+        if (fileIdx.data(Qt::UserRole).toUrl() != url) {
+            continue;
+        }
+        for (int row = 0; row < m_diagnosticsModel->rowCount(fileIdx); ++row) {
+            const QModelIndex idx = m_diagnosticsModel->index(row, 0, fileIdx);
+            if (!(m_diagnosticsModel->flags(idx) & Qt::ItemIsEnabled)) {
+                continue;
+            }
+            const auto range = idx.data(rangeRole).value<KTextEditor::Range>();
+            const QString fullMessage = idx.data(Qt::DisplayRole).toString().trimmed();
+            if (!range.isValid() || fullMessage.isEmpty()) {
+                continue;
+            }
+            QString details = fullMessage;
+            for (int childRow = 0; childRow < m_diagnosticsModel->rowCount(idx); ++childRow) {
+                const QModelIndex child = m_diagnosticsModel->index(childRow, 0, idx);
+                const QString text = child.data(Qt::DisplayRole).toString().trimmed();
+                if (!text.isEmpty()) {
+                    details += QLatin1Char('\n') + text;
+                }
+            }
+            DiagnosticEntry entry;
+            entry.line = range.start().line();
+            entry.range = range;
+            entry.severity = idx.data(severityRole).toInt();
+            entry.message = details;
+            entries.append(entry);
+        }
+    }
+    return entries;
+}
+
+KateCopilotView::DiagnosticEntry KateCopilotView::findDiagnosticForAction(KTextEditor::View *view, bool preferHintOrTree) const
+{
+    DiagnosticEntry best;
+    if (!view || !view->document()) {
+        return best;
+    }
+
+    const QList<DiagnosticEntry> entries = readDiagnosticsForDocument(view->document()->url());
+    if (entries.isEmpty()) {
+        return best;
+    }
+
+    // Helper to combine all diagnostics on a target line into one crisp entry
+    auto combineForLine = [&entries](int targetLine) -> DiagnosticEntry {
+        DiagnosticEntry combined;
+        QStringList msgs;
+        for (const auto &e : entries) {
+            if (e.line != targetLine) {
+                continue;
+            }
+            if (combined.line < 0) {
+                combined = e;
+            } else {
+                if (e.range.isValid() && combined.range.isValid()) {
+                    combined.range.expandToRange(e.range);
+                }
+                if (e.severity > 0 && (combined.severity == 0 || e.severity < combined.severity)) {
+                    combined.severity = e.severity;
+                }
+            }
+            if (!msgs.contains(e.message)) {
+                msgs.append(e.message);
+            }
+        }
+        if (!msgs.isEmpty()) {
+            combined.message = msgs.join(QStringLiteral("\n---\n"));
+        }
+        return combined;
+    };
+
+    if (preferHintOrTree) {
+        // 1. If Kate's hover tooltip (KateTextHintView) is currently visible, match its text
+        //    so hovering line N while the cursor is on line M targets line N accurately.
+        QString hintText;
+        auto inspectWidgetForHint = [&hintText](QWidget *w) {
+            if (!w || !w->isVisible()) {
+                return;
+            }
+            const QByteArray cls = w->metaObject()->className();
+            if (!cls.contains("KateTextHintView")) {
+                return;
+            }
+            if (auto *te = w->findChild<QTextEdit *>()) {
+                const QString plain = te->toPlainText().trimmed();
+                if (!plain.isEmpty()) {
+                    hintText = plain;
+                }
+            }
+        };
+        const auto tops = QApplication::topLevelWidgets();
+        for (QWidget *w : tops) {
+            inspectWidgetForHint(w);
+            if (!hintText.isEmpty()) {
+                break;
+            }
+        }
+        if (hintText.isEmpty() && m_mainWindow && m_mainWindow->window()) {
+            const auto children = m_mainWindow->window()->findChildren<QWidget *>();
+            for (QWidget *w : children) {
+                inspectWidgetForHint(w);
+                if (!hintText.isEmpty()) {
+                    break;
+                }
+            }
+        }
+
+        if (!hintText.isEmpty()) {
+            const QString simplifiedHint = hintText.simplified();
+            const KTextEditor::Cursor mouseCursor = view->coordinatesToCursor(view->mapFromGlobal(QCursor::pos()));
+            const int refLine = mouseCursor.isValid() ? mouseCursor.line() : view->cursorPosition().line();
+            int matchedLine = -1;
+            int bestDist = 1 << 20;
+
+            for (const auto &e : entries) {
+                const QString firstLine = e.message.section(QLatin1Char('\n'), 0, 0).simplified();
+                if (!firstLine.isEmpty() && simplifiedHint.contains(firstLine)) {
+                    const int dist = qAbs(e.line - refLine);
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        matchedLine = e.line;
+                    }
+                }
+            }
+            if (matchedLine >= 0) {
+                return combineForLine(matchedLine);
+            }
+        }
+
+        // 2. If the Diagnostics toolview tree currently has focus, use its selected diagnostic.
+        if (m_diagnosticsTree && m_diagnosticsTree->hasFocus()) {
+            const QModelIndex cur = m_diagnosticsTree->currentIndex();
+            if (cur.isValid()) {
+                constexpr int rangeRole = Qt::UserRole + 2;
+                const auto range = cur.data(rangeRole).value<KTextEditor::Range>();
+                if (range.isValid()) {
+                    return combineForLine(range.start().line());
+                }
+            }
+        }
+    }
+
+    // 3. Fallback: diagnostic on the active cursor line (or within +/-1 line).
+    const int curLine = view->cursorPosition().line();
+    DiagnosticEntry onCur = combineForLine(curLine);
+    if (onCur.line >= 0) {
+        return onCur;
+    }
+    for (int delta : {1, -1}) {
+        DiagnosticEntry near = combineForLine(curLine + delta);
+        if (near.line >= 0) {
+            return near;
+        }
+    }
+    return best;
+}
+
+void KateCopilotView::fixDiagnosticWithAI(KTextEditor::View *view, const DiagnosticEntry &diag)
+{
+    if (!view || !view->document()) {
+        return;
+    }
+    KTextEditor::Document *doc = view->document();
+    const int totalLines = doc->lines();
+    if (totalLines <= 0) {
+        return;
+    }
+
+    int startLine = diag.range.isValid() ? diag.range.start().line() : diag.line;
+    int endLine = diag.range.isValid() ? diag.range.end().line() : diag.line;
+    if (startLine < 0 || startLine >= totalLines) {
+        startLine = view->cursorPosition().line();
+        endLine = startLine;
+    }
+    endLine = qBound(startLine, endLine, totalLines - 1);
+
+    // Keep an existing explicit multi-line selection if it covers the diagnostic line;
+    // otherwise select the full line(s) containing the diagnostic so Inline Edit replaces cleanly.
+    const bool keepSelection = view->selection()
+        && !view->selectionText().isEmpty()
+        && view->selectionRange().start().line() <= startLine
+        && view->selectionRange().end().line() >= endLine;
+    if (!keepSelection) {
+        const KTextEditor::Range lineRange(KTextEditor::Cursor(startLine, 0),
+                                           KTextEditor::Cursor(endLine, doc->lineLength(endLine)));
+        view->setCursorPosition(lineRange.start());
+        view->setSelection(lineRange);
+    }
+
+    QString instruction;
+    if (!diag.message.isEmpty()) {
+        instruction = QStringLiteral("Corrige el siguiente diagnóstico en la línea %1 manteniendo la lógica y el estilo del código:\n%2")
+                          .arg(startLine + 1)
+                          .arg(diag.message);
+    } else {
+        instruction = QStringLiteral("Corrige cualquier error de tipos, sintaxis o linter en esta línea manteniendo la lógica y el estilo.");
+    }
+
+    clearGhostAndPending();
+    if (!m_inlineEdit) {
+        m_inlineEdit = new InlineEditWidget(m_plugin->client(), view);
+    }
+    const QString ws = detectWorkspaceDir(doc->url().toLocalFile());
+    m_inlineEdit->openForView(view, ws, instruction);
+}
+
+void KateCopilotView::explainDiagnosticInChat(KTextEditor::View *view, const DiagnosticEntry &diag)
+{
+    if (!view || !view->document()) {
+        return;
+    }
+    KTextEditor::Document *doc = view->document();
+    const int totalLines = doc->lines();
+    if (diag.line >= 0 && diag.line < totalLines) {
+        const int endLine = diag.range.isValid() ? qBound(diag.line, diag.range.end().line(), totalLines - 1) : diag.line;
+        const KTextEditor::Range lineRange(KTextEditor::Cursor(diag.line, 0),
+                                           KTextEditor::Cursor(endLine, doc->lineLength(endLine)));
+        view->setCursorPosition(lineRange.start());
+        view->setSelection(lineRange);
+    }
+    openChatPanel();
+    if (m_chatWidget) {
+        const QString prompt = diag.message.isEmpty()
+            ? QStringLiteral("Explica el error en esta línea y propón cómo corregirlo.")
+            : QStringLiteral("Explica este error en la línea %1 y muestra cómo corregirlo:\n%2")
+                  .arg(diag.line + 1)
+                  .arg(diag.message);
+        m_chatWidget->sendPromptWithSelection(prompt);
+    }
+}
+
+void KateCopilotView::fixCurrentDiagnosticWithAI()
+{
+    setupDiagnosticsFixHook();
+    KTextEditor::View *view = m_mainWindow ? m_mainWindow->activeView() : nullptr;
+    if (!view || !view->document()) {
+        return;
+    }
+    const DiagnosticEntry diag = findDiagnosticForAction(view, true);
+    fixDiagnosticWithAI(view, diag);
+}
+
+void KateCopilotView::enhanceDiagnosticsFixMenu(QMenu *menu)
+{
+    if (!menu) {
+        return;
+    }
+    KTextEditor::View *view = m_mainWindow ? m_mainWindow->activeView() : nullptr;
+    if (!view || !view->document()) {
+        return;
+    }
+    // Wait until Kate has populated its fix actions before injecting, and avoid duplicates.
+    const auto existingActions = menu->actions();
+    if (existingActions.isEmpty()) {
+        return;
+    }
+    for (QAction *act : existingActions) {
+        if (act && act->property("kateCopilotFixAction").toBool()) {
+            return;
+        }
+    }
+
+    const DiagnosticEntry diag = findDiagnosticForAction(view, true);
+    QPointer<KTextEditor::View> safeView(view);
+
+    menu->addSeparator();
+
+    QAction *fixAiAct = menu->addAction(
+        QIcon(QStringLiteral(":/icons/kate-copilot.svg")),
+        QStringLiteral("✦ Fix with AI"));
+    fixAiAct->setProperty("kateCopilotFixAction", true);
+    connect(fixAiAct, &QAction::triggered, this, [this, safeView, diag]() {
+        // Defer one event loop tick so QMenu::exec() exits cleanly before InlineEdit grabs focus.
+        QTimer::singleShot(0, this, [this, safeView, diag]() {
+            if (safeView) {
+                fixDiagnosticWithAI(safeView.data(), diag);
+            }
+        });
+    });
+
+    QAction *explainAiAct = menu->addAction(
+        QIcon(QStringLiteral(":/icons/kate-copilot-chat.svg")),
+        QStringLiteral("✦ Explicar error en Chat"));
+    connect(explainAiAct, &QAction::triggered, this, [this, safeView, diag]() {
+        QTimer::singleShot(0, this, [this, safeView, diag]() {
+            if (safeView) {
+                explainDiagnosticInChat(safeView.data(), diag);
+            }
+        });
+    });
+
+    menu->adjustSize();
+    if (QScreen *scr = menu->screen()) {
+        const QRect avail = scr->availableGeometry();
+        QPoint pos = menu->pos();
+        if (pos.x() + menu->width() > avail.right()) {
+            pos.setX(qMax(avail.left(), avail.right() - menu->width()));
+        }
+        if (pos.y() + menu->height() > avail.bottom()) {
+            pos.setY(qMax(avail.top(), avail.bottom() - menu->height()));
+        }
+        if (pos != menu->pos()) {
+            menu->move(pos);
+        }
+    }
+}
+
 void KateCopilotView::onContextMenuAboutToShow(KTextEditor::View *view, QMenu *menu)
 {
     if (!view || !menu) {
@@ -853,6 +1265,21 @@ void KateCopilotView::onContextMenuAboutToShow(KTextEditor::View *view, QMenu *m
     auto *subMenu = new QMenu(QStringLiteral("Kate Copilot"), menu);
     subMenu->setObjectName(QStringLiteral("kateCopilotContextSubmenu"));
     subMenu->setIcon(QIcon(QStringLiteral(":/icons/kate-copilot.svg")));
+
+    setupDiagnosticsFixHook();
+    const DiagnosticEntry lineDiag = findDiagnosticForAction(view, false);
+    if (lineDiag.line >= 0) {
+        QPointer<KTextEditor::View> safeView(view);
+        QAction *fixDiagAct = subMenu->addAction(
+            QIcon(QStringLiteral(":/icons/kate-copilot.svg")),
+            QStringLiteral("✦ Fix with AI (L%1)…").arg(lineDiag.line + 1));
+        connect(fixDiagAct, &QAction::triggered, this, [this, safeView, lineDiag]() {
+            if (safeView) {
+                fixDiagnosticWithAI(safeView.data(), lineDiag);
+            }
+        });
+        subMenu->addSeparator();
+    }
 
     QAction *inlineAct = subMenu->addAction(
         QIcon(QStringLiteral(":/icons/kate-copilot-inline.svg")),

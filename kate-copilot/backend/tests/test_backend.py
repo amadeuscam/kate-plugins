@@ -32,7 +32,12 @@ from providers.base import (  # noqa: E402
     format_selection_focus_block,
 )
 from providers.gemini import GeminiProvider  # noqa: E402
-from providers.github_copilot import kate_lang_to_lsp, normalize_inline_item, normalize_quota_payload  # noqa: E402
+from providers.github_copilot import (  # noqa: E402
+    kate_lang_to_lsp,
+    normalize_inline_completion_item,
+    normalize_inline_item,
+    normalize_quota_payload,
+)
 from providers.ollama import OllamaProvider  # noqa: E402
 from providers.openai_compat import OpenAICompatProvider  # noqa: E402
 from server import CopilotHTTPServer, CopilotState  # noqa: E402
@@ -150,6 +155,53 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(normalize_inline_item(item, full_text, 1, 12), "'Hello, {name}!'")
         self.assertEqual(kate_lang_to_lsp("ISO C++", "foo.cpp"), "cpp")
         self.assertEqual(kate_lang_to_lsp("", "script.py"), "python")
+
+    def test_github_copilot_inline_preserves_replace_end_range(self) -> None:
+        # Exact reproduction of the double-colon bug when cursor sits before an existing ':'
+        full_text = "def run_document_agent() -> None:"
+        item = {
+            "insertText": "def run_document_agent() -> None:\n    pass",
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 33}},
+        }
+        norm = normalize_inline_completion_item(item, full_text, 0, 32)
+        self.assertIsNotNone(norm)
+        assert norm is not None
+        self.assertEqual(norm["text"], ":\n    pass")
+        self.assertEqual(norm["replace_start"], {"line": 0, "character": 32})
+        self.assertEqual(norm["replace_end"], {"line": 0, "character": 33})
+
+        # No-op suggestion matching the existing suffix should be suppressed
+        noop_item = {
+            "insertText": "def run_document_agent() -> None:",
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 33}},
+        }
+        self.assertIsNone(normalize_inline_completion_item(noop_item, full_text, 0, 32))
+
+        # Closing delimiter overwrite (e.g. foo(bar|) -> foo(bar, baz))
+        call_text = "foo(bar)"
+        call_item = {
+            "insertText": "foo(bar, baz)",
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 8}},
+        }
+        norm_call = normalize_inline_completion_item(call_item, call_text, 0, 7)
+        self.assertIsNotNone(norm_call)
+        assert norm_call is not None
+        self.assertEqual(norm_call["text"], ", baz)")
+        self.assertEqual(norm_call["replace_start"], {"line": 0, "character": 7})
+        self.assertEqual(norm_call["replace_end"], {"line": 0, "character": 8})
+
+        # UTF-16 offset handling for non-BMP character (emoji = 2 UTF-16 code units, 1 Python char)
+        emoji_text = "s = '😀':"
+        emoji_item = {
+            "insertText": "s = '😀': pass",
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 9}},
+        }
+        norm_emoji = normalize_inline_completion_item(emoji_item, emoji_text, 0, 7)
+        self.assertIsNotNone(norm_emoji)
+        assert norm_emoji is not None
+        self.assertEqual(norm_emoji["text"], ": pass")
+        self.assertEqual(norm_emoji["replace_start"], {"line": 0, "character": 7})
+        self.assertEqual(norm_emoji["replace_end"], {"line": 0, "character": 8})
 
     def test_normalize_quota_payload(self) -> None:
         raw = {
@@ -283,9 +335,13 @@ class TestHTTPServer(unittest.TestCase):
 
     def test_complete_and_chat_sse_endpoints(self) -> None:
         fake_provider = mock.MagicMock()
-        fake_provider.complete_fim_multi.return_value = [
-            "std::cout << msg << std::endl;",
-            "std::cerr << msg << std::endl;",
+        fake_provider.complete_fim_items.return_value = [
+            {
+                "text": "std::cout << msg << std::endl;",
+                "replace_start": {"line": 1, "character": 4},
+                "replace_end": {"line": 1, "character": 5},
+            },
+            {"text": "std::cerr << msg << std::endl;"},
         ]
         fake_provider.stream_chat.return_value = iter(["Parte 1. ", "Parte 2."])
 
@@ -300,6 +356,8 @@ class TestHTTPServer(unittest.TestCase):
                 comp = json.loads(resp.read().decode("utf-8"))
             self.assertEqual(comp["completion"], "std::cout << msg << std::endl;")
             self.assertEqual(len(comp["completions"]), 2)
+            self.assertEqual(len(comp["completion_items"]), 2)
+            self.assertEqual(comp["completion_items"][0]["replace_end"], {"line": 1, "character": 5})
 
             chat_req = urllib.request.Request(
                 self._url("/chat"),

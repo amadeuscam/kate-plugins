@@ -101,6 +101,17 @@ class OpenAICompatProvider(BaseProvider):
         try:
             data = http_json(f"{self.base_url}/models", headers=self._headers(), timeout=8.0)
             items = data.get("data") or []
-            return sorted(str(m["id"]) for m in items if isinstance(m, dict) and "id" in m)
+            loaded: list[str] = []
+            others: list[str] = []
+            for m in items:
+                if not isinstance(m, dict) or "id" not in m:
+                    continue
+                mid = str(m["id"])
+                status = m.get("status")
+                if isinstance(status, dict) and status.get("value") == "loaded":
+                    loaded.append(mid)
+                else:
+                    others.append(mid)
+            return sorted(loaded) + sorted(others)
         except ProviderError:
             return []

@@ -37,7 +37,7 @@ from providers.base import (  # noqa: E402
 from providers.github_copilot import get_copilot_lsp_bridge  # noqa: E402
 
 LOG = logging.getLogger("kate-copilot-backend")
-BACKEND_VERSION = "0.3.1"
+BACKEND_VERSION = "0.3.2"
 
 
 class UsageTracker:
@@ -98,8 +98,9 @@ class UsageTracker:
 class CopilotState:
     """Thread-safe shared configuration and usage state."""
 
-    def __init__(self, config_path: Path | None = None) -> None:
+    def __init__(self, config_path: Path | None = None, parent_pid: int = 0) -> None:
         self.config_path = config_path or CONFIG_FILE
+        self.parent_pid = parent_pid
         self._lock = threading.RLock()
         self._config = load_config(self.config_path)
         self.usage = UsageTracker()
@@ -164,6 +165,7 @@ class CopilotRequestHandler(BaseHTTPRequestHandler):
                     "status": "ok",
                     "version": BACKEND_VERSION,
                     "pid": os.getpid(),
+                    "parent_pid": state.parent_pid,
                     "providers": list(PROVIDER_CLASSES.keys()),
                     "completion": {
                         "enabled": cfg["completion"]["enabled"],
@@ -356,7 +358,8 @@ class CopilotRequestHandler(BaseHTTPRequestHandler):
         t0 = time.monotonic()
         try:
             provider = create_provider(provider_name, cfg)
-            completions = provider.complete_fim_multi(req)
+            completion_items = provider.complete_fim_items(req)
+            completions = [str(it.get("text") or "") for it in completion_items if it.get("text")]
             completion = completions[0] if completions else ""
             state: CopilotState = self.server.state  # type: ignore[attr-defined]
             state.usage.record_completion(provider_name, model, prefix, suffix, completion)
@@ -365,6 +368,7 @@ class CopilotRequestHandler(BaseHTTPRequestHandler):
                 {
                     "completion": completion,
                     "completions": completions,
+                    "completion_items": completion_items,
                     "provider": provider_name,
                     "model": model,
                     "latency_ms": elapsed_ms,
@@ -559,7 +563,7 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
 
-    state = CopilotState(args.config)
+    state = CopilotState(args.config, parent_pid=args.parent_pid)
     cfg = state.get_config()
     host = args.host or cfg["server"]["host"]
     port = args.port or int(cfg["server"]["port"])
@@ -576,7 +580,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.parent_pid > 0:
         def _watch_parent(ppid: int) -> None:
             while True:
-                time.sleep(2.0)
+                time.sleep(0.5)
                 try:
                     os.kill(ppid, 0)
                 except ProcessLookupError:
