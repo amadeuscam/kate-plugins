@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""Universal transparent stdio LSP bridge for Kate Signature Help.
+
+Wraps any LSP server command (rust-analyzer, typescript-language-server, clangd,
+gopls, lua-language-server, etc.) with near-zero overhead and zero third-party
+dependencies:
+  - Forwards all LSP traffic verbatim between Kate and the real server.
+  - Tracks open document URIs from didOpen / didClose.
+  - Exposes an owner-only Unix domain socket at
+    $XDG_RUNTIME_DIR/kate-lsp-sighelp/<pid>.sock so `kate-signature-help` can
+    query live `textDocument/signatureHelp` directly against the warm LSP server.
+
+Usage in ~/.config/kate/lspclient/settings.json:
+  "command": ["kate-lsp-bridge", "rust-analyzer"]
+  "command": ["kate-lsp-bridge", "typescript-language-server", "--stdio"]
+"""
+
+from __future__ import annotations
+
+import asyncio
+import atexit
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+from typing import Any
+
+
+def _socket_dir() -> Path:
+    base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    return Path(base) / "kate-lsp-sighelp"
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _encode_lsp(payload: bytes) -> bytes:
+    header = f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii")
+    return header + payload
+
+
+async def _read_lsp_message(reader: asyncio.StreamReader) -> bytes | None:
+    content_length: int | None = None
+    while True:
+        line = await reader.readline()
+        if not line:
+            return None
+        if line in (b"\r\n", b"\n"):
+            break
+        lower = line.lower()
+        if lower.startswith(b"content-length:"):
+            try:
+                content_length = int(line.split(b":", 1)[1].strip())
+            except ValueError:
+                return None
+    if content_length is None or content_length < 0:
+        return None
+    try:
+        return await reader.readexactly(content_length)
+    except asyncio.IncompleteReadError:
+        return None
+
+
+class LspSigHelpBridge:
+    def __init__(self, cmd: list[str]) -> None:
+        self.cmd = cmd
+        self.open_uris: set[str] = set()
+        self.pending_internal: dict[str, asyncio.Future[Any]] = {}
+        self.next_internal_id = 1
+        self.proc: asyncio.subprocess.Process | None = None
+        self.server_write_lock = asyncio.Lock()
+        self.client_write_lock = asyncio.Lock()
+        self.sock_server: asyncio.AbstractServer | None = None
+        self.sock_path: Path | None = None
+
+    async def _send_to_server(self, payload: bytes) -> None:
+        if not self.proc or not self.proc.stdin:
+            return
+        async with self.server_write_lock:
+            self.proc.stdin.write(_encode_lsp(payload))
+            await self.proc.stdin.drain()
+
+    async def _send_to_client(self, writer: asyncio.StreamWriter, payload: bytes) -> None:
+        async with self.client_write_lock:
+            writer.write(_encode_lsp(payload))
+            await writer.drain()
+
+    async def _start_socket(self) -> None:
+        try:
+            sock_dir = _socket_dir()
+            sock_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                os.chmod(sock_dir, 0o700)
+            except OSError:
+                pass
+            for entry in sock_dir.glob("*.sock"):
+                try:
+                    pid = int(entry.stem)
+                    if not _pid_alive(pid):
+                        entry.unlink(missing_ok=True)
+                except (ValueError, OSError):
+                    pass
+            sock_path = sock_dir / f"{os.getpid()}.sock"
+            sock_path.unlink(missing_ok=True)
+            self.sock_path = sock_path
+            self.sock_server = await asyncio.start_unix_server(
+                self._handle_sighelp_client, path=str(sock_path)
+            )
+            try:
+                os.chmod(sock_path, 0o600)
+            except OSError:
+                pass
+            atexit.register(self._cleanup_socket)
+        except Exception:
+            self.sock_server = None
+
+    def _cleanup_socket(self) -> None:
+        if self.sock_server is not None:
+            try:
+                self.sock_server.close()
+            except Exception:
+                pass
+            self.sock_server = None
+        if self.sock_path is not None:
+            try:
+                self.sock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self.sock_path = None
+
+    async def _handle_sighelp_client(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        req_id: str | None = None
+        try:
+            raw = await asyncio.wait_for(reader.readline(), timeout=2.0)
+            if not raw:
+                return
+            req = json.loads(raw.decode("utf-8"))
+            uri = str(req.get("uri") or "")
+            line = int(req.get("line", 0))
+            character = int(req.get("character", 0))
+
+            if not uri or uri not in self.open_uris:
+                resp: dict[str, Any] = {"matched": False, "result": None}
+            else:
+                req_id = f"__kate_sighelp_{self.next_internal_id}"
+                self.next_internal_id += 1
+                loop = asyncio.get_running_loop()
+                fut: asyncio.Future[Any] = loop.create_future()
+                self.pending_internal[req_id] = fut
+
+                lsp_msg = {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "method": "textDocument/signatureHelp",
+                    "params": {
+                        "textDocument": {"uri": uri},
+                        "position": {"line": line, "character": character},
+                    },
+                }
+                await self._send_to_server(
+                    json.dumps(lsp_msg, ensure_ascii=False).encode("utf-8")
+                )
+                result = await asyncio.wait_for(fut, timeout=2.0)
+                resp = {"matched": True, "result": result}
+
+            writer.write((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8"))
+            await writer.drain()
+        except Exception:
+            try:
+                writer.write(b'{"matched": false, "result": null}\n')
+                await writer.drain()
+            except Exception:
+                pass
+        finally:
+            if req_id is not None:
+                self.pending_internal.pop(req_id, None)
+            try:
+                writer.close()
+                await writer.wait_closed()
+            except Exception:
+                pass
+
+    async def _pump_client_to_server(self, client_reader: asyncio.StreamReader) -> None:
+        while True:
+            payload = await _read_lsp_message(client_reader)
+            if payload is None:
+                break
+            try:
+                msg = json.loads(payload.decode("utf-8"))
+                method = msg.get("method")
+                if method == "textDocument/didOpen":
+                    uri = ((msg.get("params") or {}).get("textDocument") or {}).get("uri")
+                    if isinstance(uri, str) and uri:
+                        self.open_uris.add(uri)
+                elif method == "textDocument/didClose":
+                    uri = ((msg.get("params") or {}).get("textDocument") or {}).get("uri")
+                    if isinstance(uri, str):
+                        self.open_uris.discard(uri)
+                elif method == "shutdown":
+                    self._cleanup_socket()
+            except Exception:
+                pass
+            await self._send_to_server(payload)
+
+        if self.proc and self.proc.stdin:
+            try:
+                self.proc.stdin.close()
+            except Exception:
+                pass
+
+    async def _pump_server_to_client(self, client_writer: asyncio.StreamWriter) -> None:
+        assert self.proc and self.proc.stdout
+        while True:
+            payload = await _read_lsp_message(self.proc.stdout)
+            if payload is None:
+                break
+            intercepted = False
+            if self.pending_internal:
+                try:
+                    msg = json.loads(payload.decode("utf-8"))
+                    msg_id = msg.get("id")
+                    if isinstance(msg_id, str) and msg_id in self.pending_internal:
+                        fut = self.pending_internal.pop(msg_id)
+                        if not fut.done():
+                            fut.set_result(None if "error" in msg else msg.get("result"))
+                        intercepted = True
+                except Exception:
+                    pass
+            if not intercepted:
+                await self._send_to_client(client_writer, payload)
+
+    async def run(self) -> int:
+        loop = asyncio.get_running_loop()
+
+        # Connect asyncio streams to our stdin / stdout pipes
+        client_reader = asyncio.StreamReader(limit=32 * 1024 * 1024)
+        await loop.connect_read_pipe(
+            lambda: asyncio.StreamReaderProtocol(client_reader), sys.stdin.buffer
+        )
+        w_transport, w_protocol = await loop.connect_write_pipe(
+            asyncio.streams.FlowControlMixin, sys.stdout.buffer
+        )
+        client_writer = asyncio.StreamWriter(w_transport, w_protocol, client_reader, loop)
+
+        self.proc = await asyncio.create_subprocess_exec(
+            *self.cmd,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=None,  # inherit stderr so Kate's LSP Output logs keep working
+            limit=32 * 1024 * 1024,
+        )
+
+        await self._start_socket()
+
+        t_in = asyncio.create_task(self._pump_client_to_server(client_reader))
+        t_out = asyncio.create_task(self._pump_server_to_client(client_writer))
+        done, pending = await asyncio.wait({t_in, t_out}, return_when=asyncio.FIRST_COMPLETED)
+        for task in pending:
+            task.cancel()
+        self._cleanup_socket()
+
+        if self.proc.returncode is None:
+            try:
+                await asyncio.wait_for(self.proc.wait(), timeout=2.0)
+            except asyncio.TimeoutError:
+                self.proc.terminate()
+                try:
+                    await asyncio.wait_for(self.proc.wait(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    self.proc.kill()
+        return int(self.proc.returncode or 0)
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        sys.stderr.write("Usage: kate-lsp-bridge <lsp-command> [args...]\n")
+        return 2
+    bridge = LspSigHelpBridge(sys.argv[1:])
+
+    def _on_signal(_signum: int, _frame: Any) -> None:
+        bridge._cleanup_socket()
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+
+    try:
+        return asyncio.run(bridge.run())
+    finally:
+        bridge._cleanup_socket()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

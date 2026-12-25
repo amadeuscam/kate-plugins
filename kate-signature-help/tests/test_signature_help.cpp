@@ -92,12 +92,47 @@ private Q_SLOTS:
             QStringLiteral(",")));
     }
 
+    void testJsDocAndMultiLangImports()
+    {
+        QString summary;
+        QMap<QString, QString> params;
+        SignatureParser::parsePythonDocstring(
+            QStringLiteral("Fetch a user.\n@param {string} id - User identifier.\n@param {boolean} [verbose] Include details.\n@returns User object"),
+            &summary,
+            &params);
+        QCOMPARE(summary, QStringLiteral("Fetch a user."));
+        QCOMPARE(params.value(QStringLiteral("id")), QStringLiteral("User identifier."));
+        QCOMPARE(params.value(QStringLiteral("verbose")), QStringLiteral("Include details."));
+
+        // TypeScript multi-import
+        QVERIFY(SignatureParser::shouldTriggerMultiImport(
+            QStringLiteral("TypeScript"),
+            QStringLiteral("app.ts"),
+            QStringLiteral("import { useState, "),
+            QStringLiteral("import { useState, "),
+            QStringLiteral(" ")));
+        // Rust multi-import
+        QVERIFY(SignatureParser::shouldTriggerMultiImport(
+            QStringLiteral("Rust"),
+            QStringLiteral("main.rs"),
+            QStringLiteral("use std::collections::{HashMap, "),
+            QStringLiteral("use std::collections::{HashMap, "),
+            QStringLiteral(" ")));
+        // Non-import brace in Rust must not trigger
+        QVERIFY(!SignatureParser::shouldTriggerMultiImport(
+            QStringLiteral("Rust"),
+            QStringLiteral("main.rs"),
+            QStringLiteral("let p = Point { x: 1, "),
+            QStringLiteral("let p = Point { x: 1, "),
+            QStringLiteral(" ")));
+    }
+
     void testPluginBinaryLoads()
     {
         QPluginLoader loader(QStringLiteral(PLUGIN_PATH));
         QVERIFY2(loader.metaData().value(QStringLiteral("MetaData")).isObject(), qPrintable(loader.errorString()));
         const auto kplugin = loader.metaData().value(QStringLiteral("MetaData")).toObject().value(QStringLiteral("KPlugin")).toObject();
-        QCOMPARE(kplugin.value(QStringLiteral("Name")).toString(), QStringLiteral("Signature Help & Python Multi-Import"));
+        QCOMPARE(kplugin.value(QStringLiteral("Name")).toString(), QStringLiteral("Signature Help & Multi-Import"));
     }
 };
 

@@ -42,5 +42,10 @@ bool isInsideFunctionCall(const QString &prefixBeforeCursor);
 bool shouldTriggerPythonMultiImport(const QString &linePrefixBeforeCursor,
                                     const QString &recentLinesBeforeCursor,
                                     const QString &insertedText);
+bool shouldTriggerMultiImport(const QString &languageMode,
+                              const QString &fileName,
+                              const QString &linePrefixBeforeCursor,
+                              const QString &recentLinesBeforeCursor,
+                              const QString &insertedText);
 
 } // namespace SignatureParser

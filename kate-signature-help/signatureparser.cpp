@@ -70,11 +70,33 @@ void parsePythonDocstring(const QString &rawDoc, QString *summaryOut, QMap<QStri
         QStringLiteral(R"(^(Args|Arguments|Parameters|Params|Returns|Return|Raises|Yields|Examples?|Notes?|Attributes)\s*:?\s*$)"),
         QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression sphinxParamRe(QStringLiteral(R"(^:param(?:\s+[^:]+)?\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.*)$)"));
+    // JSDoc (@param {Type} name - desc) and Doxygen (\param name desc / @param name desc)
+    static const QRegularExpression jsdocParamRe(
+        QStringLiteral(R"(^(?:@|\\)param\s+(?:\{[^}]*\}\s+)?\[?([A-Za-z_$][A-Za-z0-9_$]*)(?:=[^\]]+)?\]?\s*[:\-]?\s*(.*)$)"));
     static const QRegularExpression googleParamRe(QStringLiteral(R"(^\s{2,}(?:\*{0,2})([A-Za-z_][A-Za-z0-9_]*)(?:\s*\([^)]*\))?\s*:\s*(.*)$)"));
 
     for (int i = 0; i < lines.size(); ++i) {
         const QString raw = lines.at(i);
         const QString trimmed = raw.trimmed();
+
+        // JSDoc / Doxygen @param or \param
+        const auto jsm = jsdocParamRe.match(trimmed);
+        if (jsm.hasMatch()) {
+            flushParam();
+            inArgsSection = false;
+            stopSummary = true;
+            currentParam = jsm.captured(1);
+            if (!jsm.captured(2).trimmed().isEmpty()) {
+                currentParamDesc.append(jsm.captured(2).trimmed());
+            }
+            continue;
+        }
+        if (trimmed.startsWith(QLatin1String("@return")) || trimmed.startsWith(QLatin1String("\\return"))
+            || trimmed.startsWith(QLatin1String("@throws")) || trimmed.startsWith(QLatin1String("@example"))) {
+            flushParam();
+            stopSummary = true;
+            continue;
+        }
 
         // Sphinx-style :param name: desc
         const auto spm = sphinxParamRe.match(trimmed);
@@ -423,6 +445,64 @@ bool shouldTriggerPythonMultiImport(const QString &linePrefixBeforeCursor,
             || (typedNewline && trimmedLine.isEmpty())) {
             return true;
         }
+    }
+
+    return false;
+}
+
+bool shouldTriggerMultiImport(const QString &languageMode,
+                              const QString &fileName,
+                              const QString &linePrefixBeforeCursor,
+                              const QString &recentLinesBeforeCursor,
+                              const QString &insertedText)
+{
+    if (insertedText.isEmpty()) {
+        return false;
+    }
+    const QString mode = languageMode.toLower();
+    const QString name = fileName.toLower();
+
+    // Python
+    if (mode.contains(QStringLiteral("python")) || name.endsWith(QLatin1String(".py")) || name.endsWith(QLatin1String(".pyi"))) {
+        return shouldTriggerPythonMultiImport(linePrefixBeforeCursor, recentLinesBeforeCursor, insertedText);
+    }
+
+    const bool typedComma = insertedText.endsWith(QLatin1Char(','));
+    const bool typedSpace = (insertedText == QLatin1String(" "));
+    const bool typedNewline = insertedText.contains(QLatin1Char('\n'));
+    if (!typedComma && !typedSpace && !typedNewline) {
+        return false;
+    }
+
+    // TypeScript / JavaScript: import { Foo, | } from '...'
+    const bool isJsTs = mode.contains(QStringLiteral("typescript")) || mode.contains(QStringLiteral("javascript"))
+        || name.endsWith(QLatin1String(".ts")) || name.endsWith(QLatin1String(".tsx"))
+        || name.endsWith(QLatin1String(".js")) || name.endsWith(QLatin1String(".jsx"))
+        || name.endsWith(QLatin1String(".mjs")) || name.endsWith(QLatin1String(".mts"));
+    if (isJsTs) {
+        static const QRegularExpression openJsImportRe(QStringLiteral(R"((?:^|\n)\s*import\s+(?:type\s+)?\{[^}]*$)"));
+        if (openJsImportRe.match(recentLinesBeforeCursor).hasMatch()) {
+            const QString trimmed = linePrefixBeforeCursor.trimmed();
+            if (typedComma || (typedSpace && (trimmed.endsWith(QLatin1Char(',')) || trimmed.endsWith(QLatin1Char('{'))))
+                || (typedNewline && trimmed.isEmpty())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Rust: use std::collections::{HashMap, |}
+    const bool isRust = mode.contains(QStringLiteral("rust")) || name.endsWith(QLatin1String(".rs"));
+    if (isRust) {
+        static const QRegularExpression openRustUseRe(QStringLiteral(R"((?:^|\n)\s*(?:pub(?:\([^)]*\))?\s+)?use\s+[^;]*\{[^}]*$)"));
+        if (openRustUseRe.match(recentLinesBeforeCursor).hasMatch()) {
+            const QString trimmed = linePrefixBeforeCursor.trimmed();
+            if (typedComma || (typedSpace && (trimmed.endsWith(QLatin1Char(',')) || trimmed.endsWith(QLatin1Char('{'))))
+                || (typedNewline && trimmed.isEmpty())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     return false;

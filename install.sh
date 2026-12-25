@@ -115,6 +115,7 @@ fi
 
 BUILT_SOS=()
 HAS_COPILOT=0
+HAS_SIGHELP=0
 
 for plugin in "${PLUGINS[@]}"; do
     echo "==> Building $plugin..."
@@ -125,6 +126,8 @@ for plugin in "${PLUGINS[@]}"; do
 
     if [[ "$plugin" == "kate-copilot" ]]; then
         HAS_COPILOT=1
+    elif [[ "$plugin" == "kate-signature-help" ]]; then
+        HAS_SIGHELP=1
     fi
 
     if [[ "$RUN_TESTS" -eq 1 ]]; then
@@ -195,6 +198,16 @@ if [[ "$HAS_COPILOT" -eq 1 ]]; then
         if [[ -f "$ROOT_DIR/kate-copilot/plugin/icons/kate-copilot.svg" ]]; then
             sudo install -m 644 "$ROOT_DIR/kate-copilot/plugin/icons/kate-copilot.svg" "$COPILOT_ICON_DEST/kate-copilot.svg"
         fi
+    fi
+fi
+
+if [[ "$HAS_SIGHELP" -eq 1 && -f "$ROOT_DIR/kate-signature-help/lsp/kate-lsp-bridge" ]]; then
+    echo "==> Installing kate-lsp-bridge helper..."
+    if [[ "$MODE" == "user" ]]; then
+        mkdir -p "$HOME/.local/bin"
+        install -m 755 "$ROOT_DIR/kate-signature-help/lsp/kate-lsp-bridge" "$HOME/.local/bin/kate-lsp-bridge"
+    else
+        sudo install -m 755 "$ROOT_DIR/kate-signature-help/lsp/kate-lsp-bridge" "/usr/local/bin/kate-lsp-bridge"
     fi
 fi
 

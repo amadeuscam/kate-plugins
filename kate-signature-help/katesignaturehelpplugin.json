@@ -1,9 +1,9 @@
 {
     "KPlugin": {
-        "Description": "VS Code-style floating Parameter Hints (Signature Help) card and Python multi-import auto-completion for Kate",
-        "Description[es]": "Tarjeta flotante de parámetros de función (Signature Help) estilo VS Code y autocompletado multi-import en Python",
+        "Description": "VS Code-style floating Parameter Hints (Signature Help) card for any LSP language and multi-import auto-completion (Python, TS/JS, Rust)",
+        "Description[es]": "Tarjeta flotante de parámetros de función (Signature Help) estilo VS Code para cualquier LSP y multi-import automático (Python, TS/JS, Rust)",
         "Icon": "code-function",
-        "Name": "Signature Help & Python Multi-Import",
-        "Name[es]": "Parámetros de función (VS Code) y Multi-Import Python"
+        "Name": "Signature Help & Multi-Import",
+        "Name[es]": "Parámetros de función (VS Code) y Multi-Import"
     }
 }

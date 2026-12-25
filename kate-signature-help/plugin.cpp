@@ -182,19 +182,6 @@ private Q_SLOTS:
     }
 
 private:
-    static bool isPythonDocument(KTextEditor::Document *doc)
-    {
-        if (!doc) {
-            return false;
-        }
-        const QString mode = doc->highlightingMode().toLower();
-        if (mode.contains(QStringLiteral("python"))) {
-            return true;
-        }
-        const QString name = doc->documentName().toLower();
-        return name.endsWith(QLatin1String(".py")) || name.endsWith(QLatin1String(".pyi"));
-    }
-
     void hideAll()
     {
         m_queryTimer.stop();
@@ -267,13 +254,13 @@ private:
                             return;
                         }
 
-                        // 1. Python multi-import auto-completion: "from mod import Foo, |" and multiline "from mod import (\n Foo,\n |"
-                        if (isPythonDocument(d)) {
+                        // 1. Multi-import auto-completion (Python, TypeScript/JavaScript, Rust)
+                        {
                             const KTextEditor::Cursor cur = safeView->cursorPosition();
                             const QString linePrefix = d->text(KTextEditor::Range(KTextEditor::Cursor(cur.line(), 0), cur));
                             const int ctxStart = qMax(0, cur.line() - 12);
                             const QString recentLines = d->text(KTextEditor::Range(KTextEditor::Cursor(ctxStart, 0), cur));
-                            if (SignatureParser::shouldTriggerPythonMultiImport(linePrefix, recentLines, text)) {
+                            if (SignatureParser::shouldTriggerMultiImport(d->highlightingMode(), d->documentName(), linePrefix, recentLines, text)) {
                                 QTimer::singleShot(35, safeView.data(), [safeView]() {
                                     if (safeView && !safeView->isCompletionActive()) {
                                         safeView->forceCompletion();
