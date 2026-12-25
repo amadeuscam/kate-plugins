@@ -2,6 +2,10 @@
 #include "fileops.h"
 #include "gitstatus.h"
 
+#include <KPluginFactory>
+#include <KTextEditor/ConfigPage>
+#include <KTextEditor/Plugin>
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -11,6 +15,7 @@
 #include <QPluginLoader>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <memory>
 
 class TestFileExplorer : public QObject
 {
@@ -236,6 +241,46 @@ private Q_SLOTS:
         QVERIFY2(glowPixels > 5, qPrintable(QStringLiteral("Expected illuminated branch pixels, got %1").arg(glowPixels)));
         QCOMPARE(strayOuterPixels, 0);
 
+        // Verify custom color setting actually renders custom pixels in the branch gutter
+        ExplorerStyleSettings customStyle;
+        customStyle.activeColor = QColor(QStringLiteral("#3fb950"));
+        customStyle.branchLineWidth = 2.0;
+        tree.setStyleSettings(customStyle);
+        model.setOpenDocuments({nested}, nested);
+        QTest::qWait(40);
+        img.fill(QColor(QStringLiteral("#0f131a")));
+        tree.viewport()->render(&img);
+        int greenPixels = 0;
+        const QColor expectedGreen(QStringLiteral("#3fb950"));
+        for (int y = activeRect.top(); y <= activeRect.bottom() && y < img.height(); ++y) {
+            for (int x = 16; x < activeRect.left() && x < img.width(); ++x) {
+                const QColor c = img.pixelColor(x, y);
+                if (qAbs(c.red() - expectedGreen.red()) < 30 && qAbs(c.green() - expectedGreen.green()) < 30
+                    && qAbs(c.blue() - expectedGreen.blue()) < 30) {
+                    ++greenPixels;
+                }
+            }
+        }
+        QVERIFY2(greenPixels > 5, qPrintable(QStringLiteral("Expected custom green branch pixels, got %1").arg(greenPixels)));
+
+        // Verify disabling highlightBranchLines turns off illuminated branch lines cleanly
+        customStyle.highlightBranchLines = false;
+        tree.setStyleSettings(customStyle);
+        QTest::qWait(40);
+        img.fill(QColor(QStringLiteral("#0f131a")));
+        tree.viewport()->render(&img);
+        int disabledGreenPixels = 0;
+        for (int y = activeRect.top(); y <= activeRect.bottom() && y < img.height(); ++y) {
+            for (int x = 16; x < activeRect.left() && x < img.width(); ++x) {
+                const QColor c = img.pixelColor(x, y);
+                if (qAbs(c.red() - expectedGreen.red()) < 30 && qAbs(c.green() - expectedGreen.green()) < 30
+                    && qAbs(c.blue() - expectedGreen.blue()) < 30) {
+                    ++disabledGreenPixels;
+                }
+            }
+        }
+        QCOMPARE(disabledGreenPixels, 0);
+
         // Closing nested immediately clears ancestor flags
         model.setOpenDocuments({}, QString());
         QVERIFY(!model.hasOpenDescendant(dirLang));
@@ -248,6 +293,24 @@ private Q_SLOTS:
         QVERIFY2(loader.metaData().value(QStringLiteral("MetaData")).isObject(), qPrintable(loader.errorString()));
         const auto kplugin = loader.metaData().value(QStringLiteral("MetaData")).toObject().value(QStringLiteral("KPlugin")).toObject();
         QCOMPARE(kplugin.value(QStringLiteral("Name")).toString(), QStringLiteral("File Explorer (VS Code)"));
+
+        // Actually instantiate the KTextEditor::Plugin and its KTextEditor::ConfigPage from the compiled .so
+        QObject *rawFactory = loader.instance();
+        QVERIFY2(rawFactory != nullptr, qPrintable(loader.errorString()));
+        auto *factory = qobject_cast<KPluginFactory *>(rawFactory);
+        QVERIFY(factory != nullptr);
+        std::unique_ptr<KTextEditor::Plugin> plugin(factory->create<KTextEditor::Plugin>(nullptr, QVariantList()));
+        QVERIFY(plugin != nullptr);
+        QCOMPARE(plugin->configPages(), 1);
+
+        std::unique_ptr<KTextEditor::ConfigPage> page(plugin->configPage(0, nullptr));
+        QVERIFY(page != nullptr);
+        QCOMPARE(page->name(), QStringLiteral("Explorador de archivos"));
+        QVERIFY(!page->fullName().isEmpty());
+        QSignalSpy changedSpy(page.get(), &KTextEditor::ConfigPage::changed);
+        page->defaults();
+        QVERIFY(changedSpy.count() >= 1);
+        page->reset();
     }
 };
 

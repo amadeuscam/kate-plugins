@@ -15,6 +15,7 @@ add_library(katefileexplorerplugin MODULE
     plugin.cpp
     explorerwidget.cpp
     explorermodel.cpp
+    explorersettings.cpp
     fileops.cpp
     gitstatus.cpp
 )
@@ -35,12 +36,15 @@ enable_testing()
 add_executable(test_file_explorer
     tests/test_file_explorer.cpp
     explorermodel.cpp
+    explorersettings.cpp
     fileops.cpp
     gitstatus.cpp
 )
 target_include_directories(test_file_explorer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(test_file_explorer PRIVATE PLUGIN_PATH="$<TARGET_FILE:katefileexplorerplugin>")
 target_link_libraries(test_file_explorer PRIVATE
+    KF6::CoreAddons
+    KF6::TextEditor
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets

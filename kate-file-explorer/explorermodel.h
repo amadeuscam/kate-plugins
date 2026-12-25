@@ -1,5 +1,6 @@
 #pragma once
 
+#include "explorersettings.h"
 #include "gitstatus.h"
 
 #include <QFileSystemModel>
@@ -93,7 +94,11 @@ class ExplorerItemDelegate : public QStyledItemDelegate
 public:
     explicit ExplorerItemDelegate(QObject *parent = nullptr);
 
+    void setStyleSettings(const ExplorerStyleSettings &settings);
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
+
+private:
+    ExplorerStyleSettings m_style;
 };
 
 class ExplorerTreeView : public QTreeView
@@ -104,6 +109,7 @@ public:
     explicit ExplorerTreeView(QWidget *parent = nullptr);
 
     void setExplorerModels(ExplorerFileModel *fsModel, ExplorerFilterProxy *proxy);
+    void setStyleSettings(const ExplorerStyleSettings &settings);
 
 protected:
     void drawBranches(QPainter *painter, const QRect &rect, const QModelIndex &index) const override;
@@ -114,4 +120,5 @@ private:
 
     QPointer<ExplorerFileModel> m_fsModel;
     QPointer<ExplorerFilterProxy> m_proxy;
+    ExplorerStyleSettings m_style;
 };

@@ -442,6 +442,11 @@ ExplorerItemDelegate::ExplorerItemDelegate(QObject *parent)
 {
 }
 
+void ExplorerItemDelegate::setStyleSettings(const ExplorerStyleSettings &settings)
+{
+    m_style = settings;
+}
+
 void ExplorerItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
 {
     QStyleOptionViewItem opt = option;
@@ -451,22 +456,22 @@ void ExplorerItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &
     const bool isCut = index.data(ExplorerFileModel::IsCutRole).toBool();
     const bool isActive = index.data(ExplorerFileModel::IsActiveDocumentRole).toBool();
     const bool isSelected = (opt.state & QStyle::State_Selected);
-    const bool isDark = opt.palette.color(QPalette::Base).lightness() < 128;
 
-    if (isActive) {
+    if (isActive && m_style.highlightActiveRow) {
         opt.font.setBold(true);
+        const QColor accent = m_style.activeColor.isValid() ? m_style.activeColor : QColor(QStringLiteral("#4fc1ff"));
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
         const QRect pillRect = opt.rect.adjusted(2, 1, -2, -1);
-        if (!isSelected) {
-            const QColor fill = isDark ? QColor(61, 174, 233, 56) : QColor(9, 105, 218, 36);
+        if (!isSelected && m_style.rowFillOpacityPct > 0) {
+            QColor fill = accent;
+            fill.setAlpha(qBound(0, static_cast<int>((m_style.rowFillOpacityPct * 255) / 100), 255));
             painter->setPen(Qt::NoPen);
             painter->setBrush(fill);
             painter->drawRoundedRect(pillRect, 4, 4);
         }
-        const QColor barColor = isDark ? QColor(QStringLiteral("#4fc1ff")) : QColor(QStringLiteral("#0969da"));
         painter->setPen(Qt::NoPen);
-        painter->setBrush(barColor);
+        painter->setBrush(accent);
         painter->drawRoundedRect(QRect(pillRect.left(), pillRect.top() + 2, 3, qMax(4, pillRect.height() - 4)), 1.5, 1.5);
         painter->restore();
     }
@@ -523,6 +528,14 @@ void ExplorerTreeView::setExplorerModels(ExplorerFileModel *fsModel, ExplorerFil
     m_proxy = proxy;
 }
 
+void ExplorerTreeView::setStyleSettings(const ExplorerStyleSettings &settings)
+{
+    m_style = settings;
+    if (viewport()) {
+        viewport()->update();
+    }
+}
+
 QString ExplorerTreeView::pathForProxyIndex(const QModelIndex &proxyIndex) const
 {
     if (!proxyIndex.isValid() || !m_fsModel || !m_proxy) {
@@ -548,7 +561,7 @@ void ExplorerTreeView::drawBranches(QPainter *painter, const QRect &rect, const 
 {
     QTreeView::drawBranches(painter, rect, index);
 
-    if (!m_fsModel || !m_proxy || !index.isValid() || rect.width() <= 0) {
+    if (!m_style.highlightBranchLines || !m_fsModel || !m_proxy || !index.isValid() || rect.width() <= 0) {
         return;
     }
 
@@ -566,8 +579,8 @@ void ExplorerTreeView::drawBranches(QPainter *painter, const QRect &rect, const 
     }
 
     const int indent = qMax(1, indentation());
-    const bool isDark = palette().color(QPalette::Base).lightness() < 128;
-    const QColor activeLineColor = isDark ? QColor(QStringLiteral("#4fc1ff")) : QColor(QStringLiteral("#0969da"));
+    const QColor activeLineColor = m_style.activeColor.isValid() ? m_style.activeColor : QColor(QStringLiteral("#4fc1ff"));
+    const qreal lineWidth = qBound(1.0, m_style.branchLineWidth, 4.0);
 
     const QString rowPath = pathForProxyIndex(index);
     const bool rowIsActive = m_fsModel->isActiveDocument(rowPath);
@@ -616,7 +629,7 @@ void ExplorerTreeView::drawBranches(QPainter *painter, const QRect &rect, const 
 
         const bool rowHasChevron = isDirectParentCol && m_proxy->hasChildren(index);
 
-        QPen pen(activeLineColor, 1.75);
+        QPen pen(activeLineColor, lineWidth);
         pen.setCapStyle(Qt::FlatCap);
         painter->setPen(pen);
         if (rowHasChevron) {

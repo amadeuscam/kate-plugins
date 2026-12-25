@@ -1,5 +1,7 @@
 #pragma once
 
+#include "explorersettings.h"
+
 #include <QPointer>
 #include <QString>
 #include <QStringList>
@@ -7,6 +9,7 @@
 
 class ExplorerFileModel;
 class ExplorerFilterProxy;
+class ExplorerItemDelegate;
 class ExplorerTreeView;
 class GitStatusTracker;
 
@@ -36,6 +39,10 @@ public:
     void revealActiveDocument();
     void openFolderDialog();
     void syncRootWithActiveDocument(bool force = false);
+    void applyStyleSettings(const ExplorerStyleSettings &settings);
+
+Q_SIGNALS:
+    void configureRequested();
 
 private Q_SLOTS:
     void onItemActivated(const QModelIndex &proxyIndex);
@@ -85,6 +92,7 @@ private:
     QToolButton *m_rootBtn = nullptr;
     QToolButton *m_hiddenBtn = nullptr;
     QLineEdit *m_filterEdit = nullptr;
+    ExplorerItemDelegate *m_delegate = nullptr;
     ExplorerTreeView *m_tree = nullptr;
     QLabel *m_statusLabel = nullptr;
 

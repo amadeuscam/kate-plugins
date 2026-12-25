@@ -153,6 +153,9 @@ ExplorerWidget::ExplorerWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
     m_hiddenBtn->setChecked(m_showHidden);
     connect(m_hiddenBtn, &QToolButton::toggled, this, &ExplorerWidget::actionToggleHidden);
 
+    auto *settingsBtn = makeIconBtn(QStringLiteral("configure"), QStringLiteral("⚙"), QStringLiteral("Configurar colores y apariencia…"));
+    connect(settingsBtn, &QToolButton::clicked, this, &ExplorerWidget::configureRequested);
+
     rootLayout->addLayout(headerRow);
 
     // Quick filter input
@@ -172,7 +175,9 @@ ExplorerWidget::ExplorerWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
     m_tree->setObjectName(QStringLiteral("kateFileExplorerTree"));
     m_tree->setModel(m_proxy);
     m_tree->setExplorerModels(m_fsModel, m_proxy);
-    m_tree->setItemDelegate(new ExplorerItemDelegate(m_tree));
+    m_delegate = new ExplorerItemDelegate(m_tree);
+    m_tree->setItemDelegate(m_delegate);
+    applyStyleSettings(ExplorerStyleSettings::load());
     m_tree->setHeaderHidden(true);
     m_tree->setUniformRowHeights(true);
     m_tree->setAnimated(false);
@@ -372,6 +377,19 @@ void ExplorerWidget::syncOpenDocuments(const QString &excludePath)
     if (m_tree && m_tree->viewport()) {
         // Force immediate real-time repaint of both rows and tree branch lines
         m_tree->viewport()->update();
+    }
+}
+
+void ExplorerWidget::applyStyleSettings(const ExplorerStyleSettings &settings)
+{
+    if (m_delegate) {
+        m_delegate->setStyleSettings(settings);
+    }
+    if (m_tree) {
+        m_tree->setStyleSettings(settings);
+        if (m_tree->viewport()) {
+            m_tree->viewport()->update();
+        }
     }
 }
 
@@ -836,6 +854,9 @@ void ExplorerWidget::onContextMenuRequested(const QPoint &pos)
         });
         menu.addAction(QIcon::fromTheme(QStringLiteral("go-up")), QStringLiteral("Subir un nivel"), this, &ExplorerWidget::actionGoUp);
         menu.addAction(QIcon::fromTheme(QStringLiteral("folder-open")), QStringLiteral("Cambiar carpeta raíz…"), this, &ExplorerWidget::openFolderDialog);
+        menu.addAction(QIcon::fromTheme(QStringLiteral("configure")), QStringLiteral("Configurar colores y apariencia…"), this, [this]() {
+            Q_EMIT configureRequested();
+        });
     }
 
     menu.exec(m_tree->viewport()->mapToGlobal(pos));
