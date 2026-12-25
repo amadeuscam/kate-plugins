@@ -1,0 +1,105 @@
+#include "signatureparser.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPluginLoader>
+#include <QtTest>
+
+class TestSignatureHelp : public QObject
+{
+    Q_OBJECT
+
+private Q_SLOTS:
+    void testParseGoogleDocstringAndOffsetParams()
+    {
+        QJsonObject p0;
+        p0.insert(QStringLiteral("label"), QJsonArray{1, 14});
+        QJsonObject p1;
+        p1.insert(QStringLiteral("label"), QJsonArray{16, 49});
+        QJsonObject p2;
+        p2.insert(QStringLiteral("label"), QJsonArray{51, 64});
+
+        QJsonObject sigObj;
+        sigObj.insert(QStringLiteral("label"),
+                      QStringLiteral("(template: str, template_format: str = \"f-string\", **kwargs: Any) -> SystemMessagePromptTemplate"));
+        sigObj.insert(QStringLiteral("documentation"),
+                      QStringLiteral("Create a class from a string template.\n\nArgs:\n    template: a template.\n    template_format: format for the template.\n\nReturns:\n    A SystemMessagePromptTemplate."));
+        sigObj.insert(QStringLiteral("parameters"), QJsonArray{p0, p1, p2});
+
+        QJsonObject obj;
+        obj.insert(QStringLiteral("activeSignature"), 0);
+        obj.insert(QStringLiteral("activeParameter"), 0);
+        obj.insert(QStringLiteral("signatures"), QJsonArray{sigObj});
+        const auto data = SignatureParser::parseJson(obj);
+
+        QCOMPARE(data.signatures.size(), 1);
+        const auto &sig = data.signatures.first();
+        QCOMPARE(sig.params.size(), 3);
+        QCOMPARE(sig.params.at(0).name, QStringLiteral("template"));
+        QCOMPARE(sig.params.at(0).doc, QStringLiteral("a template."));
+        QCOMPARE(sig.params.at(1).name, QStringLiteral("template_format"));
+        QCOMPARE(sig.params.at(1).doc, QStringLiteral("format for the template."));
+        QCOMPARE(sig.summaryDoc, QStringLiteral("Create a class from a string template."));
+
+        const QString html = SignatureParser::renderSignatureHtml(sig, 0, true);
+        QVERIFY(html.contains(QStringLiteral("#4fc1ff")));
+        QVERIFY(html.contains(QStringLiteral("template: str")));
+    }
+
+    void testIsInsideFunctionCall()
+    {
+        QVERIFY(SignatureParser::isInsideFunctionCall(QStringLiteral("json.loads(")));
+        QVERIFY(SignatureParser::isInsideFunctionCall(QStringLiteral("SystemMessagePromptTemplate.from_template(\"\" \\\n\"")));
+        QVERIFY(SignatureParser::isInsideFunctionCall(QStringLiteral("foo(bar(1, 2), ")));
+        QVERIFY(!SignatureParser::isInsideFunctionCall(QStringLiteral("json.loads(x)")));
+        QVERIFY(!SignatureParser::isInsideFunctionCall(QStringLiteral("def my_func(")));
+        QVERIFY(!SignatureParser::isInsideFunctionCall(QStringLiteral("class Foo(")));
+        QVERIFY(!SignatureParser::isInsideFunctionCall(QStringLiteral("from json import (")));
+        QVERIFY(!SignatureParser::isInsideFunctionCall(QStringLiteral("if (x > 1")));
+    }
+
+    void testPythonMultiImportTrigger()
+    {
+        QVERIFY(SignatureParser::shouldTriggerPythonMultiImport(
+            QStringLiteral("from langchain_core.prompts import ChatPromptTemplate,"),
+            QStringLiteral("from langchain_core.prompts import ChatPromptTemplate,"),
+            QStringLiteral(",")));
+
+        QVERIFY(SignatureParser::shouldTriggerPythonMultiImport(
+            QStringLiteral("from langchain_core.prompts import ChatPromptTemplate, "),
+            QStringLiteral("from langchain_core.prompts import ChatPromptTemplate, "),
+            QStringLiteral(" ")));
+
+        QVERIFY(SignatureParser::shouldTriggerPythonMultiImport(
+            QStringLiteral("from json import "),
+            QStringLiteral("from json import "),
+            QStringLiteral(" ")));
+
+        QVERIFY(SignatureParser::shouldTriggerPythonMultiImport(
+            QStringLiteral("    "),
+            QStringLiteral("from json import (\n    loads,\n    "),
+            QStringLiteral("\n    ")));
+
+        // Must NOT trigger on commas inside function calls or lists
+        QVERIFY(!SignatureParser::shouldTriggerPythonMultiImport(
+            QStringLiteral("foo(a, "),
+            QStringLiteral("foo(a, "),
+            QStringLiteral(" ")));
+        QVERIFY(!SignatureParser::shouldTriggerPythonMultiImport(
+            QStringLiteral("items = [1,"),
+            QStringLiteral("items = [1,"),
+            QStringLiteral(",")));
+    }
+
+    void testPluginBinaryLoads()
+    {
+        QPluginLoader loader(QStringLiteral(PLUGIN_PATH));
+        QVERIFY2(loader.metaData().value(QStringLiteral("MetaData")).isObject(), qPrintable(loader.errorString()));
+        const auto kplugin = loader.metaData().value(QStringLiteral("MetaData")).toObject().value(QStringLiteral("KPlugin")).toObject();
+        QCOMPARE(kplugin.value(QStringLiteral("Name")).toString(), QStringLiteral("Signature Help & Python Multi-Import"));
+    }
+};
+
+QTEST_MAIN(TestSignatureHelp)
+#include "test_signature_help.moc"
