@@ -1,0 +1,9 @@
+{
+    "KPlugin": {
+        "Description": "Project-wide TODO / FIXME / BUG / HACK / NOTE sidebar tree with ripgrep acceleration and click-to-jump",
+        "Description[es]": "Panel lateral de TODO / FIXME / BUG / HACK / NOTE del proyecto con ripgrep y salto directo a línea",
+        "Icon": "view-task",
+        "Name": "TODO Tree",
+        "Name[es]": "Panel de TODO / FIXME / NOTE"
+    }
+}

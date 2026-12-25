@@ -1,0 +1,9 @@
+{
+    "KPlugin": {
+        "Description": "VS Code-style File Explorer sidebar with drag-and-drop move/copy, Cut/Copy/Paste, rename, duplicate, trash, and Git status badges",
+        "Description[es]": "Explorador de archivos estilo VS Code con arrastrar y soltar, cortar/copiar/pegar, renombrar, duplicar, papelera y estado Git",
+        "Icon": "folder",
+        "Name": "File Explorer (VS Code)",
+        "Name[es]": "Explorador de archivos (VS Code)"
+    }
+}

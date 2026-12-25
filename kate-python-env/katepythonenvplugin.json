@@ -1,0 +1,9 @@
+{
+    "KPlugin": {
+        "Description": "VS Code-style Python environment (.venv / uv / conda / pyenv) selector in Kate's status bar with embedded terminal activation",
+        "Description[es]": "Selector de entorno Python (.venv / uv / conda / pyenv) en la barra de estado de Kate con activación en terminal integrada",
+        "Icon": "text-x-python",
+        "Name": "Python Environment Selector",
+        "Name[es]": "Selector de entorno Python (.venv / uv / conda)"
+    }
+}

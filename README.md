@@ -34,8 +34,11 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 - [3. Inline Git Blame (`kate-git-blame`)](#3-inline-git-blame-kate-git-blame)
 - [4. Inline LSP Diagnostics (`kate-inline-diagnostics`)](#4-inline-lsp-diagnostics-kate-inline-diagnostics)
 - [5. Kate Copilot — AI Ghost Text, Chat & Inline Edit (`kate-copilot`)](#5-kate-copilot--ai-ghost-text-chat--inline-edit-kate-copilot)
-- [6. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)](#6-color-themes-window-schemes--aurora-icons-themes-color-schemes-icons)
-- [7. VS Code Keybindings (`kate-vscode-keybindings`)](#7-vs-code-keybindings-kate-vscode-keybindings)
+- [6. VS Code-style File Explorer (`kate-file-explorer`)](#6-vs-code-style-file-explorer-kate-file-explorer)
+- [7. Python Environment Selector (`kate-python-env`)](#7-python-environment-selector-kate-python-env)
+- [8. Project TODO / FIXME / NOTE Tree (`kate-todo-tree`)](#8-project-todo--fixme--note-tree-kate-todo-tree)
+- [9. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)](#9-color-themes-window-schemes--aurora-icons-themes-color-schemes-icons)
+- [10. VS Code Keybindings (`kate-vscode-keybindings`)](#10-vs-code-keybindings-kate-vscode-keybindings)
 - [Requirements](#requirements)
 - [Quick Install (Everything)](#quick-install-everything)
 - [Installing Plugins or Themes Separately](#installing-plugins-or-themes-separately)
@@ -54,7 +57,10 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 | `kate-git-blame` | `KTextEditor::Plugin` | Inline Git blame annotation on current line + hover commit card | Qt 6, KF6, `git` |
 | `kate-inline-diagnostics` | `KTextEditor::Plugin` | Inline LSP error/warning annotations + hover card | Qt 6, KF6 |
 | `kate-vscode-keybindings` | `KTextEditor::Plugin` | *Optional.* VS Code shortcuts (duplicate/move/delete line, multicursor, comments, LSP, quick open…) mapped to native Kate actions, also in notebook cells | Qt 6, KF6 |
-| `kate-copilot` | `KTextEditor::Plugin` + Python backend | Inline Ghost Text, context-aware Chat (with Diff Approval & Agent mode), Inline Edit (`Ctrl+Alt+I`), Aurora sidebar icons, and Terminal `+`/split buttons | Qt 6 (`Network`), KF6 (`XmlGui`), Python 3 |
+| `kate-copilot` | `KTextEditor::Plugin` + Python backend | Inline Ghost Text, context-aware Chat (with Diff Approval & Agent mode), Inline Edit (`Ctrl+Alt+I`), **Fix with AI** in LSP `Show fixes`, Aurora sidebar icons, and Terminal `+`/split buttons | Qt 6 (`Network`), KF6 (`XmlGui`), Python 3 |
+| `kate-file-explorer` | `KTextEditor::Plugin` | VS Code-style File Explorer sidebar: drag-and-drop move/copy, Cut/Copy/Paste (Dolphin-interoperable), nested New File/Folder, Rename (`F2`), Duplicate, Trash, Git badges, embedded terminal `cd`, auto-sync with Kate Projects | Qt 6, KF6 (`XmlGui`, `Parts` optional) |
+| `kate-python-env` | `KTextEditor::Plugin` | Status-bar Python environment selector (`.venv`, `uv`, `conda`, `pyenv`, system): exports `VIRTUAL_ENV`, activates in Kate's embedded terminal, creates `.venv`, and restarts LSP | Qt 6, KF6 (`XmlGui`, `Parts` optional) |
+| `kate-todo-tree` | `KTextEditor::Plugin` | Project-wide `TODO`/`FIXME`/`BUG`/`HACK`/`NOTE`/`XXX` sidebar tree powered by `rg` (with pure-C++ fallback), tag filter pills, File/Tag grouping, and click-to-jump | Qt 6, KF6 (`XmlGui`), `rg` (optional) |
 | `themes/` (`AuroraObsidian`, `AuroraDaylight`, `MonokaiPro`, `Cobalt2`) | `KSyntaxHighlighting` Themes | Dark & light syntax color themes for Kate | None (JSON `.theme`) |
 | `color-schemes/` (`AuroraObsidian`, `AuroraDaylight`) | KDE/Kate Window Color Schemes | Full Kate UI chrome themes (sidebars, tabs, trees, toolbars) matching Aurora Obsidian & Aurora Daylight | None (`.colors`) |
 | `icons/` (`AuroraIcons`, `AuroraIconsLight`) | XDG Icon Themes | Modern duotone Aurora icon packs for Kate & KDE (inherits Breeze) | None (SVG) |
@@ -131,7 +137,39 @@ Full details: [`kate-copilot/README.md`](kate-copilot/README.md).
 
 ---
 
-## 6. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)
+## 6. VS Code-style File Explorer (`kate-file-explorer`)
+
+Native left-sidebar file tree replacing the limited built-in filesystem browser:
+
+- **Drag & Drop refactoring:** drag files or folders to move, `Ctrl`+drag to copy, and drop files from/to Dolphin.
+- **Full clipboard interop (`Ctrl+X`, `Ctrl+C`, `Ctrl+V`):** dimmed cut visuals, interoperable with Dolphin (`application/x-kde-cutselection`) and GTK/VS Code (`x-special/gnome-copied-files`).
+- **Complete file management:** New File / New Folder (supports nested paths like `src/utils/helper.py`), Rename (`F2` with stem-only selection & open-tab syncing), Duplicate (`Ctrl+D`), Move to Trash (`Del`), Delete permanently (`Shift+Del`), Copy Path / Relative Path, Reveal in Dolphin, and **Open Terminal here** inside Kate's embedded Konsole panel.
+- **Live project sync & Git status:** auto-syncs with Kate's active project (`kateprojectplugin`), hides `*.kate-swp` swap noise, and shows Git status colors & badges (`M`, `U`, `A`, `D`, `•`).
+
+---
+
+## 7. Python Environment Selector (`kate-python-env`)
+
+VS Code-style Python environment switcher right in Kate's status bar:
+
+- Auto-discovers `.venv`, `venv`, nested subproject `.venv`, `uv`, `conda`/`mamba`, `pyenv`, and system Python interpreters.
+- Syncs automatically with Kate's active project and remembers your selection per project.
+- Sets `VIRTUAL_ENV` inside Kate so newly opened terminal tabs and LSP servers (`ty`, `pyright`, `pylsp`) inherit the chosen environment.
+- Includes one-click **Activate in embedded Terminal**, **Restart LSP server**, **Create `.venv` with `uv` / `venv`**, and custom interpreter picker.
+
+---
+
+## 8. Project TODO / FIXME / NOTE Tree (`kate-todo-tree`)
+
+Fast project-wide comment tracker sidebar (`Alt+Shift+T`):
+
+- Scans asynchronously with `rg` (`ripgrep`), with an automatic pure-C++ fallback when `rg` is not installed.
+- Syncs with Kate's active project and refreshes automatically on file save.
+- Filter pills (`Todos`, `TODO`, `FIXME`, `BUG`, `HACK`, `NOTE`), live text filter, **Group by File / Group by Tag**, and click-to-jump directly to `file:line:column`.
+
+---
+
+## 9. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)
 
 Complete dark & light visual suite for Kate:
 
@@ -142,7 +180,7 @@ Complete dark & light visual suite for Kate:
 
 ---
 
-## 7. VS Code Keybindings (`kate-vscode-keybindings`)
+## 10. VS Code Keybindings (`kate-vscode-keybindings`)
 
 Optional plugin that brings the usual **VS Code editor shortcuts** to Kate without touching shared KTextEditor/Konsole configuration. It is **disabled by default** and **not part of the default `./install.sh`**; install it explicitly with `./install.sh --only kate-vscode-keybindings`.
 
@@ -252,6 +290,11 @@ Install only the specific plugin(s) or theme you want (combine with `--user`, `-
 # Only Kate Copilot (plugin + Python backend + icon)
 ./install.sh --only kate-copilot
 
+# Only File Explorer, Python Environment Selector, or TODO Tree
+./install.sh --only kate-file-explorer
+./install.sh --only kate-python-env
+./install.sh --only kate-todo-tree
+
 # Only themes & window color schemes (Aurora Obsidian/Daylight, Monokai Pro, Cobalt2)
 ./install.sh --only themes
 
@@ -316,6 +359,9 @@ cp -a icons/* ~/.local/share/icons/
    - **Git Blame por linea** *(optional: uncheck Kate's built-in Git Blame to avoid duplicate inline hints)*
    - **Diagnosticos en linea** *(recommended alongside **LSP Client**)*
    - **Kate Copilot**
+   - **File Explorer (VS Code)** *(Explorador de archivos (VS Code))*
+   - **Python Environment Selector** *(Selector de entorno Python)*
+   - **TODO Tree** *(Panel de TODO / FIXME / NOTE)*
    - **VS Code personal keybindings** *(optional, disabled by default)*
 3. Activate your preferred theme:
    - **Editor syntax theme:** **Settings → Editor Color Theme → Aurora Obsidian / Aurora Daylight / Monokai Pro / Cobalt2**
