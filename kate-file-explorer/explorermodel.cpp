@@ -82,7 +82,34 @@ void ExplorerFileModel::setOpenDocuments(const QSet<QString> &openPaths, const Q
     if (normalized == m_openPaths && cleanActive == m_activePath) {
         return;
     }
+
+    auto collectAncestors = [](const QString &filePath, QSet<QString> &out) {
+        if (filePath.isEmpty()) {
+            return;
+        }
+        QDir dir = QFileInfo(filePath).absoluteDir();
+        for (int depth = 0; depth < 40; ++depth) {
+            const QString d = FileOps::normalizeCleanPath(dir.absolutePath());
+            if (d.isEmpty() || out.contains(d)) {
+                break;
+            }
+            out.insert(d);
+            if (!dir.cdUp()) {
+                break;
+            }
+        }
+    };
+
+    QSet<QString> openAnc;
+    for (const QString &p : normalized) {
+        collectAncestors(p, openAnc);
+    }
+    QSet<QString> activeAnc;
+    collectAncestors(cleanActive, activeAnc);
+
     m_openPaths = std::move(normalized);
+    m_openAncestorDirs = std::move(openAnc);
+    m_activeAncestorDirs = std::move(activeAnc);
     m_activePath = cleanActive;
     notifyVisualRefresh();
 }
@@ -95,6 +122,16 @@ bool ExplorerFileModel::isOpenDocument(const QString &path) const
 bool ExplorerFileModel::isActiveDocument(const QString &path) const
 {
     return !m_activePath.isEmpty() && m_activePath == FileOps::normalizeCleanPath(path);
+}
+
+bool ExplorerFileModel::hasOpenDescendant(const QString &dirPath) const
+{
+    return !m_openAncestorDirs.isEmpty() && m_openAncestorDirs.contains(FileOps::normalizeCleanPath(dirPath));
+}
+
+bool ExplorerFileModel::hasActiveDescendant(const QString &dirPath) const
+{
+    return !m_activeAncestorDirs.isEmpty() && m_activeAncestorDirs.contains(FileOps::normalizeCleanPath(dirPath));
 }
 
 void ExplorerFileModel::setDarkTheme(bool dark)
@@ -127,7 +164,14 @@ void ExplorerFileModel::notifyVisualRefresh()
         const QModelIndex bottomRight = index(rows - 1, 0, parent);
         Q_EMIT dataChanged(topLeft,
                            bottomRight,
-                           {Qt::ForegroundRole, GitBadgeRole, GitColorRole, IsCutRole, IsOpenDocumentRole, IsActiveDocumentRole});
+                           {Qt::DisplayRole,
+                            Qt::FontRole,
+                            Qt::ForegroundRole,
+                            GitBadgeRole,
+                            GitColorRole,
+                            IsCutRole,
+                            IsOpenDocumentRole,
+                            IsActiveDocumentRole});
         for (int r = 0; r < rows; ++r) {
             const QModelIndex child = index(r, 0, parent);
             if (isDir(child) && rowCount(child) > 0) {
@@ -472,4 +516,152 @@ void ExplorerItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &
     if (isCut) {
         painter->restore();
     }
+}
+
+// ============================================================================
+// ExplorerTreeView — illuminates tree branch lines for open & active files
+// ============================================================================
+
+ExplorerTreeView::ExplorerTreeView(QWidget *parent)
+    : QTreeView(parent)
+{
+}
+
+void ExplorerTreeView::setExplorerModels(ExplorerFileModel *fsModel, ExplorerFilterProxy *proxy)
+{
+    m_fsModel = fsModel;
+    m_proxy = proxy;
+}
+
+QString ExplorerTreeView::pathForProxyIndex(const QModelIndex &proxyIndex) const
+{
+    if (!proxyIndex.isValid() || !m_fsModel || !m_proxy) {
+        return QString();
+    }
+    const QModelIndex src = m_proxy->mapToSource(proxyIndex);
+    return src.isValid() ? FileOps::normalizeCleanPath(m_fsModel->filePath(src)) : QString();
+}
+
+bool ExplorerTreeView::subtreeHasOpen(const QModelIndex &proxyIndex, bool activeOnly) const
+{
+    const QString p = pathForProxyIndex(proxyIndex);
+    if (p.isEmpty() || !m_fsModel) {
+        return false;
+    }
+    if (activeOnly) {
+        return m_fsModel->isActiveDocument(p) || m_fsModel->hasActiveDescendant(p);
+    }
+    return m_fsModel->isOpenDocument(p) || m_fsModel->hasOpenDescendant(p);
+}
+
+void ExplorerTreeView::drawBranches(QPainter *painter, const QRect &rect, const QModelIndex &index) const
+{
+    QTreeView::drawBranches(painter, rect, index);
+
+    if (!m_fsModel || !m_proxy || !index.isValid() || rect.width() <= 0) {
+        return;
+    }
+
+    const QModelIndex root = rootIndex();
+    // Build chain from outermost child under root down to index
+    QList<QModelIndex> chain;
+    QModelIndex cur = index;
+    while (cur.isValid() && cur != root) {
+        chain.prepend(cur);
+        cur = cur.parent();
+    }
+    const int depth = chain.size();
+    if (depth < 2) {
+        return;
+    }
+
+    const int indent = qMax(1, indentation());
+    const bool isDark = palette().color(QPalette::Base).lightness() < 128;
+    const QColor activeLineColor = isDark ? QColor(QStringLiteral("#4fc1ff")) : QColor(QStringLiteral("#0969da"));
+    const QColor openLineColor = isDark ? QColor(79, 193, 255, 135) : QColor(9, 105, 218, 120);
+
+    const QString rowPath = pathForProxyIndex(index);
+    const bool rowIsActive = m_fsModel->isActiveDocument(rowPath);
+    const bool rowIsOpen = m_fsModel->isOpenDocument(rowPath);
+    const bool rowActiveBranch = rowIsActive || m_fsModel->hasActiveDescendant(rowPath);
+    const bool rowOpenBranch = rowIsOpen || m_fsModel->hasOpenDescendant(rowPath);
+
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, false);
+
+    // Column col (0 .. depth - 2) is the vertical branch line descending from chain[col]
+    for (int col = 0; col < depth - 1; ++col) {
+        const QModelIndex anc = chain.at(col);
+        const QString ancPath = pathForProxyIndex(anc);
+        const bool ancHasActive = m_fsModel->hasActiveDescendant(ancPath);
+        const bool ancHasOpen = m_fsModel->hasOpenDescendant(ancPath);
+        if (!ancHasOpen && !ancHasActive) {
+            continue;
+        }
+
+        // Check whether any sibling of chain[col + 1] below this row also leads to an open/active file
+        const QModelIndex childAtLevel = chain.at(col + 1);
+        const int siblings = m_proxy->rowCount(anc);
+        bool activeBelow = false;
+        bool openBelow = false;
+        for (int r = childAtLevel.row() + 1; r < siblings; ++r) {
+            const QModelIndex sib = m_proxy->index(r, 0, anc);
+            if (!openBelow && subtreeHasOpen(sib, false)) {
+                openBelow = true;
+            }
+            if (!activeBelow && subtreeHasOpen(sib, true)) {
+                activeBelow = true;
+            }
+            if (openBelow && activeBelow) {
+                break;
+            }
+        }
+
+        const bool isDirectParentCol = (col == depth - 2);
+        const bool thisLeadsToActive = isDirectParentCol ? rowActiveBranch : subtreeHasOpen(childAtLevel, true);
+        const bool thisLeadsToOpen = isDirectParentCol ? rowOpenBranch : subtreeHasOpen(childAtLevel, false);
+
+        if (!thisLeadsToOpen && !openBelow && !thisLeadsToActive && !activeBelow) {
+            continue;
+        }
+
+        // Match QTreeView's branch column X coordinate (counting from rect.right() inward)
+        const int colsFromRight = (depth - 1) - col;
+        const int cx = rect.right() - colsFromRight * indent - indent / 2;
+        if (cx < rect.left() || cx > rect.right()) {
+            continue;
+        }
+        const int cy = rect.center().y();
+
+        // Draw open-file glow line first (if present), then active-file bright line on top
+        auto paintLine = [&](const QColor &color, qreal width, bool continuesDown, bool drawFullTick, bool drawShortTick) {
+            QPen pen(color, width);
+            pen.setCapStyle(Qt::FlatCap);
+            painter->setPen(pen);
+            const int yEnd = continuesDown ? rect.bottom() : cy;
+            painter->drawLine(cx, rect.top(), cx, yEnd);
+            if (drawFullTick) {
+                painter->drawLine(cx, cy, rect.right(), cy);
+            } else if (drawShortTick) {
+                painter->drawLine(cx, cy, qMin(rect.right(), cx + indent / 2), cy);
+            }
+        };
+
+        if (thisLeadsToOpen || openBelow) {
+            paintLine(openLineColor,
+                      1.5,
+                      openBelow || (!isDirectParentCol && thisLeadsToOpen),
+                      isDirectParentCol && rowIsOpen,
+                      isDirectParentCol && !rowIsOpen && rowOpenBranch);
+        }
+        if (thisLeadsToActive || activeBelow) {
+            paintLine(activeLineColor,
+                      2.0,
+                      activeBelow || (!isDirectParentCol && thisLeadsToActive),
+                      isDirectParentCol && rowIsActive,
+                      isDirectParentCol && !rowIsActive && rowActiveBranch);
+        }
+    }
+
+    painter->restore();
 }

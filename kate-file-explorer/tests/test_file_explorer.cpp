@@ -5,7 +5,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QMimeData>
+#include <QPalette>
 #include <QPluginLoader>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -165,6 +167,68 @@ private Q_SLOTS:
         model.setOpenDocuments({f2}, f2);
         QVERIFY(!model.isOpenDocument(f1));
         QVERIFY(model.isActiveDocument(f2));
+    }
+
+    void testGlowingTreeBranchLinesRender()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        QString err;
+        const QString nested = FileOps::createFile(tmp.path(), QStringLiteral("lang/tema2/active.py"), &err);
+        QVERIFY2(!nested.isEmpty(), qPrintable(err));
+        const QString dirLang = QDir(tmp.path()).filePath(QStringLiteral("lang"));
+        const QString dirTema = QDir(tmp.path()).filePath(QStringLiteral("lang/tema2"));
+
+        ExplorerFileModel model;
+        ExplorerFilterProxy proxy;
+        proxy.setSourceModel(&model);
+        model.setExplorerRoot(tmp.path());
+        proxy.setExplorerRoot(tmp.path());
+        const QModelIndex rootSrc = model.setRootPath(tmp.path());
+
+        ExplorerTreeView tree;
+        QPalette darkPal = tree.palette();
+        darkPal.setColor(QPalette::Base, QColor(QStringLiteral("#0f131a")));
+        tree.setPalette(darkPal);
+        tree.setModel(&proxy);
+        tree.setExplorerModels(&model, &proxy);
+        tree.setRootIndex(proxy.mapFromSource(rootSrc));
+        tree.setIndentation(16);
+        tree.resize(320, 240);
+        tree.show();
+
+        model.setOpenDocuments({nested}, nested);
+        QVERIFY(model.hasOpenDescendant(dirLang));
+        QVERIFY(model.hasActiveDescendant(dirLang));
+        QVERIFY(model.hasActiveDescendant(dirTema));
+
+        // Wait until QFileSystemModel populates nested dirs so rows are visible and expand them
+        QTRY_VERIFY_WITH_TIMEOUT(proxy.mapFromSource(model.index(nested)).isValid(), 3000);
+        tree.expand(proxy.mapFromSource(model.index(dirLang)));
+        tree.expand(proxy.mapFromSource(model.index(dirTema)));
+        QTest::qWait(80);
+
+        QImage img(tree.viewport()->size(), QImage::Format_ARGB32);
+        img.fill(QColor(QStringLiteral("#0f131a")));
+        tree.viewport()->render(&img);
+
+        // Verify bright #4fc1ff active branch pixels were actually painted in the branch gutter
+        int glowPixels = 0;
+        const QColor expected(QStringLiteral("#4fc1ff"));
+        for (int y = 0; y < img.height(); ++y) {
+            for (int x = 0; x < qMin(64, img.width()); ++x) {
+                const QColor c = img.pixelColor(x, y);
+                if (qAbs(c.red() - expected.red()) < 25 && qAbs(c.green() - expected.green()) < 25 && qAbs(c.blue() - expected.blue()) < 25) {
+                    ++glowPixels;
+                }
+            }
+        }
+        QVERIFY2(glowPixels > 10, qPrintable(QStringLiteral("Expected illuminated branch pixels, got %1").arg(glowPixels)));
+
+        // Closing nested immediately clears ancestor flags
+        model.setOpenDocuments({}, QString());
+        QVERIFY(!model.hasOpenDescendant(dirLang));
+        QVERIFY(!model.hasActiveDescendant(dirTema));
     }
 
     void testPluginBinaryLoads()

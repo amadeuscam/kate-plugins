@@ -7,13 +7,13 @@
 
 class ExplorerFileModel;
 class ExplorerFilterProxy;
+class ExplorerTreeView;
 class GitStatusTracker;
 
 class QAction;
 class QLabel;
 class QLineEdit;
 class QToolButton;
-class QTreeView;
 
 namespace KTextEditor
 {
@@ -72,7 +72,7 @@ private:
     void showStatusWarning(const QString &message);
     void applyThemeToModel();
     void connectToKateProjectPlugin();
-    void syncOpenDocuments();
+    void syncOpenDocuments(const QString &excludePath = QString());
     QString activeKateProjectBaseDir() const;
     static QString detectProjectRoot(const QString &filePath);
 
@@ -85,7 +85,7 @@ private:
     QToolButton *m_rootBtn = nullptr;
     QToolButton *m_hiddenBtn = nullptr;
     QLineEdit *m_filterEdit = nullptr;
-    QTreeView *m_tree = nullptr;
+    ExplorerTreeView *m_tree = nullptr;
     QLabel *m_statusLabel = nullptr;
 
     QString m_rootPath;

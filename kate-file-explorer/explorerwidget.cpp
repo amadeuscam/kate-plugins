@@ -167,10 +167,11 @@ ExplorerWidget::ExplorerWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
     });
     rootLayout->addWidget(m_filterEdit);
 
-    // Tree view with full VS Code-style drag-and-drop and multi-selection
-    m_tree = new QTreeView(this);
+    // Tree view with full VS Code-style drag-and-drop, multi-selection, and glowing open-file branch lines
+    m_tree = new ExplorerTreeView(this);
     m_tree->setObjectName(QStringLiteral("kateFileExplorerTree"));
     m_tree->setModel(m_proxy);
+    m_tree->setExplorerModels(m_fsModel, m_proxy);
     m_tree->setItemDelegate(new ExplorerItemDelegate(m_tree));
     m_tree->setHeaderHidden(true);
     m_tree->setUniformRowHeights(true);
@@ -241,6 +242,14 @@ ExplorerWidget::ExplorerWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
     }
 
     if (m_mainWindow) {
+        connect(m_mainWindow, &KTextEditor::MainWindow::viewCreated, this, [this](KTextEditor::View *v) {
+            if (v && v->document()) {
+                connect(v->document(), &KTextEditor::Document::documentUrlChanged, this, [this]() {
+                    syncOpenDocuments();
+                }, Qt::UniqueConnection);
+            }
+            syncOpenDocuments();
+        });
         connect(m_mainWindow, &KTextEditor::MainWindow::viewChanged, this, [this](KTextEditor::View *v) {
             connectToKateProjectPlugin();
             if (!m_rootUserPinned && v && v->document()) {
@@ -265,7 +274,9 @@ ExplorerWidget::ExplorerWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
                 if (!doc) {
                     return;
                 }
-                connect(doc, &KTextEditor::Document::documentUrlChanged, this, &ExplorerWidget::syncOpenDocuments, Qt::UniqueConnection);
+                connect(doc, &KTextEditor::Document::documentUrlChanged, this, [this]() {
+                    syncOpenDocuments();
+                }, Qt::UniqueConnection);
             };
             for (KTextEditor::Document *doc : app->documents()) {
                 trackDoc(doc);
@@ -273,6 +284,10 @@ ExplorerWidget::ExplorerWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
             connect(app, &KTextEditor::Application::documentCreated, this, [this, trackDoc](KTextEditor::Document *doc) {
                 trackDoc(doc);
                 syncOpenDocuments();
+            });
+            connect(app, &KTextEditor::Application::documentWillBeDeleted, this, [this](KTextEditor::Document *doc) {
+                const QString closing = (doc && doc->url().isLocalFile()) ? FileOps::normalizeCleanPath(doc->url().toLocalFile()) : QString();
+                syncOpenDocuments(closing);
             });
             connect(app, &KTextEditor::Application::documentDeleted, this, [this](KTextEditor::Document *) {
                 syncOpenDocuments();
@@ -314,13 +329,16 @@ ExplorerWidget::ExplorerWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
     }
     // Sync open-document highlights after initial root setup
     syncOpenDocuments();
-    QTimer::singleShot(450, this, &ExplorerWidget::syncOpenDocuments);
+    QTimer::singleShot(450, this, [this]() {
+        syncOpenDocuments();
+    });
 }
 
 ExplorerWidget::~ExplorerWidget() = default;
 
-void ExplorerWidget::syncOpenDocuments()
+void ExplorerWidget::syncOpenDocuments(const QString &excludePath)
 {
+    const QString cleanExclude = FileOps::normalizeCleanPath(excludePath);
     QSet<QString> openPaths;
     QString activePath;
 
@@ -330,7 +348,7 @@ void ExplorerWidget::syncOpenDocuments()
             for (KTextEditor::Document *doc : docs) {
                 if (doc && doc->url().isLocalFile()) {
                     const QString p = FileOps::normalizeCleanPath(doc->url().toLocalFile());
-                    if (!p.isEmpty()) {
+                    if (!p.isEmpty() && p != cleanExclude) {
                         openPaths.insert(p);
                     }
                 }
@@ -341,8 +359,9 @@ void ExplorerWidget::syncOpenDocuments()
     if (m_mainWindow) {
         if (KTextEditor::View *av = m_mainWindow->activeView()) {
             if (av->document() && av->document()->url().isLocalFile()) {
-                activePath = FileOps::normalizeCleanPath(av->document()->url().toLocalFile());
-                if (!activePath.isEmpty()) {
+                const QString p = FileOps::normalizeCleanPath(av->document()->url().toLocalFile());
+                if (!p.isEmpty() && p != cleanExclude) {
+                    activePath = p;
                     openPaths.insert(activePath);
                 }
             }
@@ -350,6 +369,10 @@ void ExplorerWidget::syncOpenDocuments()
     }
 
     m_fsModel->setOpenDocuments(openPaths, activePath);
+    if (m_tree && m_tree->viewport()) {
+        // Force immediate real-time repaint of both rows and tree branch lines
+        m_tree->viewport()->update();
+    }
 }
 
 void ExplorerWidget::applyThemeToModel()
@@ -662,6 +685,10 @@ void ExplorerWidget::onItemActivated(const QModelIndex &proxyIndex)
     QFileInfo fi(path);
     if (fi.isFile()) {
         m_mainWindow->openUrl(QUrl::fromLocalFile(path));
+        syncOpenDocuments();
+        QTimer::singleShot(0, this, [this]() {
+            syncOpenDocuments();
+        });
     }
 }
 

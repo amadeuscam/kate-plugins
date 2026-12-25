@@ -7,6 +7,7 @@
 #include <QSet>
 #include <QSortFilterProxyModel>
 #include <QStyledItemDelegate>
+#include <QTreeView>
 
 class ExplorerFileModel : public QFileSystemModel
 {
@@ -34,6 +35,8 @@ public:
     void setOpenDocuments(const QSet<QString> &openPaths, const QString &activePath);
     bool isOpenDocument(const QString &path) const;
     bool isActiveDocument(const QString &path) const;
+    bool hasOpenDescendant(const QString &dirPath) const;
+    bool hasActiveDescendant(const QString &dirPath) const;
 
     void setDarkTheme(bool dark);
 
@@ -57,6 +60,8 @@ private:
     QPointer<GitStatusTracker> m_gitTracker;
     QSet<QString> m_cutPaths;
     QSet<QString> m_openPaths;
+    QSet<QString> m_openAncestorDirs;
+    QSet<QString> m_activeAncestorDirs;
     QString m_activePath;
     bool m_darkTheme = true;
 };
@@ -89,4 +94,24 @@ public:
     explicit ExplorerItemDelegate(QObject *parent = nullptr);
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
+};
+
+class ExplorerTreeView : public QTreeView
+{
+    Q_OBJECT
+
+public:
+    explicit ExplorerTreeView(QWidget *parent = nullptr);
+
+    void setExplorerModels(ExplorerFileModel *fsModel, ExplorerFilterProxy *proxy);
+
+protected:
+    void drawBranches(QPainter *painter, const QRect &rect, const QModelIndex &index) const override;
+
+private:
+    QString pathForProxyIndex(const QModelIndex &proxyIndex) const;
+    bool subtreeHasOpen(const QModelIndex &proxyIndex, bool activeOnly) const;
+
+    QPointer<ExplorerFileModel> m_fsModel;
+    QPointer<ExplorerFilterProxy> m_proxy;
 };
