@@ -4,7 +4,15 @@
 #include <QFile>
 #include <QPluginLoader>
 #include <QTemporaryDir>
+#include <QVBoxLayout>
+#include <QWidget>
 #include <QtTest>
+#ifdef HAVE_KF6_TERMINAL_INTERFACE
+#include <KParts/ReadOnlyPart>
+#include <KPluginFactory>
+#include <KPluginMetaData>
+#include <kde_terminal_interface.h>
+#endif
 
 class TestPythonEnv : public QObject
 {
@@ -70,6 +78,56 @@ private Q_SLOTS:
         QCOMPARE(envs.first().version, QStringLiteral("3.13.5"));
         QCOMPARE(envs.first().name, QStringLiteral(".venv"));
         QVERIFY(EnvDetector::activationCommand(envs.first()).startsWith(QStringLiteral("source '")));
+    }
+
+    void testRealKonsolePartDiscoveryAndSendInput()
+    {
+#ifdef HAVE_KF6_TERMINAL_INTERFACE
+        auto res = KPluginFactory::loadFactory(KPluginMetaData(QStringLiteral("kf6/parts/konsolepart")));
+        if (!res) {
+            QSKIP("konsolepart not installed on this system");
+        }
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+
+        // Mirror Kate's real hierarchy: MainWindow -> ToolView -> KateConsole -> Konsole::Part
+        QWidget fakeMainWindow;
+        auto *fakeToolView = new QWidget(&fakeMainWindow);
+        auto *fakeKateConsole = new QWidget(fakeToolView);
+        auto *layout = new QVBoxLayout(fakeKateConsole);
+
+        auto *part = res.plugin->create<KParts::ReadOnlyPart>(fakeKateConsole, fakeKateConsole);
+        QVERIFY(part != nullptr);
+        if (part->widget()) {
+            layout->addWidget(part->widget());
+        }
+        fakeMainWindow.show();
+
+        // Exact discovery logic used by kate-python-env & kate-file-explorer
+        TerminalInterface *foundTi = nullptr;
+        QWidget *foundHost = nullptr;
+        for (QObject *obj : fakeMainWindow.findChildren<QObject *>()) {
+            if (auto *ti = qobject_cast<TerminalInterface *>(obj)) {
+                foundTi = ti;
+                foundHost = qobject_cast<QWidget *>(obj->parent());
+                break;
+            }
+        }
+        QVERIFY2(foundTi != nullptr, "Must find TerminalInterface via mainWindow->findChildren()");
+        QCOMPARE(foundHost, fakeKateConsole);
+
+        foundTi->showShellInDir(tmp.path());
+        QTRY_VERIFY_WITH_TIMEOUT(foundTi->terminalProcessId() > 0, 4000);
+        QVERIFY(foundTi->foregroundProcessId() <= 0);
+
+        const QString marker = tmp.filePath(QStringLiteral("activated.txt"));
+        foundTi->sendInput(QStringLiteral(" echo ENV_ACTIVATED > '%1'\n").arg(marker));
+        QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(marker), 4000);
+
+        QFile mf(marker);
+        QVERIFY(mf.open(QIODevice::ReadOnly));
+        QCOMPARE(QString::fromUtf8(mf.readAll()).trimmed(), QStringLiteral("ENV_ACTIVATED"));
+#endif
     }
 
     void testPluginBinaryLoads()

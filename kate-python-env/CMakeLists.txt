@@ -37,8 +37,14 @@ target_include_directories(test_python_env PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(test_python_env PRIVATE PLUGIN_PATH="$<TARGET_FILE:katepythonenvplugin>")
 target_link_libraries(test_python_env PRIVATE
     Qt6::Core
+    Qt6::Widgets
     Qt6::Test
+    KF6::CoreAddons
 )
+if(TARGET KF6::Parts)
+    target_link_libraries(test_python_env PRIVATE KF6::Parts)
+    target_compile_definitions(test_python_env PRIVATE HAVE_KF6_TERMINAL_INTERFACE=1)
+endif()
 add_dependencies(test_python_env katepythonenvplugin)
 add_test(NAME python_env_tests COMMAND test_python_env)
 set_tests_properties(python_env_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

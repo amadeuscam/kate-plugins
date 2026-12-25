@@ -42,6 +42,8 @@
 #include <QTreeView>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <functional>
+#include <memory>
 
 namespace
 {
@@ -1046,55 +1048,28 @@ void ExplorerWidget::openTerminalInDirectory(const QString &dir)
             return nullptr;
         };
 
-        // Locate the QTabWidget inside KateMainWindow that hosts KateConsole tabs
-        auto findTerminalTabs = [this]() -> QTabWidget * {
-            if (!m_mainWindow || !m_mainWindow->window()) {
-                return nullptr;
-            }
-            const auto allTabs = m_mainWindow->window()->findChildren<QTabWidget *>();
-            for (QTabWidget *tw : allTabs) {
-                if (!tw) {
-                    continue;
-                }
-                const auto kids = tw->findChildren<QWidget *>();
-                for (QWidget *k : kids) {
-                    const QByteArray cls = k->metaObject()->className();
-                    if (cls.contains("KateConsole") || cls.contains("TerminalDisplay")) {
-                        return tw;
-                    }
-                }
-            }
-            return nullptr;
-        };
-
-        auto findActiveTerminal = [this, findTerminalTabs]() -> QPair<TerminalInterface *, QWidget *> {
-            if (QTabWidget *tabs = findTerminalTabs()) {
-                if (QWidget *curTab = tabs->currentWidget()) {
-                    if (auto *ti = qobject_cast<TerminalInterface *>(curTab)) {
-                        return {ti, curTab};
-                    }
-                    const auto kids = curTab->findChildren<QObject *>();
-                    for (QObject *kid : kids) {
-                        if (auto *ti = qobject_cast<TerminalInterface *>(kid)) {
-                            return {ti, curTab};
-                        }
-                    }
-                }
-            }
+        // Konsole::Part (implements TerminalInterface) is a direct QObject child of KateConsole
+        // inside KateMainWindow, NOT a child of Konsole's internal QTabWidget.
+        auto findActiveTerminal = [this]() -> QPair<TerminalInterface *, QWidget *> {
             if (!m_mainWindow || !m_mainWindow->window()) {
                 return {nullptr, nullptr};
             }
             const auto allObjs = m_mainWindow->window()->findChildren<QObject *>();
-            for (auto it = allObjs.rbegin(); it != allObjs.rend(); ++it) {
-                if (auto *ti = qobject_cast<TerminalInterface *>(*it)) {
-                    QWidget *w = qobject_cast<QWidget *>(*it);
-                    if (!w && (*it)->parent()) {
-                        w = qobject_cast<QWidget *>((*it)->parent());
+            TerminalInterface *fallbackTi = nullptr;
+            QWidget *fallbackHost = nullptr;
+            for (QObject *obj : allObjs) {
+                if (auto *ti = qobject_cast<TerminalInterface *>(obj)) {
+                    QWidget *host = qobject_cast<QWidget *>(obj->parent());
+                    if (host && host->isVisible()) {
+                        return {ti, host};
                     }
-                    return {ti, w};
+                    if (!fallbackTi) {
+                        fallbackTi = ti;
+                        fallbackHost = host;
+                    }
                 }
             }
-            return {nullptr, nullptr};
+            return {fallbackTi, fallbackHost};
         };
 
         auto sendCdAndFocus = [cleanDir](TerminalInterface *term, QWidget *focusTarget) {
@@ -1114,41 +1089,48 @@ void ExplorerWidget::openTerminalInDirectory(const QString &dir)
 
         QPointer<QAction> toggleFocusAct = findKateAction(QStringLiteral("katekonsole_tools_toggle_focus"));
         QPointer<QAction> newTabAct = findKateAction(QStringLiteral("katekonsole_tools_new_tab"));
-        QTabWidget *tabs = findTerminalTabs();
+        auto [term, host] = findActiveTerminal();
 
-        if (tabs || toggleFocusAct) {
-            const bool panelVisible = tabs && tabs->isVisible();
+        if (term || toggleFocusAct) {
+            const bool panelVisible = host && host->isVisible();
             if (!panelVisible && toggleFocusAct) {
                 toggleFocusAct->trigger();
-                QTimer::singleShot(350, this, [findActiveTerminal, sendCdAndFocus, newTabAct, this]() {
-                    auto [term, focusW] = findActiveTerminal();
-                    if (!term) {
+                auto runner = std::make_shared<std::function<void(int)>>();
+                *runner = [this, findActiveTerminal, sendCdAndFocus, newTabAct, runner](int remaining) {
+                    auto [t, h] = findActiveTerminal();
+                    if (t && t->terminalProcessId() > 0) {
+                        if (t->foregroundProcessId() > 0 && newTabAct) {
+                            newTabAct->trigger();
+                            QTimer::singleShot(300, this, [findActiveTerminal, sendCdAndFocus]() {
+                                auto [t2, h2] = findActiveTerminal();
+                                sendCdAndFocus(t2, h2);
+                            });
+                        } else {
+                            sendCdAndFocus(t, h);
+                        }
                         return;
                     }
-                    if (term->foregroundProcessId() > 0 && newTabAct) {
-                        newTabAct->trigger();
-                        QTimer::singleShot(300, this, [findActiveTerminal, sendCdAndFocus]() {
-                            auto [t2, w2] = findActiveTerminal();
-                            sendCdAndFocus(t2, w2);
+                    if (remaining > 0) {
+                        QTimer::singleShot(150, this, [runner, remaining]() {
+                            (*runner)(remaining - 1);
                         });
-                    } else {
-                        sendCdAndFocus(term, focusW);
                     }
+                };
+                QTimer::singleShot(180, this, [runner]() {
+                    (*runner)(12);
                 });
                 return;
             }
 
-            auto [term, focusW] = findActiveTerminal();
-            if (term) {
+            if (term && term->terminalProcessId() > 0) {
                 if (term->foregroundProcessId() > 0 && newTabAct) {
-                    // Active tab is busy with a foreground process: open a fresh embedded tab
                     newTabAct->trigger();
                     QTimer::singleShot(300, this, [findActiveTerminal, sendCdAndFocus]() {
-                        auto [t2, w2] = findActiveTerminal();
-                        sendCdAndFocus(t2, w2);
+                        auto [t2, h2] = findActiveTerminal();
+                        sendCdAndFocus(t2, h2);
                     });
                 } else {
-                    sendCdAndFocus(term, focusW);
+                    sendCdAndFocus(term, host);
                 }
                 return;
             }

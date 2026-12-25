@@ -32,6 +32,8 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QUrl>
+#include <functional>
+#include <memory>
 
 class PythonEnvView : public QObject, public KXMLGUIClient
 {
@@ -420,66 +422,108 @@ private:
             return;
         }
 
-        auto findTerminalTabs = [this]() -> QTabWidget * {
+        // Konsole::Part (which implements TerminalInterface) is a direct QObject child of
+        // KateConsole (inside KateMainWindow), NOT a child of Konsole's internal QTabWidget.
+        auto findTerminal = [this]() -> QPair<TerminalInterface *, QWidget *> {
             if (!m_mainWindow || !m_mainWindow->window()) {
-                return nullptr;
+                return {nullptr, nullptr};
             }
-            const auto allTabs = m_mainWindow->window()->findChildren<QTabWidget *>();
-            for (QTabWidget *tw : allTabs) {
-                if (!tw) {
-                    continue;
-                }
-                const auto kids = tw->findChildren<QWidget *>();
-                for (QWidget *k : kids) {
-                    const QByteArray cls = k->metaObject()->className();
-                    if (cls.contains("KateConsole") || cls.contains("TerminalDisplay")) {
-                        return tw;
+            const auto objs = m_mainWindow->window()->findChildren<QObject *>();
+            TerminalInterface *fallbackTi = nullptr;
+            QWidget *fallbackHost = nullptr;
+            for (QObject *obj : objs) {
+                if (auto *ti = qobject_cast<TerminalInterface *>(obj)) {
+                    QWidget *host = qobject_cast<QWidget *>(obj->parent());
+                    if (host && host->isVisible()) {
+                        return {ti, host};
+                    }
+                    if (!fallbackTi) {
+                        fallbackTi = ti;
+                        fallbackHost = host;
                     }
                 }
             }
-            return nullptr;
+            return {fallbackTi, fallbackHost};
         };
 
-        auto findActiveTerminal = [this, findTerminalTabs]() -> TerminalInterface * {
-            if (QTabWidget *tabs = findTerminalTabs()) {
-                if (QWidget *cur = tabs->currentWidget()) {
-                    if (auto *ti = qobject_cast<TerminalInterface *>(cur)) {
-                        return ti;
-                    }
-                    const auto kids = cur->findChildren<QObject *>();
-                    for (QObject *kid : kids) {
-                        if (auto *ti = qobject_cast<TerminalInterface *>(kid)) {
-                            return ti;
+        auto trySendWhenReady = [this, findTerminal, cmd](int attemptsLeft, bool forceSend) {
+            auto runner = std::make_shared<std::function<void(int)>>();
+            *runner = [this, findTerminal, cmd, forceSend, runner](int remaining) {
+                auto [ti, host] = findTerminal();
+                if (ti && ti->terminalProcessId() > 0) {
+                    const bool idle = (ti->foregroundProcessId() <= 0);
+                    if (idle || forceSend) {
+                        ti->sendInput(QStringLiteral(" %1\n").arg(cmd));
+                        if (host) {
+                            host->setFocus();
                         }
+                    } else if (QAction *newTabAct = findKateAction(QStringLiteral("katekonsole_tools_new_tab"))) {
+                        newTabAct->trigger();
+                        QTimer::singleShot(300, this, [findTerminal, cmd]() {
+                            auto [ti2, host2] = findTerminal();
+                            if (ti2) {
+                                ti2->sendInput(QStringLiteral(" %1\n").arg(cmd));
+                                if (host2) {
+                                    host2->setFocus();
+                                }
+                            }
+                        });
                     }
+                    return;
                 }
-            }
-            return nullptr;
+                if (remaining > 0) {
+                    QTimer::singleShot(150, this, [runner, remaining]() {
+                        (*runner)(remaining - 1);
+                    });
+                }
+            };
+            (*runner)(attemptsLeft);
         };
 
-        QTabWidget *tabs = findTerminalTabs();
-        const bool visible = tabs && tabs->isVisible();
-        if (!visible) {
+        auto [ti, host] = findTerminal();
+        const bool isVisible = (host && host->isVisible());
+
+        if (!isVisible) {
             if (!openIfHidden) {
                 return;
             }
-            if (QAction *toggleAct = findKateAction(QStringLiteral("katekonsole_tools_toggle_focus"))) {
-                toggleAct->trigger();
-                QTimer::singleShot(350, this, [findActiveTerminal, cmd]() {
-                    if (TerminalInterface *ti = findActiveTerminal()) {
-                        if (ti->foregroundProcessId() <= 0) {
-                            ti->sendInput(QStringLiteral(" %1\n").arg(cmd));
-                        }
-                    }
+            QAction *showAct = findKateAction(QStringLiteral("katekonsole_tools_toggle_focus"));
+            if (!showAct) {
+                showAct = findKateAction(QStringLiteral("katekonsole_tools_toggle_visibility"));
+            }
+            if (showAct) {
+                showAct->trigger();
+                QTimer::singleShot(180, this, [trySendWhenReady]() {
+                    trySendWhenReady(12, false);
                 });
             }
             return;
         }
 
-        if (TerminalInterface *ti = findActiveTerminal()) {
+        if (ti && ti->terminalProcessId() > 0) {
+            if (ti->foregroundProcessId() > 0 && openIfHidden) {
+                if (QAction *newTabAct = findKateAction(QStringLiteral("katekonsole_tools_new_tab"))) {
+                    newTabAct->trigger();
+                    QTimer::singleShot(300, this, [findTerminal, cmd]() {
+                        auto [ti2, host2] = findTerminal();
+                        if (ti2) {
+                            ti2->sendInput(QStringLiteral(" %1\n").arg(cmd));
+                            if (host2) {
+                                host2->setFocus();
+                            }
+                        }
+                    });
+                    return;
+                }
+            }
             if (ti->foregroundProcessId() <= 0) {
                 ti->sendInput(QStringLiteral(" %1\n").arg(cmd));
+                if (host && openIfHidden) {
+                    host->setFocus();
+                }
             }
+        } else if (openIfHidden) {
+            trySendWhenReady(10, false);
         }
 #else
         Q_UNUSED(openIfHidden);
