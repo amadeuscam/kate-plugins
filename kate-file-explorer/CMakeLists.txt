@@ -34,6 +34,7 @@ install(TARGETS katefileexplorerplugin LIBRARY DESTINATION lib64/qt6/plugins/kf6
 enable_testing()
 add_executable(test_file_explorer
     tests/test_file_explorer.cpp
+    explorermodel.cpp
     fileops.cpp
     gitstatus.cpp
 )

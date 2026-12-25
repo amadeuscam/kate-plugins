@@ -65,6 +65,38 @@ bool ExplorerFileModel::isCutPath(const QString &path) const
     return m_cutPaths.contains(FileOps::normalizeCleanPath(path));
 }
 
+void ExplorerFileModel::setOpenDocuments(const QSet<QString> &openPaths, const QString &activePath)
+{
+    QSet<QString> normalized;
+    normalized.reserve(openPaths.size());
+    for (const QString &p : openPaths) {
+        const QString clean = FileOps::normalizeCleanPath(p);
+        if (!clean.isEmpty()) {
+            normalized.insert(clean);
+        }
+    }
+    const QString cleanActive = FileOps::normalizeCleanPath(activePath);
+    if (!cleanActive.isEmpty()) {
+        normalized.insert(cleanActive);
+    }
+    if (normalized == m_openPaths && cleanActive == m_activePath) {
+        return;
+    }
+    m_openPaths = std::move(normalized);
+    m_activePath = cleanActive;
+    notifyVisualRefresh();
+}
+
+bool ExplorerFileModel::isOpenDocument(const QString &path) const
+{
+    return !m_openPaths.isEmpty() && m_openPaths.contains(FileOps::normalizeCleanPath(path));
+}
+
+bool ExplorerFileModel::isActiveDocument(const QString &path) const
+{
+    return !m_activePath.isEmpty() && m_activePath == FileOps::normalizeCleanPath(path);
+}
+
 void ExplorerFileModel::setDarkTheme(bool dark)
 {
     if (m_darkTheme == dark) {
@@ -93,7 +125,9 @@ void ExplorerFileModel::notifyVisualRefresh()
         }
         const QModelIndex topLeft = index(0, 0, parent);
         const QModelIndex bottomRight = index(rows - 1, 0, parent);
-        Q_EMIT dataChanged(topLeft, bottomRight, {Qt::ForegroundRole, GitBadgeRole, GitColorRole, IsCutRole});
+        Q_EMIT dataChanged(topLeft,
+                           bottomRight,
+                           {Qt::ForegroundRole, GitBadgeRole, GitColorRole, IsCutRole, IsOpenDocumentRole, IsActiveDocumentRole});
         for (int r = 0; r < rows; ++r) {
             const QModelIndex child = index(r, 0, parent);
             if (isDir(child) && rowCount(child) > 0) {
@@ -232,6 +266,14 @@ QVariant ExplorerFileModel::data(const QModelIndex &index, int role) const
         return cut;
     }
 
+    if (role == IsOpenDocumentRole) {
+        return !m_openPaths.isEmpty() && m_openPaths.contains(path);
+    }
+
+    if (role == IsActiveDocumentRole) {
+        return !m_activePath.isEmpty() && m_activePath == path;
+    }
+
     if (role == GitBadgeRole) {
         if (m_gitTracker) {
             return GitStatusTracker::badgeForStatus(m_gitTracker->statusForPath(path));
@@ -363,6 +405,37 @@ void ExplorerItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &
 
     const QString badge = index.data(ExplorerFileModel::GitBadgeRole).toString();
     const bool isCut = index.data(ExplorerFileModel::IsCutRole).toBool();
+    const bool isOpen = index.data(ExplorerFileModel::IsOpenDocumentRole).toBool();
+    const bool isActive = index.data(ExplorerFileModel::IsActiveDocumentRole).toBool();
+    const bool isSelected = (opt.state & QStyle::State_Selected);
+    const bool isDark = opt.palette.color(QPalette::Base).lightness() < 128;
+
+    if (isActive) {
+        opt.font.setBold(true);
+    }
+
+    if (isOpen || isActive) {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        const QRect pillRect = opt.rect.adjusted(2, 1, -2, -1);
+        if (!isSelected) {
+            const QColor fill = isActive
+                ? (isDark ? QColor(61, 174, 233, 62) : QColor(9, 105, 218, 40))
+                : (isDark ? QColor(61, 174, 233, 30) : QColor(9, 105, 218, 18));
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(fill);
+            painter->drawRoundedRect(pillRect, 4, 4);
+        }
+        // Subtle vertical accent bar on the left edge so open/active files always stand out clearly
+        const QColor barColor = isActive
+            ? (isDark ? QColor(QStringLiteral("#4fc1ff")) : QColor(QStringLiteral("#0969da")))
+            : (isDark ? QColor(61, 174, 233, 145) : QColor(9, 105, 218, 115));
+        const int barWidth = isActive ? 3 : 2;
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(barColor);
+        painter->drawRoundedRect(QRect(pillRect.left(), pillRect.top() + 2, barWidth, qMax(4, pillRect.height() - 4)), 1.5, 1.5);
+        painter->restore();
+    }
 
     if (isCut) {
         painter->save();

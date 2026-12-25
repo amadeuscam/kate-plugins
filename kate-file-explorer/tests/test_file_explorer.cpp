@@ -1,3 +1,4 @@
+#include "explorermodel.h"
 #include "fileops.h"
 #include "gitstatus.h"
 
@@ -127,6 +128,43 @@ private Q_SLOTS:
         QCOMPARE(map.value(QStringLiteral("/repo/dst.py")), GitStatusTracker::Status::Renamed);
         // Parent dir propagated
         QCOMPARE(map.value(QStringLiteral("/repo/src")), GitStatusTracker::Status::DirModified);
+    }
+
+    void testOpenDocumentHighlightRoles()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        QString err;
+        const QString f1 = FileOps::createFile(tmp.path(), QStringLiteral("open_a.py"), &err);
+        const QString f2 = FileOps::createFile(tmp.path(), QStringLiteral("open_b.py"), &err);
+        const QString f3 = FileOps::createFile(tmp.path(), QStringLiteral("closed_c.py"), &err);
+        QVERIFY(!f1.isEmpty() && !f2.isEmpty() && !f3.isEmpty());
+
+        ExplorerFileModel model;
+        model.setExplorerRoot(tmp.path());
+        model.setRootPath(tmp.path());
+        model.setOpenDocuments({f1, f2}, f1);
+
+        QVERIFY(model.isOpenDocument(f1));
+        QVERIFY(model.isActiveDocument(f1));
+        QVERIFY(model.isOpenDocument(f2));
+        QVERIFY(!model.isActiveDocument(f2));
+        QVERIFY(!model.isOpenDocument(f3));
+
+        const QModelIndex idx1 = model.index(f1);
+        const QModelIndex idx2 = model.index(f2);
+        const QModelIndex idx3 = model.index(f3);
+        QVERIFY(idx1.isValid() && idx2.isValid() && idx3.isValid());
+        QCOMPARE(model.data(idx1, ExplorerFileModel::IsOpenDocumentRole).toBool(), true);
+        QCOMPARE(model.data(idx1, ExplorerFileModel::IsActiveDocumentRole).toBool(), true);
+        QCOMPARE(model.data(idx2, ExplorerFileModel::IsOpenDocumentRole).toBool(), true);
+        QCOMPARE(model.data(idx2, ExplorerFileModel::IsActiveDocumentRole).toBool(), false);
+        QCOMPARE(model.data(idx3, ExplorerFileModel::IsOpenDocumentRole).toBool(), false);
+
+        // Closing f1 leaves f2 open and active
+        model.setOpenDocuments({f2}, f2);
+        QVERIFY(!model.isOpenDocument(f1));
+        QVERIFY(model.isActiveDocument(f2));
     }
 
     void testPluginBinaryLoads()

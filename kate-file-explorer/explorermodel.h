@@ -17,6 +17,8 @@ public:
         GitBadgeRole = Qt::UserRole + 101,
         GitColorRole = Qt::UserRole + 102,
         IsCutRole = Qt::UserRole + 103,
+        IsOpenDocumentRole = Qt::UserRole + 104,
+        IsActiveDocumentRole = Qt::UserRole + 105,
     };
 
     explicit ExplorerFileModel(QObject *parent = nullptr);
@@ -28,6 +30,10 @@ public:
     void setCutPaths(const QStringList &paths);
     void clearCutPaths();
     bool isCutPath(const QString &path) const;
+
+    void setOpenDocuments(const QSet<QString> &openPaths, const QString &activePath);
+    bool isOpenDocument(const QString &path) const;
+    bool isActiveDocument(const QString &path) const;
 
     void setDarkTheme(bool dark);
 
@@ -50,6 +56,8 @@ private:
     QString m_explorerRoot;
     QPointer<GitStatusTracker> m_gitTracker;
     QSet<QString> m_cutPaths;
+    QSet<QString> m_openPaths;
+    QString m_activePath;
     bool m_darkTheme = true;
 };
 

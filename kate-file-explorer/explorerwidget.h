@@ -72,6 +72,7 @@ private:
     void showStatusWarning(const QString &message);
     void applyThemeToModel();
     void connectToKateProjectPlugin();
+    void syncOpenDocuments();
     QString activeKateProjectBaseDir() const;
     static QString detectProjectRoot(const QString &filePath);
 

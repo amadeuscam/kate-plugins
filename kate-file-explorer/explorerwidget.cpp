@@ -5,7 +5,9 @@
 #include "gitstatus.h"
 
 #include <KActionCollection>
+#include <KTextEditor/Application>
 #include <KTextEditor/Document>
+#include <KTextEditor/Editor>
 #include <KTextEditor/MainWindow>
 #include <KTextEditor/View>
 #include <KXMLGUIClient>
@@ -247,12 +249,35 @@ ExplorerWidget::ExplorerWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
             if (v && v->document()) {
                 connect(v->document(), &KTextEditor::Document::documentSavedOrUploaded, m_gitTracker, &GitStatusTracker::scheduleRefresh, Qt::UniqueConnection);
                 connect(v->document(), &KTextEditor::Document::documentUrlChanged, this, [this]() {
+                    syncOpenDocuments();
                     if (!m_rootUserPinned) {
                         syncRootWithActiveDocument(false);
                     }
                 }, Qt::UniqueConnection);
             }
+            syncOpenDocuments();
         });
+    }
+
+    if (KTextEditor::Editor *ed = KTextEditor::Editor::instance()) {
+        if (KTextEditor::Application *app = ed->application()) {
+            auto trackDoc = [this](KTextEditor::Document *doc) {
+                if (!doc) {
+                    return;
+                }
+                connect(doc, &KTextEditor::Document::documentUrlChanged, this, &ExplorerWidget::syncOpenDocuments, Qt::UniqueConnection);
+            };
+            for (KTextEditor::Document *doc : app->documents()) {
+                trackDoc(doc);
+            }
+            connect(app, &KTextEditor::Application::documentCreated, this, [this, trackDoc](KTextEditor::Document *doc) {
+                trackDoc(doc);
+                syncOpenDocuments();
+            });
+            connect(app, &KTextEditor::Application::documentDeleted, this, [this](KTextEditor::Document *) {
+                syncOpenDocuments();
+            });
+        }
     }
 
     applyThemeToModel();
@@ -287,9 +312,45 @@ ExplorerWidget::ExplorerWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
             m_rootIsFallback = true;
         }
     }
+    // Sync open-document highlights after initial root setup
+    syncOpenDocuments();
+    QTimer::singleShot(450, this, &ExplorerWidget::syncOpenDocuments);
 }
 
 ExplorerWidget::~ExplorerWidget() = default;
+
+void ExplorerWidget::syncOpenDocuments()
+{
+    QSet<QString> openPaths;
+    QString activePath;
+
+    if (KTextEditor::Editor *ed = KTextEditor::Editor::instance()) {
+        if (KTextEditor::Application *app = ed->application()) {
+            const auto docs = app->documents();
+            for (KTextEditor::Document *doc : docs) {
+                if (doc && doc->url().isLocalFile()) {
+                    const QString p = FileOps::normalizeCleanPath(doc->url().toLocalFile());
+                    if (!p.isEmpty()) {
+                        openPaths.insert(p);
+                    }
+                }
+            }
+        }
+    }
+
+    if (m_mainWindow) {
+        if (KTextEditor::View *av = m_mainWindow->activeView()) {
+            if (av->document() && av->document()->url().isLocalFile()) {
+                activePath = FileOps::normalizeCleanPath(av->document()->url().toLocalFile());
+                if (!activePath.isEmpty()) {
+                    openPaths.insert(activePath);
+                }
+            }
+        }
+    }
+
+    m_fsModel->setOpenDocuments(openPaths, activePath);
+}
 
 void ExplorerWidget::applyThemeToModel()
 {
