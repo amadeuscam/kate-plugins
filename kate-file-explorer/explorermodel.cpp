@@ -449,35 +449,25 @@ void ExplorerItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &
 
     const QString badge = index.data(ExplorerFileModel::GitBadgeRole).toString();
     const bool isCut = index.data(ExplorerFileModel::IsCutRole).toBool();
-    const bool isOpen = index.data(ExplorerFileModel::IsOpenDocumentRole).toBool();
     const bool isActive = index.data(ExplorerFileModel::IsActiveDocumentRole).toBool();
     const bool isSelected = (opt.state & QStyle::State_Selected);
     const bool isDark = opt.palette.color(QPalette::Base).lightness() < 128;
 
     if (isActive) {
         opt.font.setBold(true);
-    }
-
-    if (isOpen || isActive) {
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
         const QRect pillRect = opt.rect.adjusted(2, 1, -2, -1);
         if (!isSelected) {
-            const QColor fill = isActive
-                ? (isDark ? QColor(61, 174, 233, 62) : QColor(9, 105, 218, 40))
-                : (isDark ? QColor(61, 174, 233, 30) : QColor(9, 105, 218, 18));
+            const QColor fill = isDark ? QColor(61, 174, 233, 56) : QColor(9, 105, 218, 36);
             painter->setPen(Qt::NoPen);
             painter->setBrush(fill);
             painter->drawRoundedRect(pillRect, 4, 4);
         }
-        // Subtle vertical accent bar on the left edge so open/active files always stand out clearly
-        const QColor barColor = isActive
-            ? (isDark ? QColor(QStringLiteral("#4fc1ff")) : QColor(QStringLiteral("#0969da")))
-            : (isDark ? QColor(61, 174, 233, 145) : QColor(9, 105, 218, 115));
-        const int barWidth = isActive ? 3 : 2;
+        const QColor barColor = isDark ? QColor(QStringLiteral("#4fc1ff")) : QColor(QStringLiteral("#0969da"));
         painter->setPen(Qt::NoPen);
         painter->setBrush(barColor);
-        painter->drawRoundedRect(QRect(pillRect.left(), pillRect.top() + 2, barWidth, qMax(4, pillRect.height() - 4)), 1.5, 1.5);
+        painter->drawRoundedRect(QRect(pillRect.left(), pillRect.top() + 2, 3, qMax(4, pillRect.height() - 4)), 1.5, 1.5);
         painter->restore();
     }
 
@@ -578,13 +568,10 @@ void ExplorerTreeView::drawBranches(QPainter *painter, const QRect &rect, const 
     const int indent = qMax(1, indentation());
     const bool isDark = palette().color(QPalette::Base).lightness() < 128;
     const QColor activeLineColor = isDark ? QColor(QStringLiteral("#4fc1ff")) : QColor(QStringLiteral("#0969da"));
-    const QColor openLineColor = isDark ? QColor(79, 193, 255, 135) : QColor(9, 105, 218, 120);
 
     const QString rowPath = pathForProxyIndex(index);
     const bool rowIsActive = m_fsModel->isActiveDocument(rowPath);
-    const bool rowIsOpen = m_fsModel->isOpenDocument(rowPath);
     const bool rowActiveBranch = rowIsActive || m_fsModel->hasActiveDescendant(rowPath);
-    const bool rowOpenBranch = rowIsOpen || m_fsModel->hasOpenDescendant(rowPath);
 
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, false);
@@ -593,38 +580,27 @@ void ExplorerTreeView::drawBranches(QPainter *painter, const QRect &rect, const 
     for (int col = 0; col < depth - 1; ++col) {
         const QModelIndex anc = chain.at(col);
         const QString ancPath = pathForProxyIndex(anc);
-        const bool ancHasActive = m_fsModel->hasActiveDescendant(ancPath);
-        const bool ancHasOpen = m_fsModel->hasOpenDescendant(ancPath);
-        if (!ancHasOpen && !ancHasActive) {
+        if (!m_fsModel->hasActiveDescendant(ancPath)) {
             continue;
         }
 
-        // Check whether any sibling of chain[col + 1] below this row also leads to an open/active file
+        // Check whether any sibling of chain[col + 1] below this row leads to the active file
         const QModelIndex childAtLevel = chain.at(col + 1);
         const int siblings = m_proxy->rowCount(anc);
         bool activeBelow = false;
-        bool openBelow = false;
         for (int r = childAtLevel.row() + 1; r < siblings; ++r) {
             const QModelIndex sib = m_proxy->index(r, 0, anc);
-            if (!openBelow && subtreeHasOpen(sib, false)) {
-                openBelow = true;
-            }
-            if (!activeBelow && subtreeHasOpen(sib, true)) {
+            if (subtreeHasOpen(sib, true)) {
                 activeBelow = true;
-            }
-            if (openBelow && activeBelow) {
                 break;
             }
         }
 
         const bool isDirectParentCol = (col == depth - 2);
-        // For non-direct ancestor columns (col < depth - 2), that ancestor ALREADY connected
-        // into chain[col + 1] on chain[col + 1]'s own row — only continue its vertical trunk
-        // downward here if a LATER sibling of chain[col + 1] also contains an open/active file!
-        const bool drawOpen = isDirectParentCol ? (rowOpenBranch || openBelow) : openBelow;
+        // Only illuminate the single active file's path: non-direct ancestor columns stop
+        // once connected to their active child folder (activeBelow is false for a single active file).
         const bool drawActive = isDirectParentCol ? (rowActiveBranch || activeBelow) : activeBelow;
-
-        if (!drawOpen && !drawActive) {
+        if (!drawActive) {
             continue;
         }
 
@@ -638,37 +614,25 @@ void ExplorerTreeView::drawBranches(QPainter *painter, const QRect &rect, const 
         const int cy = rect.center().y();
         const int yBottom = rect.bottom() + 1; // +1 eliminates 1px gaps between consecutive rows
 
-        // Only paint vertical trunk without overwriting folder chevrons:
-        // on a folder row with children (isDirectParentCol && hasChildren), stop above the chevron.
         const bool rowHasChevron = isDirectParentCol && m_proxy->hasChildren(index);
 
-        auto paintLine = [&](const QColor &color, qreal width, bool continuesDown, bool drawLeafTick) {
-            QPen pen(color, width);
-            pen.setCapStyle(Qt::FlatCap);
-            painter->setPen(pen);
-            if (rowHasChevron) {
-                // Connect neatly to top of chevron (and continue below chevron if siblings follow)
-                const int chevronHalf = 5;
-                if (cy - chevronHalf > rect.top()) {
-                    painter->drawLine(cx, rect.top(), cx, cy - chevronHalf);
-                }
-                if (continuesDown && cy + chevronHalf < yBottom) {
-                    painter->drawLine(cx, cy + chevronHalf, cx, yBottom);
-                }
-            } else {
-                const int yEnd = continuesDown ? yBottom : cy;
-                painter->drawLine(cx, rect.top(), cx, yEnd);
-                if (drawLeafTick) {
-                    painter->drawLine(cx, cy, rect.right(), cy);
-                }
+        QPen pen(activeLineColor, 1.75);
+        pen.setCapStyle(Qt::FlatCap);
+        painter->setPen(pen);
+        if (rowHasChevron) {
+            const int chevronHalf = 5;
+            if (cy - chevronHalf > rect.top()) {
+                painter->drawLine(cx, rect.top(), cx, cy - chevronHalf);
             }
-        };
-
-        if (drawOpen) {
-            paintLine(openLineColor, 1.5, openBelow, isDirectParentCol && rowIsOpen);
-        }
-        if (drawActive) {
-            paintLine(activeLineColor, 1.75, activeBelow, isDirectParentCol && rowIsActive);
+            if (activeBelow && cy + chevronHalf < yBottom) {
+                painter->drawLine(cx, cy + chevronHalf, cx, yBottom);
+            }
+        } else {
+            const int yEnd = activeBelow ? yBottom : cy;
+            painter->drawLine(cx, rect.top(), cx, yEnd);
+            if (isDirectParentCol && rowIsActive) {
+                painter->drawLine(cx, cy, rect.right(), cy);
+            }
         }
     }
 
