@@ -618,48 +618,57 @@ void ExplorerTreeView::drawBranches(QPainter *painter, const QRect &rect, const 
         }
 
         const bool isDirectParentCol = (col == depth - 2);
-        const bool thisLeadsToActive = isDirectParentCol ? rowActiveBranch : subtreeHasOpen(childAtLevel, true);
-        const bool thisLeadsToOpen = isDirectParentCol ? rowOpenBranch : subtreeHasOpen(childAtLevel, false);
+        // For non-direct ancestor columns (col < depth - 2), that ancestor ALREADY connected
+        // into chain[col + 1] on chain[col + 1]'s own row — only continue its vertical trunk
+        // downward here if a LATER sibling of chain[col + 1] also contains an open/active file!
+        const bool drawOpen = isDirectParentCol ? (rowOpenBranch || openBelow) : openBelow;
+        const bool drawActive = isDirectParentCol ? (rowActiveBranch || activeBelow) : activeBelow;
 
-        if (!thisLeadsToOpen && !openBelow && !thisLeadsToActive && !activeBelow) {
+        if (!drawOpen && !drawActive) {
             continue;
         }
 
-        // Match QTreeView's branch column X coordinate (counting from rect.right() inward)
-        const int colsFromRight = (depth - 1) - col;
+        // Align directly on top of Qt/Breeze's branch line column:
+        // direct parent column (col == depth - 2) sits in the rightmost slot (colsFromRight = 0).
+        const int colsFromRight = (depth - 2) - col;
         const int cx = rect.right() - colsFromRight * indent - indent / 2;
         if (cx < rect.left() || cx > rect.right()) {
             continue;
         }
         const int cy = rect.center().y();
+        const int yBottom = rect.bottom() + 1; // +1 eliminates 1px gaps between consecutive rows
 
-        // Draw open-file glow line first (if present), then active-file bright line on top
-        auto paintLine = [&](const QColor &color, qreal width, bool continuesDown, bool drawFullTick, bool drawShortTick) {
+        // Only paint vertical trunk without overwriting folder chevrons:
+        // on a folder row with children (isDirectParentCol && hasChildren), stop above the chevron.
+        const bool rowHasChevron = isDirectParentCol && m_proxy->hasChildren(index);
+
+        auto paintLine = [&](const QColor &color, qreal width, bool continuesDown, bool drawLeafTick) {
             QPen pen(color, width);
             pen.setCapStyle(Qt::FlatCap);
             painter->setPen(pen);
-            const int yEnd = continuesDown ? rect.bottom() : cy;
-            painter->drawLine(cx, rect.top(), cx, yEnd);
-            if (drawFullTick) {
-                painter->drawLine(cx, cy, rect.right(), cy);
-            } else if (drawShortTick) {
-                painter->drawLine(cx, cy, qMin(rect.right(), cx + indent / 2), cy);
+            if (rowHasChevron) {
+                // Connect neatly to top of chevron (and continue below chevron if siblings follow)
+                const int chevronHalf = 5;
+                if (cy - chevronHalf > rect.top()) {
+                    painter->drawLine(cx, rect.top(), cx, cy - chevronHalf);
+                }
+                if (continuesDown && cy + chevronHalf < yBottom) {
+                    painter->drawLine(cx, cy + chevronHalf, cx, yBottom);
+                }
+            } else {
+                const int yEnd = continuesDown ? yBottom : cy;
+                painter->drawLine(cx, rect.top(), cx, yEnd);
+                if (drawLeafTick) {
+                    painter->drawLine(cx, cy, rect.right(), cy);
+                }
             }
         };
 
-        if (thisLeadsToOpen || openBelow) {
-            paintLine(openLineColor,
-                      1.5,
-                      openBelow || (!isDirectParentCol && thisLeadsToOpen),
-                      isDirectParentCol && rowIsOpen,
-                      isDirectParentCol && !rowIsOpen && rowOpenBranch);
+        if (drawOpen) {
+            paintLine(openLineColor, 1.5, openBelow, isDirectParentCol && rowIsOpen);
         }
-        if (thisLeadsToActive || activeBelow) {
-            paintLine(activeLineColor,
-                      2.0,
-                      activeBelow || (!isDirectParentCol && thisLeadsToActive),
-                      isDirectParentCol && rowIsActive,
-                      isDirectParentCol && !rowIsActive && rowActiveBranch);
+        if (drawActive) {
+            paintLine(activeLineColor, 1.75, activeBelow, isDirectParentCol && rowIsActive);
         }
     }
 

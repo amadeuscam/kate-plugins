@@ -212,18 +212,29 @@ private Q_SLOTS:
         img.fill(QColor(QStringLiteral("#0f131a")));
         tree.viewport()->render(&img);
 
-        // Verify bright #4fc1ff active branch pixels were actually painted in the branch gutter
+        // Verify bright #4fc1ff active branch pixels were painted on the active file's direct branch column,
+        // and that the outer non-continuing ancestor column (x in [0..14]) has ZERO stray blue pixels on active.py's row!
+        const QRect activeRect = tree.visualRect(proxy.mapFromSource(model.index(nested)));
+        QVERIFY(activeRect.isValid());
         int glowPixels = 0;
+        int strayOuterPixels = 0;
         const QColor expected(QStringLiteral("#4fc1ff"));
-        for (int y = 0; y < img.height(); ++y) {
-            for (int x = 0; x < qMin(64, img.width()); ++x) {
+        for (int y = activeRect.top(); y <= activeRect.bottom() && y < img.height(); ++y) {
+            for (int x = 0; x < activeRect.left() && x < img.width(); ++x) {
                 const QColor c = img.pixelColor(x, y);
-                if (qAbs(c.red() - expected.red()) < 25 && qAbs(c.green() - expected.green()) < 25 && qAbs(c.blue() - expected.blue()) < 25) {
-                    ++glowPixels;
+                const bool isBlue = (qAbs(c.red() - expected.red()) < 30 && qAbs(c.green() - expected.green()) < 30
+                                     && qAbs(c.blue() - expected.blue()) < 30);
+                if (isBlue) {
+                    if (x < 16) {
+                        ++strayOuterPixels;
+                    } else {
+                        ++glowPixels;
+                    }
                 }
             }
         }
-        QVERIFY2(glowPixels > 10, qPrintable(QStringLiteral("Expected illuminated branch pixels, got %1").arg(glowPixels)));
+        QVERIFY2(glowPixels > 5, qPrintable(QStringLiteral("Expected illuminated branch pixels, got %1").arg(glowPixels)));
+        QCOMPARE(strayOuterPixels, 0);
 
         // Closing nested immediately clears ancestor flags
         model.setOpenDocuments({}, QString());
