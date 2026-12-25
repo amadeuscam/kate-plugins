@@ -1,0 +1,25 @@
+<RCC>
+    <qresource prefix="/icons">
+        <file alias="containers.svg">icons/containers.svg</file>
+        <file alias="compose.svg">icons/compose.svg</file>
+        <file alias="container-running.svg">icons/container-running.svg</file>
+        <file alias="container-stopped.svg">icons/container-stopped.svg</file>
+        <file alias="container-paused.svg">icons/container-paused.svg</file>
+        <file alias="container-unhealthy.svg">icons/container-unhealthy.svg</file>
+        <file alias="container-starting.svg">icons/container-starting.svg</file>
+        <file alias="images.svg">icons/images.svg</file>
+        <file alias="image-dangling.svg">icons/image-dangling.svg</file>
+        <file alias="volumes.svg">icons/volumes.svg</file>
+        <file alias="networks.svg">icons/networks.svg</file>
+        <file alias="pods.svg">icons/pods.svg</file>
+        <file alias="pod-running.svg">icons/pod-running.svg</file>
+        <file alias="pod-stopped.svg">icons/pod-stopped.svg</file>
+        <file alias="logs.svg">icons/logs.svg</file>
+        <file alias="action-run.svg">icons/action-run.svg</file>
+        <file alias="action-pull.svg">icons/action-pull.svg</file>
+        <file alias="action-prune.svg">icons/action-prune.svg</file>
+        <file alias="action-refresh.svg">icons/action-refresh.svg</file>
+        <file alias="action-settings.svg">icons/action-settings.svg</file>
+        <file alias="action-shell.svg">icons/action-shell.svg</file>
+    </qresource>
+</RCC>

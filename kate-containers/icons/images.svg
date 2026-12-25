@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="gImg" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#a855f7"/>
+    </linearGradient>
+  </defs>
+  <!-- Stacked OCI image layers -->
+  <path d="M12 3.5L20.5 8L12 12.5L3.5 8L12 3.5Z"
+        fill="#818cf8" fill-opacity="0.28" stroke="url(#gImg)" stroke-width="1.75" stroke-linejoin="round"/>
+  <path d="M3.5 12.2L12 16.7L20.5 12.2"
+        stroke="url(#gImg)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M3.5 16.3L12 20.8L20.5 16.3"
+        stroke="#a855f7" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

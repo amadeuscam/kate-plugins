@@ -1,0 +1,9 @@
+{
+    "KPlugin": {
+        "Description": "VS Code-style Podman / Docker panel: containers, images, volumes, networks, pods, compose projects, live logs and shell, driven through the engine's REST socket",
+        "Description[es]": "Panel de Podman / Docker estilo VS Code: contenedores, imágenes, volúmenes, redes, pods, proyectos compose, logs en vivo y shell, vía el socket REST del motor",
+        "Icon": "kate-containers",
+        "Name": "Containers (Podman / Docker)",
+        "Name[es]": "Contenedores (Podman / Docker)"
+    }
+}

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="gNet" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2dd4bf"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+  </defs>
+  <!-- Connected network topology -->
+  <path d="M12 7.5V12M12 12L6.6 16.6M12 12L17.4 16.6" stroke="url(#gNet)" stroke-width="1.8" stroke-linecap="round"/>
+  <circle cx="12" cy="5.2" r="2.6" fill="#2dd4bf" fill-opacity="0.28" stroke="#2dd4bf" stroke-width="1.7"/>
+  <circle cx="5.2" cy="18.2" r="2.6" fill="#14b8a6" fill-opacity="0.28" stroke="#14b8a6" stroke-width="1.7"/>
+  <circle cx="18.8" cy="18.2" r="2.6" fill="#0ea5e9" fill-opacity="0.28" stroke="#0ea5e9" stroke-width="1.7"/>
+  <circle cx="12" cy="12" r="1.8" fill="#2dd4bf"/>
+</svg>

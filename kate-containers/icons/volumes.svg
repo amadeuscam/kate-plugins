@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="gVol" x1="4" y1="3" x2="20" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fbbf24"/>
+      <stop offset="100%" stop-color="#f97316"/>
+    </linearGradient>
+  </defs>
+  <!-- Storage volume cylinder -->
+  <ellipse cx="12" cy="6.4" rx="7.6" ry="3.1" fill="#f59e0b" fill-opacity="0.26" stroke="url(#gVol)" stroke-width="1.75"/>
+  <path d="M4.4 6.4V17.6C4.4 19.3 7.8 20.7 12 20.7C16.2 20.7 19.6 19.3 19.6 17.6V6.4"
+        fill="#f59e0b" fill-opacity="0.14" stroke="url(#gVol)" stroke-width="1.75"/>
+  <path d="M4.4 12C4.4 13.7 7.8 15.1 12 15.1C16.2 15.1 19.6 13.7 19.6 12"
+        stroke="url(#gVol)" stroke-width="1.6"/>
+</svg>

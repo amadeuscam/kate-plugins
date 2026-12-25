@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="gPull" x1="4" y1="3" x2="20" y2="21" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+  </defs>
+  <path d="M12 4V15.2M12 15.2L7.4 10.8M12 15.2L16.6 10.8" stroke="url(#gPull)" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M4.5 16.5V18.2C4.5 19.3 5.4 20.2 6.5 20.2H17.5C18.6 20.2 19.5 19.3 19.5 18.2V16.5" stroke="#38bdf8" stroke-width="1.85" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="gPlay" x1="5" y1="4" x2="20" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+  </defs>
+  <path d="M7.2 4.8L19.4 12L7.2 19.2V4.8Z"
+        fill="#22c55e" fill-opacity="0.28" stroke="url(#gPlay)" stroke-width="1.85" stroke-linejoin="round"/>
+</svg>

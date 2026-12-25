@@ -16,6 +16,7 @@ ALL_PLUGINS=(
     "kate-python-env"
     "kate-todo-tree"
     "kate-signature-help"
+    "kate-containers"
 )
 
 while [[ $# -gt 0 ]]; do
@@ -44,9 +45,9 @@ Options:
   --system          Install plugins system-wide into $(qtpaths6 --plugin-dir)/kf6/ktexteditor (uses sudo)
   --only <items>    Comma-separated components to build/install:
                     kate-copilot, kate-file-explorer, kate-python-env, kate-todo-tree,
-                    kate-signature-help, kate-ipynb-preview, kate-markdown-preview,
-                    kate-git-blame, kate-inline-diagnostics, kate-vscode-keybindings,
-                    themes, color-schemes, icons
+                    kate-signature-help, kate-containers, kate-ipynb-preview,
+                    kate-markdown-preview, kate-git-blame, kate-inline-diagnostics,
+                    kate-vscode-keybindings, themes, color-schemes, icons
                     (can be passed multiple times)
   --test-only       Build and run unit/integration tests without installing
   --no-tests        Skip ctest / unittest verification
@@ -85,12 +86,12 @@ else
             icons|aurora-icons)
                 INSTALL_ICONS=1
                 ;;
-            kate-git-blame|kate-inline-diagnostics|kate-markdown-preview|kate-ipynb-preview|kate-vscode-keybindings|kate-copilot|kate-file-explorer|kate-python-env|kate-todo-tree|kate-signature-help)
+            kate-git-blame|kate-inline-diagnostics|kate-markdown-preview|kate-ipynb-preview|kate-vscode-keybindings|kate-copilot|kate-file-explorer|kate-python-env|kate-todo-tree|kate-signature-help|kate-containers)
                 PLUGINS+=("$item")
                 ;;
             *)
                 echo "Unknown component in --only: $item" >&2
-                echo "Valid components: kate-copilot, kate-file-explorer, kate-python-env, kate-todo-tree, kate-signature-help, kate-ipynb-preview, kate-markdown-preview, kate-git-blame, kate-inline-diagnostics, kate-vscode-keybindings, themes, color-schemes, icons" >&2
+                echo "Valid components: kate-copilot, kate-file-explorer, kate-python-env, kate-todo-tree, kate-signature-help, kate-containers, kate-ipynb-preview, kate-markdown-preview, kate-git-blame, kate-inline-diagnostics, kate-vscode-keybindings, themes, color-schemes, icons" >&2
                 exit 1
                 ;;
         esac
@@ -116,6 +117,7 @@ fi
 BUILT_SOS=()
 HAS_COPILOT=0
 HAS_SIGHELP=0
+HAS_CONTAINERS=0
 
 for plugin in "${PLUGINS[@]}"; do
     echo "==> Building $plugin..."
@@ -128,6 +130,8 @@ for plugin in "${PLUGINS[@]}"; do
         HAS_COPILOT=1
     elif [[ "$plugin" == "kate-signature-help" ]]; then
         HAS_SIGHELP=1
+    elif [[ "$plugin" == "kate-containers" ]]; then
+        HAS_CONTAINERS=1
     fi
 
     if [[ "$RUN_TESTS" -eq 1 ]]; then
@@ -208,6 +212,18 @@ if [[ "$HAS_SIGHELP" -eq 1 && -f "$ROOT_DIR/kate-signature-help/lsp/kate-lsp-bri
         install -m 755 "$ROOT_DIR/kate-signature-help/lsp/kate-lsp-bridge" "$HOME/.local/bin/kate-lsp-bridge"
     else
         sudo install -m 755 "$ROOT_DIR/kate-signature-help/lsp/kate-lsp-bridge" "/usr/local/bin/kate-lsp-bridge"
+    fi
+fi
+
+if [[ "$HAS_CONTAINERS" -eq 1 && -f "$ROOT_DIR/kate-containers/icons/containers.svg" ]]; then
+    echo "==> Installing kate-containers icon..."
+    CONTAINERS_ICON_DEST="$DATA_ROOT/icons/hicolor/scalable/apps"
+    if [[ "$MODE" == "user" ]]; then
+        mkdir -p "$CONTAINERS_ICON_DEST"
+        install -m 644 "$ROOT_DIR/kate-containers/icons/containers.svg" "$CONTAINERS_ICON_DEST/kate-containers.svg"
+    else
+        sudo mkdir -p "$CONTAINERS_ICON_DEST"
+        sudo install -m 644 "$ROOT_DIR/kate-containers/icons/containers.svg" "$CONTAINERS_ICON_DEST/kate-containers.svg"
     fi
 fi
 
