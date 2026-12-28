@@ -1,7 +1,7 @@
 # Kate 6 Plugins & Themes Pack (`kate-plugins`)
 
 > **Turn KDE Kate into a fast, native IDE — without Electron or QtWebEngine.**
-> A modular collection of **C++ / Qt 6 / KDE Frameworks 6** plugins, themes, window color schemes, and icons: an interactive **Jupyter Notebook (`.ipynb`) editor & Python runner**, **live Markdown preview**, **inline Git Blame**, **inline LSP diagnostics**, **AI Copilot** (Ghost Text, Chat, Agent mode, and Inline Edit), optional **VS Code keybindings**, and the **Aurora Obsidian / Aurora Daylight** visual suite.
+> A modular collection of **C++ / Qt 6 / KDE Frameworks 6** plugins, themes, window color schemes, and icons: an interactive **Jupyter Notebook (`.ipynb`) editor & Python runner**, **live Markdown preview**, **inline Git Blame**, **inline LSP diagnostics**, **AI Copilot** (Ghost Text, Chat, Agent mode, and Inline Edit), **Podman & Docker Containers manager**, **LSP Semantic Colors**, **VS Code-style File Explorer**, **Python Environment Selector**, **TODO Tree**, **Signature Help**, optional **VS Code keybindings**, and the **Aurora Obsidian / Aurora Daylight** visual suite.
 
 Install everything with one command (user-local, no `sudo`), or pick only the components you want with `./install.sh --only <name>`.
 
@@ -38,8 +38,10 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 - [7. Python Environment Selector (`kate-python-env`)](#7-python-environment-selector-kate-python-env)
 - [8. Project TODO / FIXME / NOTE Tree (`kate-todo-tree`)](#8-project-todo--fixme--note-tree-kate-todo-tree)
 - [9. Signature Help & Python Multi-Import (`kate-signature-help`)](#9-signature-help--python-multi-import-kate-signature-help)
-- [10. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)](#10-color-themes-window-schemes--aurora-icons-themes-color-schemes-icons)
-- [11. VS Code Keybindings (`kate-vscode-keybindings`)](#11-vs-code-keybindings-kate-vscode-keybindings)
+- [10. Semantic & Structural Code Colors (`kate-semantic-colors`)](#10-semantic--structural-code-colors-kate-semantic-colors)
+- [11. Podman & Docker Containers Manager (`kate-containers`)](#11-podman--docker-containers-manager-kate-containers)
+- [12. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)](#12-color-themes-window-schemes--aurora-icons-themes-color-schemes-icons)
+- [13. VS Code Keybindings (`kate-vscode-keybindings`)](#13-vs-code-keybindings-kate-vscode-keybindings)
 - [Requirements](#requirements)
 - [Quick Install (Everything)](#quick-install-everything)
 - [Installing Plugins or Themes Separately](#installing-plugins-or-themes-separately)
@@ -58,11 +60,13 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 | `kate-git-blame` | `KTextEditor::Plugin` | Inline Git blame annotation on current line + hover commit card | Qt 6, KF6, `git` |
 | `kate-inline-diagnostics` | `KTextEditor::Plugin` | Inline LSP error/warning annotations + hover card | Qt 6, KF6 |
 | `kate-vscode-keybindings` | `KTextEditor::Plugin` | *Optional.* VS Code shortcuts (duplicate/move/delete line, multicursor, comments, LSP, quick open…) mapped to native Kate actions, also in notebook cells | Qt 6, KF6 |
-| `kate-copilot` | `KTextEditor::Plugin` + Python backend | Inline Ghost Text, context-aware Chat (with Diff Approval & Agent mode), Inline Edit (`Ctrl+Alt+I`), **Fix with AI** in LSP `Show fixes`, Aurora sidebar icons, and Terminal `+`/split buttons | Qt 6 (`Network`), KF6 (`XmlGui`), Python 3 |
+| `kate-copilot` | `KTextEditor::Plugin` + Python backend | Inline Ghost Text, context-aware Chat (rich Markdown, native `KSyntaxHighlighting` code cards, live editor theme sync, Diff Approval & Agent mode), Inline Edit (`Ctrl+Alt+I`), **Fix with AI** in LSP `Show fixes`, Aurora sidebar icons, and Terminal `+`/split buttons | Qt 6 (`Network`), KF6 (`SyntaxHighlighting`, `XmlGui`), Python 3 |
 | `kate-file-explorer` | `KTextEditor::Plugin` | VS Code-style File Explorer sidebar: drag-and-drop move/copy, Cut/Copy/Paste (Dolphin-interoperable), nested New File/Folder, Rename (`F2`), Duplicate, Trash, Git badges, embedded terminal `cd`, auto-sync with Kate Projects | Qt 6, KF6 (`XmlGui`, `Parts` optional) |
 | `kate-python-env` | `KTextEditor::Plugin` | Status-bar Python environment selector (`.venv`, `uv`, `conda`, `pyenv`, system): exports `VIRTUAL_ENV`, activates in Kate's embedded terminal, creates `.venv`, and restarts LSP | Qt 6, KF6 (`XmlGui`, `Parts` optional) |
 | `kate-todo-tree` | `KTextEditor::Plugin` | Project-wide `TODO`/`FIXME`/`BUG`/`HACK`/`NOTE`/`XXX` sidebar tree powered by `rg` (with pure-C++ fallback), tag filter pills, File/Tag grouping, and click-to-jump | Qt 6, KF6 (`XmlGui`), `rg` (optional) |
 | `kate-signature-help` | `KTextEditor::Plugin` | VS Code-style floating Parameter Hints card (active parameter highlight + parsed docstring) and automatic Python multi-import completion (`from mod import a, \|`) | Qt 6 (`Network`), KF6 (`XmlGui`) |
+| `kate-semantic-colors` | `KTextEditor::Plugin` | VS Code-style semantic & structural code highlighting powered by LSP `semanticTokens/full` (via `kate-lsp-bridge` / `kate_tyruff.py`) + fast structural fallback and theme-adaptive palette | Qt 6 (`Network`), KF6 (`XmlGui`) |
+| `kate-containers` | `KTextEditor::Plugin` | VS Code-style **Podman & Docker** sidebar (`Alt+Shift+D`) and live ANSI log panel via Unix REST API socket: Containers, Images, Volumes, Networks, Pods, Compose actions, Dockerfile build, and integrated terminal shell | Qt 6 (`Network`), KF6 (`XmlGui`), Podman or Docker |
 | `themes/` (`AuroraObsidian`, `AuroraDaylight`, `MonokaiPro`, `Cobalt2`) | `KSyntaxHighlighting` Themes | Dark & light syntax color themes for Kate | None (JSON `.theme`) |
 | `color-schemes/` (`AuroraObsidian`, `AuroraDaylight`) | KDE/Kate Window Color Schemes | Full Kate UI chrome themes (sidebars, tabs, trees, toolbars) matching Aurora Obsidian & Aurora Daylight | None (`.colors`) |
 | `icons/` (`AuroraIcons`, `AuroraIconsLight`) | XDG Icon Themes | Modern duotone Aurora icon packs for Kate & KDE (inherits Breeze) | None (SVG) |
@@ -132,7 +136,7 @@ Native C++ / KF6 AI assistant plugin with a zero-dependency local Python backend
 
 - **Ghost Text Inline Completions**: automatic suggestions with floating multiline preview (`Tab` accept all, `Ctrl+→` accept word, `Alt+]`/`Alt+[` cycle candidates, `Esc` dismiss, `Alt+\` trigger), cleanly suppressing overlapping `kate-git-blame` and `kate-inline-diagnostics` hints on covered lines.
 - **Inline Edit (`Ctrl+Alt+I`)**: floating editor panel anchored to your selection or cursor (Wayland & X11 compatible) with quick chips (*Corregir*, *Refactorizar*, *Optimizar*, *Documentar*), live color-coded unified diff preview (`+`/`-`), and single-undo `Ctrl+Enter` apply.
-- **Selection-Aware Chat Panel**: live selection chip with **Pin** support, context badges on every message, `[✓ Revisar y aplicar]` diff approval dialog on code blocks, optional **Agente (editar)** mode for direct workspace edits via Copilot CLI, and editor right-click **Kate Copilot** submenu.
+- **Selection-Aware Chat Panel**: rich Markdown rendering (headings, lists, tables, blockquotes, inline code chips, links) with **native `KSyntaxHighlighting` code cards** (including live streaming blocks, line count, `✓ Aplicar` diff approval, `Reemplazar`, `Insertar`, and `Copiar` feedback), **live synchronization with Kate's active editor color theme & monospace font**, live selection chip with **Pin** support, optional **Agente (editar)** mode for direct workspace edits via Copilot CLI, and editor right-click **Kate Copilot** submenu.
 - **Kate UI Polish**: modern duotone Aurora SVG icons for Kate's sidebars (configurable) and always-visible `+` / vertical split / horizontal split buttons on Kate's Terminal tab bar.
 
 Full details: [`kate-copilot/README.md`](kate-copilot/README.md).
@@ -180,7 +184,34 @@ Brings VS Code's floating **Parameter Hints** card and seamless **Python multi-i
 
 ---
 
-## 10. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)
+## 10. Semantic & Structural Code Colors (`kate-semantic-colors`)
+
+Brings VS Code-style semantic highlighting to Kate across dark and light themes:
+
+- **LSP Semantic Tokens (Layer 1):** queries live `textDocument/semanticTokens/full` and server legend through the warm `kate-lsp-bridge` / `kate_tyruff.py` Unix socket (zero extra LSP processes), supporting token types (`class`, `interface`, `namespace`, `function`, `method`, `parameter`, `selfParameter`, `property`, `variable`, `enumMember`, `decorator`, `macro`, `typeParameter`, `lifetime`) and modifiers (`readonly`, `definition`, `async`, `static`, `deprecated`).
+- **Fast Structural Fallback (Layer 2):** automatically highlights Python, JavaScript/TypeScript, Rust, C/C++, and Go even when no LSP semantic tokens are available.
+- **Theme-Adaptive Palette & Overrides:** automatically derives high-contrast semantic colors from your active Kate editor theme, with optional custom overrides in `~/.config/kate/semantic-colors.json`.
+
+Full details: [`kate-semantic-colors/README.md`](kate-semantic-colors/README.md).
+
+---
+
+## 11. Podman & Docker Containers Manager (`kate-containers`)
+
+VS Code-style **Podman & Docker** sidebar (`Alt+Shift+D`) and bottom live log panel powered directly by the engine's Unix REST API socket (`$XDG_RUNTIME_DIR/podman/podman.sock`, `/run/podman/podman.sock`, or `/var/run/docker.sock`):
+
+- **Real-Time Sidebar (`Alt+Shift+D`):**
+  - **Containers** grouped by Compose project (`com.docker.compose.project` / `io.podman.compose.project`) with live status dots, published ports, quick filter, and automatic refresh via `/events`.
+  - **Images**, **Volumes**, **Networks**, and **Pods** (Podman libpod API) with full lifecycle actions (Start, Stop, Restart, Pause, Unpause, Kill, Remove, Inspect JSON directly in Kate, Open published port in browser, **Open Shell** in Kate's embedded Terminal, and **Prune**).
+- **Bottom Live Log Panel:** closable tabs per container or CLI task (`compose up/down/logs/build/pull`, `build`, `pull`, `push`) with full ANSI color support (16 / 256 / truecolor), timestamps toggle, reconnect, auto-scroll follow, line wrap, and in-log search.
+- **Compose & Dockerfile Integration:** automatic discovery and per-project persistence of `compose.yaml` / `docker-compose.yml` files, plus right-click actions for `Dockerfile` / `Containerfile` (*Build image…*) and Compose projects (*Up / Down / Restart / Logs / Build*).
+- **Settings Page (*Settings → Configure Kate → Contenedores*):** backend selector (`Auto`, `Podman`, `Docker`), custom socket path, connection test, auto-refresh, and log scrollback controls.
+
+Full details: [`kate-containers/README.md`](kate-containers/README.md).
+
+---
+
+## 12. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)
 
 Complete dark & light visual suite for Kate:
 
@@ -191,7 +222,7 @@ Complete dark & light visual suite for Kate:
 
 ---
 
-## 11. VS Code Keybindings (`kate-vscode-keybindings`)
+## 13. VS Code Keybindings (`kate-vscode-keybindings`)
 
 Optional plugin that brings the usual **VS Code editor shortcuts** to Kate without touching shared KTextEditor/Konsole configuration. It is **disabled by default** and **not part of the default `./install.sh`**; install it explicitly with `./install.sh --only kate-vscode-keybindings`.
 
@@ -301,11 +332,13 @@ Install only the specific plugin(s) or theme you want (combine with `--user`, `-
 # Only Kate Copilot (plugin + Python backend + icon)
 ./install.sh --only kate-copilot
 
-# Only File Explorer, Python Environment Selector, TODO Tree, or Signature Help
+# Only File Explorer, Python Environment Selector, TODO Tree, Signature Help, Semantic Colors, or Containers (Docker/Podman)
 ./install.sh --only kate-file-explorer
 ./install.sh --only kate-python-env
 ./install.sh --only kate-todo-tree
 ./install.sh --only kate-signature-help
+./install.sh --only kate-semantic-colors
+./install.sh --only kate-containers
 
 # Only themes & window color schemes (Aurora Obsidian/Daylight, Monokai Pro, Cobalt2)
 ./install.sh --only themes
@@ -375,6 +408,8 @@ cp -a icons/* ~/.local/share/icons/
    - **Python Environment Selector** *(Selector de entorno Python)*
    - **TODO Tree** *(Panel de TODO / FIXME / NOTE)*
    - **Signature Help & Python Multi-Import** *(Parámetros de función (VS Code) y Multi-Import Python)*
+   - **Semantic Colors** *(Colores semánticos estilo VS Code)*
+   - **Contenedores (Podman / Docker)**
    - **VS Code personal keybindings** *(optional, disabled by default)*
 3. Activate your preferred theme:
    - **Editor syntax theme:** **Settings → Editor Color Theme → Aurora Obsidian / Aurora Daylight / Monokai Pro / Cobalt2**
