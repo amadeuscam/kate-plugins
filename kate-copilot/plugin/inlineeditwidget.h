@@ -5,6 +5,7 @@
 #include <QFrame>
 #include <QPointer>
 #include <QString>
+#include <QTimer>
 
 class QLabel;
 class QLineEdit;
@@ -98,4 +99,5 @@ private:
     QPushButton *m_copyBtn = nullptr;
     QPushButton *m_retryBtn = nullptr;
     QPushButton *m_discardBtn = nullptr;
+    QTimer m_previewTimer;
 };

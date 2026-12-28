@@ -9,6 +9,7 @@
 #include <KTextEditor/Editor>
 #include <KTextEditor/MainWindow>
 #include <KTextEditor/View>
+#include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -32,6 +33,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QTextBrowser>
 #include <QTextDocument>
 #include <QToolButton>
@@ -276,6 +278,7 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     m_transcript->setOpenExternalLinks(false);
     m_transcript->setReadOnly(true);
     m_transcript->setFrameShape(QFrame::NoFrame);
+    m_transcript->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     connect(m_transcript, &QTextBrowser::anchorClicked, this, &ChatWidget::onAnchorClicked);
     registerTranscriptIcons();
     rootLayout->addWidget(m_transcript, 1);
@@ -329,7 +332,7 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     connect(&m_selectionRefreshTimer, &QTimer::timeout, this, &ChatWidget::refreshSelectionStatus);
 
     m_renderTimer.setSingleShot(true);
-    m_renderTimer.setInterval(45);
+    m_renderTimer.setInterval(85);
     connect(&m_renderTimer, &QTimer::timeout, this, [this]() {
         renderConversation(false);
     });
@@ -1348,7 +1351,9 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
                         "</p></td></tr></table>")
                         .arg(asstBorder, asstBg, badgeCol, mutedCol, ep.editorFg.name(), ep.themeName.toHtmlEscaped(), kbdStyle));
     } else {
-        for (const ChatTurn &turn : m_history) {
+        for (int tIdx = 0; tIdx < m_history.size(); ++tIdx) {
+            ChatTurn &turn = m_history[tIdx];
+            const bool isActiveStreamingTurn = m_streaming && (tIdx == m_history.size() - 1) && (turn.role == QStringLiteral("assistant"));
             if (turn.role == QStringLiteral("user")) {
                 QString badgeHtml;
                 if (!turn.contextItems.isEmpty()) {
@@ -1395,9 +1400,29 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
                                 "</td></tr></table>")
                                 .arg(userBorder, userBg, accentCol, badgeHtml, badgeCol, ep.editorFg.name(), body));
             } else if (turn.role == QStringLiteral("assistant")) {
-                const QString body = turn.content.isEmpty()
-                    ? QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">Pensando…</p>").arg(mutedCol)
-                    : KateCopilotUI::renderMarkdownToHtml(turn.content, ep, m_codeBlocks, m_copiedBlockIndex, fallbackLang);
+                const int startIdx = m_codeBlocks.size();
+                QString body;
+                if (turn.content.isEmpty()) {
+                    body = QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">Pensando…</p>").arg(mutedCol);
+                } else if (!isActiveStreamingTurn
+                           && !turn.cachedHtml.isEmpty()
+                           && turn.cachedThemeName == ep.themeName
+                           && turn.cachedStartBlockIndex == startIdx
+                           && turn.cachedCopiedBlockIndex == m_copiedBlockIndex) {
+                    body = turn.cachedHtml;
+                    m_codeBlocks.append(turn.cachedCodeBlocks);
+                } else {
+                    body = KateCopilotUI::renderMarkdownToHtml(turn.content, ep, m_codeBlocks, m_copiedBlockIndex, fallbackLang);
+                    if (!isActiveStreamingTurn) {
+                        turn.cachedHtml = body;
+                        turn.cachedCodeBlocks = m_codeBlocks.mid(startIdx);
+                        turn.cachedThemeName = ep.themeName;
+                        turn.cachedStartBlockIndex = startIdx;
+                        turn.cachedCopiedBlockIndex = m_copiedBlockIndex;
+                    } else {
+                        turn.cachedHtml.clear();
+                    }
+                }
                 QString modelPill;
                 if (!turn.modelLabel.isEmpty()) {
                     modelPill = QStringLiteral("&nbsp;&nbsp;<span style=\"font-weight:400; color:%1;\">%2</span>")
@@ -1427,14 +1452,37 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
     }
 
     html.append(QStringLiteral("</body></html>"));
-    m_transcript->setHtml(html);
-    if (bar) {
-        if (forceScrollBottom || wasAtBottom) {
-            bar->setValue(bar->maximum());
-        } else {
-            bar->setValue(qMin(prevScroll, bar->maximum()));
+
+    // Atomic repaint: freeze painting + lay out synchronously + restore scroll before a single frame is painted
+    QWidget *vp = m_transcript->viewport();
+    m_transcript->setUpdatesEnabled(false);
+    if (vp) {
+        vp->setUpdatesEnabled(false);
+    }
+    {
+        QSignalBlocker sb(bar);
+        m_transcript->setHtml(html);
+        if (QTextDocument *doc = m_transcript->document()) {
+            if (vp && vp->width() > 0) {
+                doc->setTextWidth(vp->width());
+            }
+            if (QAbstractTextDocumentLayout *docLayout = doc->documentLayout()) {
+                (void)docLayout->documentSize();
+            }
+        }
+        if (bar) {
+            if (forceScrollBottom || wasAtBottom) {
+                bar->setValue(bar->maximum());
+            } else {
+                bar->setValue(qMin(prevScroll, bar->maximum()));
+            }
         }
     }
+    if (vp) {
+        vp->setUpdatesEnabled(true);
+        vp->update();
+    }
+    m_transcript->setUpdatesEnabled(true);
 }
 
 void ChatWidget::onAnchorClicked(const QUrl &url)

@@ -7,6 +7,7 @@
 #include <KTextEditor/Document>
 #include <KTextEditor/MovingRange>
 #include <KTextEditor/View>
+#include <QAbstractTextDocumentLayout>
 #include <QApplication>
 #include <QClipboard>
 #include <QEvent>
@@ -20,6 +21,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QTextBrowser>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -122,8 +124,17 @@ InlineEditWidget::InlineEditWidget(CopilotClient *client, QWidget *parent)
     m_diffView->setMinimumHeight(90);
     m_diffView->setMaximumHeight(280);
     m_diffView->setLineWrapMode(QTextEdit::NoWrap);
+    m_diffView->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     m_diffView->hide();
     root->addWidget(m_diffView);
+
+    m_previewTimer.setSingleShot(true);
+    m_previewTimer.setInterval(80);
+    connect(&m_previewTimer, &QTimer::timeout, this, [this]() {
+        if (m_streaming) {
+            updateDiffPreview(false);
+        }
+    });
 
     // Action row (Accept / Copy / Retry / Discard)
     m_actionRow = new QWidget(this);
@@ -507,7 +518,9 @@ void InlineEditWidget::onEditDelta(const QString &delta)
         return;
     }
     m_rawStreamed.append(delta);
-    updateDiffPreview(false);
+    if (!m_previewTimer.isActive()) {
+        m_previewTimer.start();
+    }
 }
 
 void InlineEditWidget::onEditFinished(const QString &cleanedCode)
@@ -515,6 +528,7 @@ void InlineEditWidget::onEditFinished(const QString &cleanedCode)
     if (!m_streaming) {
         return;
     }
+    m_previewTimer.stop();
     m_proposedCode = cleanedCode.isEmpty() && !m_rawStreamed.isEmpty() ? stripFencesQuick(m_rawStreamed) : cleanedCode;
     m_hasResult = true;
     setStreamingState(false);
@@ -541,6 +555,7 @@ void InlineEditWidget::onEditError(const QString &error)
     if (!m_streaming) {
         return;
     }
+    m_previewTimer.stop();
     setStreamingState(false);
     m_hasResult = false;
     m_statusLabel->setStyleSheet(QStringLiteral("font-size: 11px; color: #e74c3c;"));
@@ -621,10 +636,34 @@ void InlineEditWidget::updateDiffPreview(bool finalResult)
     int added = 0;
     int removed = 0;
     const QString html = renderUnifiedDiffHtml(m_originalText, candidate, m_hasSelection, isDark, added, removed);
-    m_diffView->setHtml(html);
 
-    const QString addColor = isDark ? QStringLiteral("#4ade80") : QStringLiteral("#15803d");
-    const QString remColor = isDark ? QStringLiteral("#fb7185") : QStringLiteral("#be123c");
+    auto *bar = m_diffView->verticalScrollBar();
+    QWidget *vp = m_diffView->viewport();
+    m_diffView->setUpdatesEnabled(false);
+    if (vp) {
+        vp->setUpdatesEnabled(false);
+    }
+    {
+        QSignalBlocker sb(bar);
+        m_diffView->setHtml(html);
+        if (QTextDocument *doc = m_diffView->document()) {
+            if (QAbstractTextDocumentLayout *docLayout = doc->documentLayout()) {
+                (void)docLayout->documentSize();
+            }
+        }
+        if (bar) {
+            bar->setValue(finalResult ? 0 : bar->maximum());
+        }
+    }
+    if (vp) {
+        vp->setUpdatesEnabled(true);
+        vp->update();
+    }
+    m_diffView->setUpdatesEnabled(true);
+
+    const auto ep = KateCopilotUI::EditorPalette::fromEditor(m_view ? m_view->palette() : palette());
+    const QString addColor = ep.successFg.name();
+    const QString remColor = ep.errorFg.name();
     if (finalResult) {
         if (m_hasSelection && candidate == m_originalText) {
             m_diffStatsLabel->setText(QStringLiteral("Sin cambios respecto a la selección original"));
@@ -639,11 +678,8 @@ void InlineEditWidget::updateDiffPreview(bool finalResult)
         } else {
             m_diffStatsLabel->setText(QStringLiteral("<span style=\"color:%1; font-weight:600;\">+%2 líneas a insertar</span>").arg(addColor).arg(added));
         }
+        reposition();
     }
-    if (auto *bar = m_diffView->verticalScrollBar()) {
-        bar->setValue(finalResult ? 0 : bar->maximum());
-    }
-    reposition();
 }
 
 QString InlineEditWidget::renderUnifiedDiffHtml(const QString &originalText,

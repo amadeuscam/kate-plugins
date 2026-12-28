@@ -109,6 +109,11 @@ private:
         QString content;
         QVector<ContextBadgeItem> contextItems;
         QString modelLabel;
+        QString cachedHtml;
+        QStringList cachedCodeBlocks;
+        QString cachedThemeName;
+        int cachedStartBlockIndex = -1;
+        int cachedCopiedBlockIndex = -1;
     };
 
     SelectionSnapshot captureLiveSelection() const;
