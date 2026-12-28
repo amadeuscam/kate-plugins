@@ -1228,12 +1228,21 @@ void ChatWidget::onSendOrStop()
     m_input->clear();
     m_history.append({QStringLiteral("user"), userText, contextItems, QString()});
 
+    static const QRegularExpression stripThinkRe(QStringLiteral("<think>[\\s\\S]*?(?:</think>|$)"));
     QJsonArray messages;
     for (const ChatTurn &turn : m_history) {
         if (turn.role == QStringLiteral("user") || turn.role == QStringLiteral("assistant")) {
+            QString cleanContent = turn.content;
+            if (turn.role == QStringLiteral("assistant")) {
+                cleanContent.remove(stripThinkRe);
+                cleanContent = cleanContent.trimmed();
+            }
+            if (cleanContent.isEmpty() && turn.role == QStringLiteral("assistant")) {
+                continue;
+            }
             QJsonObject m;
             m.insert(QStringLiteral("role"), turn.role);
-            m.insert(QStringLiteral("content"), turn.content);
+            m.insert(QStringLiteral("content"), cleanContent);
             messages.append(m);
         }
     }
@@ -1403,7 +1412,9 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
                 const int startIdx = m_codeBlocks.size();
                 QString body;
                 if (turn.content.isEmpty()) {
-                    body = QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">Pensando…</p>").arg(mutedCol);
+                    body = isActiveStreamingTurn
+                        ? QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">Pensando…</p>").arg(mutedCol)
+                        : QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">(El modelo terminó sin devolver contenido de respuesta.)</p>").arg(mutedCol);
                 } else if (!isActiveStreamingTurn
                            && !turn.cachedHtml.isEmpty()
                            && turn.cachedThemeName == ep.themeName

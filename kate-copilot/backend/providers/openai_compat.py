@@ -69,6 +69,11 @@ class OpenAICompatProvider(BaseProvider):
             "max_tokens": req.max_tokens,
             "stream": True,
         }
+        inline_edit_mode = bool((req.context or {}).get("inline_edit_mode"))
+        in_thinking = False
+        emitted_content = False
+        finish_reason: str | None = None
+
         for line in http_stream_lines(
             f"{self.base_url}/chat/completions",
             payload=payload,
@@ -92,10 +97,33 @@ class OpenAICompatProvider(BaseProvider):
             choices = chunk.get("choices") or []
             if not choices:
                 continue
-            delta = choices[0].get("delta") or {}
+            choice0 = choices[0]
+            if choice0.get("finish_reason"):
+                finish_reason = str(choice0["finish_reason"])
+            delta = choice0.get("delta") or {}
+
+            reasoning = delta.get("reasoning_content") or delta.get("reasoning")
+            if reasoning and not inline_edit_mode:
+                if not in_thinking:
+                    in_thinking = True
+                    yield "<think>\n"
+                yield str(reasoning)
+
             content = delta.get("content")
             if content:
+                if in_thinking:
+                    in_thinking = False
+                    yield "\n</think>\n\n"
+                emitted_content = True
                 yield str(content)
+
+        if in_thinking:
+            yield "\n</think>\n"
+            if not emitted_content and finish_reason == "length":
+                yield (
+                    "\n*El modelo alcanzó el límite de `max_tokens` durante el razonamiento antes de escribir la respuesta final. "
+                    "Puedes aumentar `max_tokens` o reducir el contexto.*"
+                )
 
     def list_models(self) -> list[str]:
         try:

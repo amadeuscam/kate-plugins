@@ -60,7 +60,7 @@ class ChatRequest:
     messages: list[ChatMessage]
     system_prompt: str = ""
     model: str = ""
-    max_tokens: int = 4096
+    max_tokens: int = 16384
     temperature: float = 0.3
     context: dict[str, Any] = field(default_factory=dict)
 

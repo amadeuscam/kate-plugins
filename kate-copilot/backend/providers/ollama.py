@@ -89,6 +89,8 @@ class OllamaProvider(BaseProvider):
                 "num_predict": req.max_tokens,
             },
         }
+        inline_edit_mode = bool((req.context or {}).get("inline_edit_mode"))
+        in_thinking = False
         for line in http_stream_lines(
             f"{self.base_url}/api/chat",
             payload=payload,
@@ -103,11 +105,22 @@ class OllamaProvider(BaseProvider):
             if chunk.get("error"):
                 raise ProviderError(str(chunk["error"]))
             msg_obj = chunk.get("message") or {}
+            thinking = msg_obj.get("thinking") or msg_obj.get("reasoning_content")
+            if thinking and not inline_edit_mode:
+                if not in_thinking:
+                    in_thinking = True
+                    yield "<think>\n"
+                yield str(thinking)
             content = msg_obj.get("content")
             if content:
+                if in_thinking:
+                    in_thinking = False
+                    yield "\n</think>\n\n"
                 yield str(content)
             if chunk.get("done"):
                 break
+        if in_thinking:
+            yield "\n</think>\n"
 
     def list_models(self) -> list[str]:
         try:

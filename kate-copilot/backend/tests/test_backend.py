@@ -258,6 +258,27 @@ class TestProviders(unittest.TestCase):
             chunks = list(provider.stream_chat(ChatRequest(messages=[ChatMessage("user", "hi")], model="gpt-4o")))
         self.assertEqual("".join(chunks), "Hi Kate")
 
+    def test_openai_reasoning_content_stream(self) -> None:
+        provider = OpenAICompatProvider("http://127.0.0.1:9931/v1")
+        sse_lines = [
+            'data: {"choices": [{"delta": {"reasoning_content": "Step 1. "}}]}',
+            'data: {"choices": [{"delta": {"reasoning_content": "Step 2."}}]}',
+            'data: {"choices": [{"delta": {"content": "Final answer"}}]}',
+            "data: [DONE]",
+        ]
+        with mock.patch("providers.openai_compat.http_stream_lines", return_value=iter(sse_lines)):
+            chunks = list(provider.stream_chat(ChatRequest(messages=[ChatMessage("user", "hi")], model="inkling")))
+        self.assertEqual("".join(chunks), "<think>\nStep 1. Step 2.\n</think>\n\nFinal answer")
+
+        # In inline_edit_mode, reasoning_content must be omitted so only code is returned
+        with mock.patch("providers.openai_compat.http_stream_lines", return_value=iter(sse_lines)):
+            edit_chunks = list(
+                provider.stream_chat(
+                    ChatRequest(messages=[ChatMessage("user", "hi")], model="inkling", context={"inline_edit_mode": True})
+                )
+            )
+        self.assertEqual("".join(edit_chunks), "Final answer")
+
     def test_gemini_fim_and_stream(self) -> None:
         provider = GeminiProvider("https://generativelanguage.googleapis.com/v1beta", api_key="gm-test")
         with mock.patch(

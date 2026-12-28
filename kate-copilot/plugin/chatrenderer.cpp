@@ -691,6 +691,65 @@ QString renderMarkdownToHtml(const QString &markdown,
             continue;
         }
 
+        // 0. Reasoning / thinking block (<think> ... </think>, closed or streaming)
+        if (line.trimmed().startsWith(QStringLiteral("<think>"))) {
+            QStringList thinkLines;
+            QString firstRemainder = line.trimmed().mid(7);
+            bool closed = false;
+            const int sameLineClose = firstRemainder.indexOf(QStringLiteral("</think>"));
+            if (sameLineClose >= 0) {
+                thinkLines.append(firstRemainder.left(sameLineClose));
+                closed = true;
+                ++i;
+            } else {
+                if (!firstRemainder.isEmpty()) {
+                    thinkLines.append(firstRemainder);
+                }
+                ++i;
+                while (i < n) {
+                    const QString &tl = lines.at(i);
+                    const int closePos = tl.indexOf(QStringLiteral("</think>"));
+                    if (closePos >= 0) {
+                        const QString before = tl.left(closePos);
+                        if (!before.isEmpty()) {
+                            thinkLines.append(before);
+                        }
+                        closed = true;
+                        ++i;
+                        break;
+                    }
+                    thinkLines.append(tl);
+                    ++i;
+                }
+            }
+
+            const QString rawThink = thinkLines.join(QLatin1Char('\n')).trimmed();
+            // Keep thinking block compact & clean: show tail while streaming or trimmed summary once done
+            QString shownThink = rawThink;
+            if (!closed && shownThink.size() > 900) {
+                shownThink = QStringLiteral("… ") + shownThink.right(900);
+            } else if (closed && shownThink.size() > 600) {
+                shownThink = shownThink.left(600) + QStringLiteral(" …");
+            }
+            const QString thinkBody = shownThink.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br/>"));
+            const QString title = closed ? QStringLiteral("Razonamiento") : QStringLiteral("Razonando…");
+            out.append(QStringLiteral(
+                           "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
+                           "style=\"margin-top:4px; margin-bottom:8px; border:1px solid %1; background-color:%2;\">"
+                           "<tr>"
+                           "<td width=\"3\" style=\"background-color:%3;\"></td>"
+                           "<td style=\"padding:6px 9px;\">"
+                           "<div style=\"font-size:10px; font-weight:700; color:%3; margin-bottom:3px;\">%4</div>"
+                           "<div style=\"font-size:11px; color:%3; font-style:italic; line-height:1.4;\">%5</div>"
+                           "</td></tr></table>")
+                           .arg(cssHex(pal.border),
+                                cssHex(pal.blockquoteBg),
+                                cssHex(pal.mutedFg),
+                                title,
+                                thinkBody.isEmpty() ? QStringLiteral("…") : thinkBody));
+            continue;
+        }
+
         // 1. Fenced code block (closed or still streaming!)
         if (const auto fm = fenceOpenRe.match(line); fm.hasMatch()) {
             const QString fenceChars = fm.captured(1);

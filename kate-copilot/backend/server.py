@@ -400,7 +400,7 @@ class CopilotRequestHandler(BaseHTTPRequestHandler):
             messages=messages,
             system_prompt=str(body.get("system_prompt") or chat_cfg.get("system_prompt", "")),
             model=model,
-            max_tokens=int(body.get("max_tokens") or chat_cfg.get("max_tokens", 4096)),
+            max_tokens=int(body.get("max_tokens") or chat_cfg.get("max_tokens", 16384)),
             temperature=float(body.get("temperature", chat_cfg.get("temperature", 0.3))),
             context=context,
         )
@@ -480,7 +480,7 @@ class CopilotRequestHandler(BaseHTTPRequestHandler):
             start_line=int(body.get("start_line", 1)),
             end_line=int(body.get("end_line", 1)),
             model=model,
-            max_tokens=int(body.get("max_tokens") or chat_cfg.get("max_tokens", 4096)),
+            max_tokens=int(body.get("max_tokens") or chat_cfg.get("max_tokens", 16384)),
             temperature=float(body.get("temperature", 0.2)),
         )
         system_prompt, user_prompt = build_inline_edit_messages(edit_req)
