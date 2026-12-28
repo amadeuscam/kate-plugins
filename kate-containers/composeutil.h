@@ -27,6 +27,12 @@ QStringList composeArguments(const ComposeCommand &cmd, const QString &project, 
 // `config_files` label (comma separated, possibly relative) -> absolute paths.
 QStringList resolveComposeFiles(const QString &configFilesLabel, const QString &workingDir);
 
+// Looks for standard compose filenames (compose.yaml, docker-compose.yml, ...) inside `dir`.
+QString findComposeFileInDir(const QString &dir);
+
+// True when `files` is non-empty and every entry exists as a file on disk.
+bool allComposeFilesExist(const QStringList &files);
+
 QString shellQuote(const QString &s);
 
 struct PortSpec {

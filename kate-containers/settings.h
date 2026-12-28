@@ -12,6 +12,9 @@ struct ContainersSettings {
     static ContainersSettings defaults() { return ContainersSettings{}; }
     static ContainersSettings load();
     void save() const;
+
+    static QString rememberedComposeFile(const QString &project);
+    static void setRememberedComposeFile(const QString &project, const QString &filePath);
     bool operator==(const ContainersSettings &o) const
     {
         return backend == o.backend && socketPath == o.socketPath && tailLines == o.tailLines && maxLogLines == o.maxLogLines

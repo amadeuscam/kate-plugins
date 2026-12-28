@@ -343,6 +343,72 @@ private Q_SLOTS:
 
         QCOMPARE(resolveComposeFiles(QStringLiteral("docker/docker-compose.yml, /abs/o.yml"), QStringLiteral("/work/p")),
                  (QStringList{QStringLiteral("/work/p/docker/docker-compose.yml"), QStringLiteral("/abs/o.yml")}));
+        // podman-compose quirk: working_dir is dirname(file) while config_files keeps the subdir prefix
+        QCOMPARE(resolveComposeFiles(QStringLiteral("docker/docker-compose.yml"), QStringLiteral("/work/p/docker")),
+                 (QStringList{QStringLiteral("/work/p/docker/docker-compose.yml")}));
+        {
+            QTemporaryDir tmp;
+            QVERIFY(tmp.isValid());
+            QVERIFY(QDir(tmp.path()).mkpath(QStringLiteral("deploy/docker")));
+            const QString realFile = tmp.path() + QStringLiteral("/deploy/docker/docker-compose.yml");
+            QFile f(realFile);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.close();
+            QCOMPARE(resolveComposeFiles(QStringLiteral("deploy/docker/docker-compose.yml"), tmp.path() + QStringLiteral("/deploy/docker")),
+                     (QStringList{realFile}));
+            QCOMPARE(resolveComposeFiles(QStringLiteral("docker/docker-compose.yml"), tmp.path() + QStringLiteral("/deploy/docker")),
+                     (QStringList{realFile}));
+            // Launched from sibling dir with ../other/docker-compose.yml -> basename exists in working_dir
+            QCOMPARE(resolveComposeFiles(QStringLiteral("../other/docker-compose.yml"), tmp.path() + QStringLiteral("/deploy/docker")),
+                     (QStringList{realFile}));
+            QCOMPARE(findComposeFileInDir(tmp.path() + QStringLiteral("/deploy/docker")), realFile);
+            QVERIFY(allComposeFilesExist({realFile}));
+            QVERIFY(!allComposeFilesExist({realFile, tmp.path() + QStringLiteral("/nope.yml")}));
+            QVERIFY(findComposeFileInDir(tmp.path()).isEmpty());
+
+            // compose.yaml takes precedence over docker-compose.yml
+            const QString composeYaml = tmp.path() + QStringLiteral("/deploy/docker/compose.yaml");
+            QFile f2(composeYaml);
+            QVERIFY(f2.open(QIODevice::WriteOnly));
+            f2.close();
+            QCOMPARE(findComposeFileInDir(tmp.path() + QStringLiteral("/deploy/docker")), composeYaml);
+
+            // Widget-level project compose resolution: stale label skipped, missing label auto-detected, remembered cache wins
+            LogPanel lp;
+            ContainersWidget cw(nullptr, &lp);
+            ContainersSettings cs;
+            cs.socketPath = QStringLiteral("/nonexistent/test.sock");
+            cw.applySettings(cs);
+
+            EngineSnapshot snap;
+            ContainerInfo stale;
+            stale.id = QStringLiteral("c1");
+            stale.name = QStringLiteral("old");
+            stale.project = QStringLiteral("demo");
+            stale.workingDir = QStringLiteral("/does/not/exist");
+            stale.configFiles = QStringLiteral("docker-compose.yml");
+
+            ContainerInfo validNoLabel;
+            validNoLabel.id = QStringLiteral("c2");
+            validNoLabel.name = QStringLiteral("live");
+            validNoLabel.project = QStringLiteral("demo");
+            validNoLabel.workingDir = tmp.path() + QStringLiteral("/deploy/docker");
+            // empty configFiles -> should auto-detect compose.yaml in workingDir
+            snap.containers = {stale, validNoLabel};
+            cw.applySnapshot(snap);
+
+            auto res = cw.resolveProjectCompose(QStringLiteral("demo"), false);
+            QVERIFY(res.valid());
+            QCOMPARE(res.files, QStringList{composeYaml});
+            QCOMPARE(res.workDir, tmp.path() + QStringLiteral("/deploy/docker"));
+
+            // Remembered override takes precedence
+            ContainersSettings::setRememberedComposeFile(QStringLiteral("demo"), realFile);
+            res = cw.resolveProjectCompose(QStringLiteral("demo"), false);
+            QVERIFY(res.valid());
+            QCOMPARE(res.files, QStringList{realFile});
+            ContainersSettings::setRememberedComposeFile(QStringLiteral("demo"), QString());
+        }
         QCOMPARE(shellQuote(QStringLiteral("it's")), QStringLiteral("'it'\\''s'"));
     }
 

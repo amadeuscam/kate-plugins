@@ -1,6 +1,7 @@
 #include "composeutil.h"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QProcess>
 #include <QRegularExpression>
@@ -56,14 +57,88 @@ QStringList composeArguments(const ComposeCommand &cmd, const QString &project, 
 QStringList resolveComposeFiles(const QString &label, const QString &workingDir)
 {
     QStringList out;
+    const QString cleanWork = workingDir.isEmpty() ? QString() : QDir::cleanPath(workingDir);
     for (const QString &part : label.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
         const QString f = part.trimmed();
         if (f.isEmpty()) {
             continue;
         }
-        out << (QDir::isAbsolutePath(f) || workingDir.isEmpty() ? f : QDir(workingDir).absoluteFilePath(f));
+        if (QDir::isAbsolutePath(f) || cleanWork.isEmpty()) {
+            out << QDir::cleanPath(f);
+            continue;
+        }
+        const QString direct = QDir::cleanPath(QDir(cleanWork).absoluteFilePath(f));
+        if (QFileInfo::exists(direct)) {
+            out << direct;
+            continue;
+        }
+        // podman-compose stores dirname(composeFile) in working_dir while keeping the CLI-relative
+        // path in config_files (e.g. working_dir=.../proj/docker, config_files=docker/docker-compose.yml
+        // or ../docker/docker-compose.yml).
+        QString resolved;
+        QDir ancestor(cleanWork);
+        while (ancestor.cdUp()) {
+            const QString cand = QDir::cleanPath(ancestor.absoluteFilePath(f));
+            if (QFileInfo::exists(cand)) {
+                resolved = cand;
+                break;
+            }
+        }
+        if (resolved.isEmpty()) {
+            const QFileInfo relInfo(f);
+            const QString inWorkDir = QDir::cleanPath(QDir(cleanWork).absoluteFilePath(relInfo.fileName()));
+            if (QFileInfo::exists(inWorkDir)) {
+                resolved = inWorkDir;
+            } else {
+                const QString relDir = QDir::cleanPath(relInfo.path());
+                if (!relDir.isEmpty() && relDir != QLatin1String(".")
+                    && (cleanWork == relDir || cleanWork.endsWith(QLatin1Char('/') + relDir))) {
+                    resolved = inWorkDir;
+                }
+            }
+        }
+        out << (resolved.isEmpty() ? direct : resolved);
     }
     return out;
+}
+
+QString findComposeFileInDir(const QString &dir)
+{
+    if (dir.isEmpty()) {
+        return QString();
+    }
+    const QDir d(QDir::cleanPath(dir));
+    if (!d.exists()) {
+        return QString();
+    }
+    static const QStringList candidates = {
+        QStringLiteral("compose.yaml"),
+        QStringLiteral("compose.yml"),
+        QStringLiteral("docker-compose.yml"),
+        QStringLiteral("docker-compose.yaml"),
+        QStringLiteral("podman-compose.yml"),
+        QStringLiteral("podman-compose.yaml"),
+    };
+    for (const QString &name : candidates) {
+        const QString full = d.absoluteFilePath(name);
+        if (QFileInfo(full).isFile()) {
+            return QDir::cleanPath(full);
+        }
+    }
+    return QString();
+}
+
+bool allComposeFilesExist(const QStringList &files)
+{
+    if (files.isEmpty()) {
+        return false;
+    }
+    for (const QString &f : files) {
+        if (!QFileInfo(f).isFile()) {
+            return false;
+        }
+    }
+    return true;
 }
 
 QString shellQuote(const QString &s)

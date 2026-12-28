@@ -26,3 +26,25 @@ void ContainersSettings::save() const
     cfg.setValue(QStringLiteral("maxLogLines"), maxLogLines);
     cfg.setValue(QStringLiteral("autoRefresh"), autoRefresh);
 }
+
+QString ContainersSettings::rememberedComposeFile(const QString &project)
+{
+    if (project.isEmpty()) {
+        return QString();
+    }
+    QSettings cfg(QStringLiteral("kate-plugins"), QStringLiteral("kate-containers"));
+    return cfg.value(QStringLiteral("composeFiles/") + project).toString();
+}
+
+void ContainersSettings::setRememberedComposeFile(const QString &project, const QString &filePath)
+{
+    if (project.isEmpty()) {
+        return;
+    }
+    QSettings cfg(QStringLiteral("kate-plugins"), QStringLiteral("kate-containers"));
+    if (filePath.isEmpty()) {
+        cfg.remove(QStringLiteral("composeFiles/") + project);
+    } else {
+        cfg.setValue(QStringLiteral("composeFiles/") + project, filePath);
+    }
+}

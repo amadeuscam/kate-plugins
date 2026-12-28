@@ -13,6 +13,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -981,18 +982,21 @@ void ContainersWidget::buildProjectMenu(QMenu &menu, const QString &project)
     });
     menu.addSeparator();
     menu.addAction(themed(QStringLiteral("document-open")), QStringLiteral("Abrir archivo compose"), this, [this, project]() {
-        for (const auto &c : std::as_const(m_containers)) {
-            if (c.project == project && !c.configFiles.isEmpty()) {
-                const QStringList files = resolveComposeFiles(c.configFiles, c.workingDir);
-                if (!files.isEmpty() && QFileInfo::exists(files.first())) {
-                    if (m_mainWindow) {
-                        m_mainWindow->openUrl(QUrl::fromLocalFile(files.first()));
-                    }
-                    return;
-                }
+        const ResolvedComposeProject resolved = resolveProjectCompose(project, true);
+        if (resolved.valid() && QFileInfo(resolved.files.first()).isFile()) {
+            if (m_mainWindow) {
+                m_mainWindow->openUrl(QUrl::fromLocalFile(resolved.files.first()));
             }
+            return;
         }
         showStatus(QStringLiteral("No se encontró el archivo compose de este proyecto en disco."), true);
+    });
+    menu.addAction(themed(QStringLiteral("document-edit")), QStringLiteral("Asociar archivo compose…"), this, [this, project]() {
+        const ResolvedComposeProject cur = resolveProjectCompose(project, false);
+        const QString chosen = promptComposeFile(project, cur.workDir);
+        if (!chosen.isEmpty()) {
+            showStatus(QStringLiteral("Compose asociado para «%1»: %2").arg(project, chosen));
+        }
     });
 }
 
@@ -1408,22 +1412,72 @@ void ContainersWidget::composeRun(const QString &title, const QString &project, 
     });
 }
 
-void ContainersWidget::composeProject(const QString &project, const QString &verb)
+QString ContainersWidget::promptComposeFile(const QString &project, const QString &startDir)
 {
-    QString workDir;
-    QStringList files;
+    const QString initialDir = (!startDir.isEmpty() && QFileInfo(startDir).isDir()) ? startDir : QDir::homePath();
+    const QString chosen = QFileDialog::getOpenFileName(
+        this,
+        QStringLiteral("Seleccionar archivo compose para «%1»").arg(project),
+        initialDir,
+        QStringLiteral("Archivos Compose (*.yml *.yaml);;Todos los archivos (*)"));
+    if (!chosen.isEmpty()) {
+        const QString clean = QDir::cleanPath(chosen);
+        ContainersSettings::setRememberedComposeFile(project, clean);
+        return clean;
+    }
+    return QString();
+}
+
+ContainersWidget::ResolvedComposeProject ContainersWidget::resolveProjectCompose(const QString &project, bool allowPrompt)
+{
+    // 1. User-remembered compose file for this project
+    const QString remembered = ContainersSettings::rememberedComposeFile(project);
+    if (!remembered.isEmpty() && QFileInfo(remembered).isFile()) {
+        return {QFileInfo(remembered).absolutePath(), {remembered}};
+    }
+
+    // 2. Container labels: prefer a container whose resolved config_files all exist on disk
+    QStringList candidateDirs;
     for (const auto &c : std::as_const(m_containers)) {
-        if (c.project == project) {
-            if (workDir.isEmpty()) {
-                workDir = c.workingDir;
-            }
-            if (files.isEmpty() && !c.configFiles.isEmpty()) {
-                files = resolveComposeFiles(c.configFiles, c.workingDir);
+        if (c.project != project) {
+            continue;
+        }
+        if (!c.workingDir.isEmpty() && QFileInfo(c.workingDir).isDir() && !candidateDirs.contains(c.workingDir)) {
+            candidateDirs << c.workingDir;
+        }
+        if (!c.configFiles.isEmpty()) {
+            const QStringList files = resolveComposeFiles(c.configFiles, c.workingDir);
+            if (allComposeFilesExist(files)) {
+                const QString dir = (!c.workingDir.isEmpty() && QFileInfo(c.workingDir).isDir()) ? c.workingDir : QFileInfo(files.first()).absolutePath();
+                return {dir, files};
             }
         }
     }
-    if (!workDir.isEmpty() && !QFileInfo(workDir).isDir()) {
-        showStatus(QStringLiteral("El directorio del proyecto ya no existe: %1").arg(workDir), true);
+
+    // 3. Fallback: auto-detect standard compose filename inside any existing working_dir of the project
+    for (const QString &dir : std::as_const(candidateDirs)) {
+        const QString found = findComposeFileInDir(dir);
+        if (!found.isEmpty()) {
+            return {dir, {found}};
+        }
+    }
+
+    // 4. Ask the user once if the project folder was moved or labels are incomplete
+    if (allowPrompt) {
+        const QString startDir = candidateDirs.isEmpty() ? QString() : candidateDirs.first();
+        const QString chosen = promptComposeFile(project, startDir);
+        if (!chosen.isEmpty()) {
+            return {QFileInfo(chosen).absolutePath(), {chosen}};
+        }
+    }
+    return {};
+}
+
+void ContainersWidget::composeProject(const QString &project, const QString &verb)
+{
+    const ResolvedComposeProject resolved = resolveProjectCompose(project, true);
+    if (!resolved.valid()) {
+        showStatus(QStringLiteral("No se encontró el archivo compose del proyecto «%1».").arg(project), true);
         return;
     }
     QStringList args;
@@ -1438,7 +1492,7 @@ void ContainersWidget::composeProject(const QString &project, const QString &ver
         && QMessageBox::question(this, QStringLiteral("Compose Down"), QStringLiteral("¿Detener y eliminar los contenedores del proyecto «%1»?").arg(project)) != QMessageBox::Yes) {
         return;
     }
-    composeRun(QStringLiteral("%1 %2").arg(project, verb), project, workDir, files, args);
+    composeRun(QStringLiteral("%1 %2").arg(project, verb), project, resolved.workDir, resolved.files, args);
 }
 
 void ContainersWidget::composeFile(const QString &file, const QString &verb)

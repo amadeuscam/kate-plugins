@@ -47,6 +47,13 @@ public:
     void focusTree();
     void notify(const QString &text, bool error = false) { showStatus(text, error); }
 
+    struct ResolvedComposeProject {
+        QString workDir;
+        QStringList files;
+        bool valid() const { return !files.isEmpty(); }
+    };
+    ResolvedComposeProject resolveProjectCompose(const QString &project, bool allowPrompt);
+
     // Actions driven by the active editor file
     void buildDockerfile(const QString &file);
     void composeFile(const QString &file, const QString &verb); // up | down | logs | restart | build | pull | stop | start
@@ -91,6 +98,7 @@ private:
     void pull(const QString &ref);
     void prune(const QString &what);
     void composeProject(const QString &project, const QString &verb);
+    QString promptComposeFile(const QString &project, const QString &startDir);
     void composeRun(const QString &title, const QString &project, const QString &workDir, const QStringList &files, const QStringList &verb);
     void createAndStart(const RunOptions &opts, const QString &name, bool allowPull);
     bool askRunOptions(RunOptions *opts, QString *name, const QString &presetImage);
