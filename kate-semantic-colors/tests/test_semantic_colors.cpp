@@ -145,6 +145,41 @@ private Q_SLOTS:
         QVERIFY(selfAttr->fontItalic());
     }
 
+    void testUtf8AndUtf32PositionConversionAndAlignment()
+    {
+        // Spanish accented characters (2 bytes in UTF-8, 1 UTF-16 code unit each)
+        const QString line = QStringLiteral("msg = f\"Versión: {modelo_coche}\"");
+        const int utf16Col = line.indexOf(QStringLiteral("modelo_coche"));
+        const QByteArray prefixUtf8 = line.left(utf16Col).toUtf8();
+        const int utf8Col = prefixUtf8.size();
+        const int utf8Len = QByteArray("modelo_coche").size();
+
+        // Confirm UTF-8 byte offset actually differs from UTF-16 column due to 'ó'
+        QVERIFY(utf8Col > utf16Col);
+
+        int outCol = -1;
+        int outLen = -1;
+        QVERIFY(SemanticTokensDecoder::convertColumnRange(line, utf8Col, utf8Len, QStringLiteral("utf-8"), outCol, outLen));
+        QCOMPARE(outCol, utf16Col);
+        QCOMPARE(outLen, 12);
+        QCOMPARE(line.mid(outCol, outLen), QStringLiteral("modelo_coche"));
+        QVERIFY(SemanticTokensDecoder::isAlignedWithIdentifierBoundaries(line, outCol, outLen));
+
+        // Misaligned token (e.g., UTF-8 byte offset mistakenly applied directly to UTF-16 string) splits identifier
+        QVERIFY(!SemanticTokensDecoder::isAlignedWithIdentifierBoundaries(line, utf8Col, utf8Len));
+
+        // 4-byte emoji (2 UTF-16 code units, 4 UTF-8 bytes, 1 UTF-32 codepoint)
+        const QString emojiLine = QStringLiteral("x = \"🚀\" + valor");
+        const int valUtf16 = emojiLine.indexOf(QStringLiteral("valor"));
+        const int valUtf8 = emojiLine.left(valUtf16).toUtf8().size();
+        QVERIFY(SemanticTokensDecoder::convertColumnRange(emojiLine, valUtf8, 5, QStringLiteral("utf-8"), outCol, outLen));
+        QCOMPARE(emojiLine.mid(outCol, outLen), QStringLiteral("valor"));
+
+        // UTF-32 codepoint count before "valor": `x = "` (5) + `🚀` (1) + `" + ` (4) = 10
+        QVERIFY(SemanticTokensDecoder::convertColumnRange(emojiLine, 10, 5, QStringLiteral("utf-32"), outCol, outLen));
+        QCOMPARE(emojiLine.mid(outCol, outLen), QStringLiteral("valor"));
+    }
+
     void testPluginLoads()
     {
         QPluginLoader loader(QStringLiteral(PLUGIN_PATH));

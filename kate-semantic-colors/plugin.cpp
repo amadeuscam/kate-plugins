@@ -136,13 +136,18 @@ private Q_SLOTS:
         if (url.isLocalFile()) {
             m_pendingDoc = doc;
             m_pendingView = view;
+            m_pendingRevision = m_docRevisions.value(doc, 0);
             m_pendingReqId = m_client->requestTokens(url.toString(QUrl::FullyEncoded));
         } else {
             applyFallbackHighlighting(view, doc);
         }
     }
 
-    void onLspTokensReady(int requestId, const QString &uri, bool supported, const QVector<SemanticToken> &tokens)
+    void onLspTokensReady(int requestId,
+                          const QString &uri,
+                          bool supported,
+                          const QString &positionEncoding,
+                          const QVector<SemanticToken> &tokens)
     {
         if (!m_enabled || requestId != m_pendingReqId) {
             return;
@@ -155,12 +160,23 @@ private Q_SLOTS:
         if (doc->url().toString(QUrl::FullyEncoded) != uri) {
             return;
         }
+        if (m_docRevisions.value(doc, 0) != m_pendingRevision) {
+            scheduleRefresh(200);
+            return;
+        }
 
         ensurePaletteSynced(view);
 
         if (supported && !tokens.isEmpty()) {
-            applyTokens(doc, tokens);
+            const bool aligned = applyTokens(doc, tokens, positionEncoding, /*fromLsp=*/true);
+            if (!aligned && m_staleRetryCount < 3) {
+                ++m_staleRetryCount;
+                scheduleRefresh(260);
+            } else {
+                m_staleRetryCount = 0;
+            }
         } else {
+            m_staleRetryCount = 0;
             applyFallbackHighlighting(view, doc);
         }
     }
@@ -205,31 +221,72 @@ private:
         m_docRanges.clear();
     }
 
-    void applyTokens(KTextEditor::Document *doc, const QVector<SemanticToken> &tokens)
+    void clearRangesOnLines(KTextEditor::Document *doc, int startLine, int endLine)
     {
-        if (!doc) {
+        auto it = m_docRanges.find(doc);
+        if (it == m_docRanges.end()) {
             return;
         }
-        clearDocumentRanges(doc);
+        auto &ranges = it.value();
+        QVector<KTextEditor::MovingRange *> kept;
+        kept.reserve(ranges.size());
+        for (KTextEditor::MovingRange *mr : ranges) {
+            if (!mr) {
+                continue;
+            }
+            const KTextEditor::Range r = mr->toRange();
+            if (!r.isValid() || r.isEmpty() || (r.start().line() <= endLine && r.end().line() >= startLine)) {
+                delete mr;
+            } else {
+                kept.append(mr);
+            }
+        }
+        ranges = std::move(kept);
+    }
+
+    bool applyTokens(KTextEditor::Document *doc,
+                     const QVector<SemanticToken> &tokens,
+                     const QString &positionEncoding = QStringLiteral("utf-16"),
+                     bool fromLsp = false)
+    {
+        if (!doc) {
+            return true;
+        }
 
         const int lineCount = doc->lines();
-        QVector<KTextEditor::MovingRange *> newRanges;
-        newRanges.reserve(qMin(tokens.size(), kMaxTokensApplied));
+        struct ResolvedToken {
+            int line = 0;
+            int col = 0;
+            int endCol = 0;
+            KTextEditor::Attribute::Ptr attr;
+        };
 
-        int applied = 0;
+        QVector<ResolvedToken> resolved;
+        resolved.reserve(qMin(tokens.size(), kMaxTokensApplied));
+        QHash<int, QString> lineCache;
+        int misalignedCount = 0;
+
         for (const SemanticToken &tok : tokens) {
-            if (applied >= kMaxTokensApplied) {
+            if (resolved.size() >= kMaxTokensApplied) {
                 break;
             }
             if (tok.line < 0 || tok.line >= lineCount || tok.column < 0 || tok.length <= 0) {
                 continue;
             }
-            const int lineLen = doc->lineLength(tok.line);
-            if (tok.column >= lineLen) {
+            auto lineIt = lineCache.constFind(tok.line);
+            if (lineIt == lineCache.constEnd()) {
+                lineIt = lineCache.insert(tok.line, doc->line(tok.line));
+            }
+            const QString &lineText = lineIt.value();
+
+            int col = 0;
+            int len = 0;
+            if (!SemanticTokensDecoder::convertColumnRange(lineText, tok.column, tok.length, positionEncoding, col, len)) {
                 continue;
             }
-            const int endCol = qMin(lineLen, tok.column + tok.length);
-            if (endCol <= tok.column) {
+
+            if (fromLsp && !SemanticTokensDecoder::isAlignedWithIdentifierBoundaries(lineText, col, len)) {
+                ++misalignedCount;
                 continue;
             }
 
@@ -237,19 +294,32 @@ private:
             if (!attr) {
                 continue;
             }
+            resolved.append({tok.line, col, col + len, std::move(attr)});
+        }
 
+        // If LSP returned tokens shifted mid-word (didChange still in flight), don't replace with stale offsets yet.
+        if (fromLsp && misalignedCount > 0 && m_staleRetryCount < 3) {
+            return false;
+        }
+
+        clearDocumentRanges(doc);
+
+        QVector<KTextEditor::MovingRange *> newRanges;
+        newRanges.reserve(resolved.size());
+        for (const ResolvedToken &rt : resolved) {
             KTextEditor::MovingRange *mr = doc->newMovingRange(
-                KTextEditor::Range(tok.line, tok.column, tok.line, endCol),
-                KTextEditor::MovingRange::DoNotExpand);
+                KTextEditor::Range(rt.line, rt.col, rt.line, rt.endCol),
+                KTextEditor::MovingRange::DoNotExpand,
+                KTextEditor::MovingRange::InvalidateIfEmpty);
             mr->setZDepth(kSemanticZDepth);
-            mr->setAttribute(attr);
+            mr->setAttribute(rt.attr);
             newRanges.append(mr);
-            ++applied;
         }
 
         if (!newRanges.isEmpty()) {
             m_docRanges.insert(doc, std::move(newRanges));
         }
+        return misalignedCount == 0;
     }
 
     void applyFallbackHighlighting(KTextEditor::View *view, KTextEditor::Document *doc)
@@ -326,31 +396,46 @@ private:
         }
         m_attachedDocs.insert(doc);
 
+        connect(doc, &KTextEditor::Document::textInserted, this, [this](KTextEditor::Document *d, const KTextEditor::Cursor &pos, const QString &text) {
+            const int nlCount = text.count(QLatin1Char('\n'));
+            clearRangesOnLines(d, pos.line(), pos.line() + nlCount);
+        });
+
+        connect(doc, &KTextEditor::Document::textRemoved, this, [this](KTextEditor::Document *d, const KTextEditor::Range &range, const QString &) {
+            clearRangesOnLines(d, range.start().line(), range.end().line());
+        });
+
         connect(doc, &KTextEditor::Document::textChanged, this, [this](KTextEditor::Document *d) {
+            m_docRevisions[d] = m_docRevisions.value(d, 0) + 1;
             if (m_mainWindow && m_mainWindow->activeView() && m_mainWindow->activeView()->document() == d) {
-                scheduleRefresh(160);
+                m_staleRetryCount = 0;
+                scheduleRefresh(240);
             }
         });
 
         connect(doc, &KTextEditor::Document::highlightingModeChanged, this, [this](KTextEditor::Document *d) {
             if (m_mainWindow && m_mainWindow->activeView() && m_mainWindow->activeView()->document() == d) {
-                scheduleRefresh(40);
+                m_staleRetryCount = 0;
+                scheduleRefresh(60);
             }
         });
 
         connect(doc, &KTextEditor::Document::documentSavedOrUploaded, this, [this](KTextEditor::Document *d, bool) {
             if (m_mainWindow && m_mainWindow->activeView() && m_mainWindow->activeView()->document() == d) {
-                scheduleRefresh(40);
+                m_staleRetryCount = 0;
+                scheduleRefresh(220);
             }
         });
 
         connect(doc, &KTextEditor::Document::aboutToClose, this, [this](KTextEditor::Document *d) {
             clearDocumentRanges(d);
+            m_docRevisions.remove(d);
             m_attachedDocs.remove(d);
         });
 
         connect(doc, &QObject::destroyed, this, [this, doc]() {
             m_docRanges.remove(doc);
+            m_docRevisions.remove(doc);
             m_attachedDocs.remove(doc);
         });
     }
@@ -364,11 +449,14 @@ private:
     bool m_enabled = true;
 
     int m_pendingReqId = -1;
+    quint64 m_pendingRevision = 0;
+    int m_staleRetryCount = 0;
     QPointer<KTextEditor::View> m_pendingView;
     QPointer<KTextEditor::Document> m_pendingDoc;
 
     QSet<KTextEditor::View *> m_attachedViews;
     QSet<KTextEditor::Document *> m_attachedDocs;
+    QHash<KTextEditor::Document *, quint64> m_docRevisions;
     QHash<KTextEditor::Document *, QVector<KTextEditor::MovingRange *>> m_docRanges;
 };
 

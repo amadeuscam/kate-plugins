@@ -90,3 +90,129 @@ QVector<SemanticToken> SemanticTokensDecoder::decode(const QJsonObject &legend, 
 
     return out;
 }
+
+bool SemanticTokensDecoder::convertColumnRange(const QString &line,
+                                               int rawColumn,
+                                               int rawLength,
+                                               const QString &positionEncoding,
+                                               int &outColumn,
+                                               int &outLength)
+{
+    const int n = line.size();
+    if (rawColumn < 0 || rawLength <= 0 || n <= 0) {
+        return false;
+    }
+
+    const QString enc = positionEncoding.trimmed().toLower();
+    if (enc.isEmpty() || enc == QStringLiteral("utf-16")) {
+        if (rawColumn >= n) {
+            return false;
+        }
+        outColumn = rawColumn;
+        outLength = qMin(rawLength, n - rawColumn);
+        return outLength > 0;
+    }
+
+    if (enc == QStringLiteral("utf-8")) {
+        const int targetStart = rawColumn;
+        const int targetEnd = rawColumn + rawLength;
+        int byteOff = 0;
+        int startIdx = -1;
+        int endIdx = -1;
+
+        int i = 0;
+        while (i < n) {
+            if (startIdx < 0 && byteOff >= targetStart) {
+                startIdx = i;
+            }
+            if (startIdx >= 0 && byteOff >= targetEnd) {
+                endIdx = i;
+                break;
+            }
+            const ushort u = line.at(i).unicode();
+            if (u <= 0x7Fu) {
+                byteOff += 1;
+                i += 1;
+            } else if (u <= 0x7FFu) {
+                byteOff += 2;
+                i += 1;
+            } else if (QChar::isHighSurrogate(u) && i + 1 < n && QChar::isLowSurrogate(line.at(i + 1).unicode())) {
+                byteOff += 4;
+                i += 2;
+            } else {
+                byteOff += 3;
+                i += 1;
+            }
+        }
+        if (startIdx < 0) {
+            return false;
+        }
+        if (endIdx < 0) {
+            endIdx = (byteOff >= targetEnd) ? n : n;
+        }
+        outColumn = startIdx;
+        outLength = endIdx - startIdx;
+        return outLength > 0;
+    }
+
+    if (enc == QStringLiteral("utf-32")) {
+        const int targetStart = rawColumn;
+        const int targetEnd = rawColumn + rawLength;
+        int cpOff = 0;
+        int startIdx = -1;
+        int endIdx = -1;
+
+        int i = 0;
+        while (i < n) {
+            if (startIdx < 0 && cpOff >= targetStart) {
+                startIdx = i;
+            }
+            if (startIdx >= 0 && cpOff >= targetEnd) {
+                endIdx = i;
+                break;
+            }
+            if (QChar::isHighSurrogate(line.at(i).unicode()) && i + 1 < n
+                && QChar::isLowSurrogate(line.at(i + 1).unicode())) {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            cpOff += 1;
+        }
+        if (startIdx < 0) {
+            return false;
+        }
+        if (endIdx < 0) {
+            endIdx = n;
+        }
+        outColumn = startIdx;
+        outLength = endIdx - startIdx;
+        return outLength > 0;
+    }
+
+    if (rawColumn >= n) {
+        return false;
+    }
+    outColumn = rawColumn;
+    outLength = qMin(rawLength, n - rawColumn);
+    return outLength > 0;
+}
+
+bool SemanticTokensDecoder::isAlignedWithIdentifierBoundaries(const QString &line, int column, int length)
+{
+    if (column < 0 || length <= 0 || column + length > line.size()) {
+        return false;
+    }
+    auto isWord = [](QChar ch) {
+        return ch.isLetterOrNumber() || ch == QLatin1Char('_');
+    };
+    const QChar first = line.at(column);
+    const QChar last = line.at(column + length - 1);
+    if (column > 0 && isWord(first) && isWord(line.at(column - 1))) {
+        return false;
+    }
+    if (column + length < line.size() && isWord(last) && isWord(line.at(column + length))) {
+        return false;
+    }
+    return true;
+}

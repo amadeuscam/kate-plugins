@@ -147,9 +147,10 @@ class KateTyRuffLogic(LspLogic):
                     None,
                 )
                 if target is None:
-                    resp = {"matched": True, "supported": False, "legend": None, "result": None}
+                    resp = {"matched": True, "supported": False, "legend": None, "positionEncoding": "utf-16", "result": None}
                 else:
                     legend = target.caps["semanticTokensProvider"].get("legend")
+                    pos_enc = str(target.caps.get("positionEncoding") or "utf-16")
                     is_err, payload = await asyncio.wait_for(
                         self.request_server(
                             target,
@@ -162,6 +163,7 @@ class KateTyRuffLogic(LspLogic):
                         "matched": True,
                         "supported": True,
                         "legend": legend,
+                        "positionEncoding": pos_enc,
                         "result": None if is_err else payload,
                     }
             else:

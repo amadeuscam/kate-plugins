@@ -21,7 +21,11 @@ public:
 
 Q_SIGNALS:
     // supported == true when an LSP server owns `uri` and advertises semanticTokensProvider.full.
-    void tokensReady(int requestId, const QString &uri, bool supported, const QVector<SemanticToken> &tokens);
+    void tokensReady(int requestId,
+                     const QString &uri,
+                     bool supported,
+                     const QString &positionEncoding,
+                     const QVector<SemanticToken> &tokens);
 
 private:
     QStringList discoverSocketPaths(const QString &uri) const;

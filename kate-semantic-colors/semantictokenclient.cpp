@@ -69,7 +69,7 @@ int SemanticTokenClient::requestTokens(const QString &uri)
     m_pendingSockets = discoverSocketPaths(uri);
     if (m_pendingSockets.isEmpty()) {
         QTimer::singleShot(0, this, [this, reqId, uri]() {
-            Q_EMIT tokensReady(reqId, uri, false, {});
+            Q_EMIT tokensReady(reqId, uri, false, QStringLiteral("utf-16"), {});
         });
         return reqId;
     }
@@ -89,7 +89,7 @@ void SemanticTokenClient::tryNextSocket()
         const int finishedId = m_activeReqId;
         const QString finishedUri = m_activeUri;
         m_activeReqId = -1;
-        Q_EMIT tokensReady(finishedId, finishedUri, false, {});
+        Q_EMIT tokensReady(finishedId, finishedUri, false, QStringLiteral("utf-16"), {});
         return;
     }
 
@@ -139,6 +139,7 @@ void SemanticTokenClient::tryNextSocket()
 
         m_uriSocketCache.insert(uri, sockPath);
         const bool supported = obj.value(QStringLiteral("supported")).toBool(false);
+        const QString posEncoding = obj.value(QStringLiteral("positionEncoding")).toString(QStringLiteral("utf-16"));
         QVector<SemanticToken> decoded;
         if (supported && obj.value(QStringLiteral("result")).isObject()) {
             decoded = SemanticTokensDecoder::decode(
@@ -147,7 +148,7 @@ void SemanticTokenClient::tryNextSocket()
         }
         m_activeReqId = -1;
         m_pendingSockets.clear();
-        Q_EMIT tokensReady(reqId, uri, supported, decoded);
+        Q_EMIT tokensReady(reqId, uri, supported, posEncoding, decoded);
     });
 
     connect(sock, &QLocalSocket::errorOccurred, this, [this, sock, reqId](QLocalSocket::LocalSocketError) {

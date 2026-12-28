@@ -78,6 +78,7 @@ class LspSigHelpBridge:
         self.init_req_id: Any = None
         self.semantic_legend: dict[str, Any] | None = None
         self.supports_semantic_full: bool = False
+        self.position_encoding: str = "utf-16"
         self.proc: asyncio.subprocess.Process | None = None
         self.server_write_lock = asyncio.Lock()
         self.client_write_lock = asyncio.Lock()
@@ -155,7 +156,7 @@ class LspSigHelpBridge:
                 resp: dict[str, Any] = {"matched": False, "result": None}
             elif req_method == "semanticTokens":
                 if not self.supports_semantic_full or not self.semantic_legend:
-                    resp = {"matched": True, "supported": False, "legend": None, "result": None}
+                    resp = {"matched": True, "supported": False, "legend": None, "positionEncoding": self.position_encoding, "result": None}
                 else:
                     req_id = f"__kate_semtok_{self.next_internal_id}"
                     self.next_internal_id += 1
@@ -179,6 +180,7 @@ class LspSigHelpBridge:
                         "matched": True,
                         "supported": True,
                         "legend": self.semantic_legend,
+                        "positionEncoding": self.position_encoding,
                         "result": result,
                     }
             else:
@@ -271,6 +273,9 @@ class LspSigHelpBridge:
                     elif self.init_req_id is not None and msg_id == self.init_req_id:
                         self.init_req_id = None
                         caps = (msg.get("result") or {}).get("capabilities") or {}
+                        enc = caps.get("positionEncoding")
+                        if isinstance(enc, str) and enc:
+                            self.position_encoding = enc
                         sem = caps.get("semanticTokensProvider")
                         if isinstance(sem, dict):
                             legend = sem.get("legend")

@@ -23,4 +23,18 @@ public:
 
     // Returns true if a token type should be colored by the semantic overlay.
     static bool isHighlightableType(const QString &type);
+
+    // Converts a token (column, length) expressed in the LSP server's negotiated positionEncoding
+    // ("utf-8", "utf-16", or "utf-32") into QString UTF-16 code-unit offsets for `line`.
+    // Returns false if the converted range is empty or out of bounds.
+    static bool convertColumnRange(const QString &line,
+                                   int rawColumn,
+                                   int rawLength,
+                                   const QString &positionEncoding,
+                                   int &outColumn,
+                                   int &outLength);
+
+    // Returns false if [column, column + length) splits an identifier in half on `line`
+    // (a reliable indicator of stale LSP positions after an edit or encoding mismatch).
+    static bool isAlignedWithIdentifierBoundaries(const QString &line, int column, int length);
 };
