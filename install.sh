@@ -16,6 +16,7 @@ ALL_PLUGINS=(
     "kate-python-env"
     "kate-todo-tree"
     "kate-signature-help"
+    "kate-semantic-colors"
     "kate-containers"
 )
 
@@ -45,7 +46,7 @@ Options:
   --system          Install plugins system-wide into $(qtpaths6 --plugin-dir)/kf6/ktexteditor (uses sudo)
   --only <items>    Comma-separated components to build/install:
                     kate-copilot, kate-file-explorer, kate-python-env, kate-todo-tree,
-                    kate-signature-help, kate-containers, kate-ipynb-preview,
+                    kate-signature-help, kate-semantic-colors, kate-containers, kate-ipynb-preview,
                     kate-markdown-preview, kate-git-blame, kate-inline-diagnostics,
                     kate-vscode-keybindings, themes, color-schemes, icons
                     (can be passed multiple times)
@@ -86,12 +87,12 @@ else
             icons|aurora-icons)
                 INSTALL_ICONS=1
                 ;;
-            kate-git-blame|kate-inline-diagnostics|kate-markdown-preview|kate-ipynb-preview|kate-vscode-keybindings|kate-copilot|kate-file-explorer|kate-python-env|kate-todo-tree|kate-signature-help|kate-containers)
+            kate-git-blame|kate-inline-diagnostics|kate-markdown-preview|kate-ipynb-preview|kate-vscode-keybindings|kate-copilot|kate-file-explorer|kate-python-env|kate-todo-tree|kate-signature-help|kate-semantic-colors|kate-containers)
                 PLUGINS+=("$item")
                 ;;
             *)
                 echo "Unknown component in --only: $item" >&2
-                echo "Valid components: kate-copilot, kate-file-explorer, kate-python-env, kate-todo-tree, kate-signature-help, kate-containers, kate-ipynb-preview, kate-markdown-preview, kate-git-blame, kate-inline-diagnostics, kate-vscode-keybindings, themes, color-schemes, icons" >&2
+                echo "Valid components: kate-copilot, kate-file-explorer, kate-python-env, kate-todo-tree, kate-signature-help, kate-semantic-colors, kate-containers, kate-ipynb-preview, kate-markdown-preview, kate-git-blame, kate-inline-diagnostics, kate-vscode-keybindings, themes, color-schemes, icons" >&2
                 exit 1
                 ;;
         esac
@@ -128,7 +129,7 @@ for plugin in "${PLUGINS[@]}"; do
 
     if [[ "$plugin" == "kate-copilot" ]]; then
         HAS_COPILOT=1
-    elif [[ "$plugin" == "kate-signature-help" ]]; then
+    elif [[ "$plugin" == "kate-signature-help" || "$plugin" == "kate-semantic-colors" ]]; then
         HAS_SIGHELP=1
     elif [[ "$plugin" == "kate-containers" ]]; then
         HAS_CONTAINERS=1
@@ -210,6 +211,9 @@ if [[ "$HAS_SIGHELP" -eq 1 && -f "$ROOT_DIR/kate-signature-help/lsp/kate-lsp-bri
     if [[ "$MODE" == "user" ]]; then
         mkdir -p "$HOME/.local/bin"
         install -m 755 "$ROOT_DIR/kate-signature-help/lsp/kate-lsp-bridge" "$HOME/.local/bin/kate-lsp-bridge"
+        if [[ -f "$ROOT_DIR/kate-signature-help/lsp/kate_tyruff.py" && -d "$HOME/.config/kate/lspclient" ]]; then
+            install -m 644 "$ROOT_DIR/kate-signature-help/lsp/kate_tyruff.py" "$HOME/.config/kate/lspclient/kate_tyruff.py"
+        fi
     else
         sudo install -m 755 "$ROOT_DIR/kate-signature-help/lsp/kate-lsp-bridge" "/usr/local/bin/kate-lsp-bridge"
     fi

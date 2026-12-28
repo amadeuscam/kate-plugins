@@ -75,6 +75,9 @@ class LspSigHelpBridge:
         self.open_uris: set[str] = set()
         self.pending_internal: dict[str, asyncio.Future[Any]] = {}
         self.next_internal_id = 1
+        self.init_req_id: Any = None
+        self.semantic_legend: dict[str, Any] | None = None
+        self.supports_semantic_full: bool = False
         self.proc: asyncio.subprocess.Process | None = None
         self.server_write_lock = asyncio.Lock()
         self.client_write_lock = asyncio.Lock()
@@ -145,17 +148,46 @@ class LspSigHelpBridge:
             if not raw:
                 return
             req = json.loads(raw.decode("utf-8"))
+            req_method = str(req.get("method") or "signatureHelp")
             uri = str(req.get("uri") or "")
-            line = int(req.get("line", 0))
-            character = int(req.get("character", 0))
 
             if not uri or uri not in self.open_uris:
                 resp: dict[str, Any] = {"matched": False, "result": None}
+            elif req_method == "semanticTokens":
+                if not self.supports_semantic_full or not self.semantic_legend:
+                    resp = {"matched": True, "supported": False, "legend": None, "result": None}
+                else:
+                    req_id = f"__kate_semtok_{self.next_internal_id}"
+                    self.next_internal_id += 1
+                    loop = asyncio.get_running_loop()
+                    fut: asyncio.Future[Any] = loop.create_future()
+                    self.pending_internal[req_id] = fut
+
+                    lsp_msg = {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "method": "textDocument/semanticTokens/full",
+                        "params": {
+                            "textDocument": {"uri": uri},
+                        },
+                    }
+                    await self._send_to_server(
+                        json.dumps(lsp_msg, ensure_ascii=False).encode("utf-8")
+                    )
+                    result = await asyncio.wait_for(fut, timeout=4.0)
+                    resp = {
+                        "matched": True,
+                        "supported": True,
+                        "legend": self.semantic_legend,
+                        "result": result,
+                    }
             else:
+                line = int(req.get("line", 0))
+                character = int(req.get("character", 0))
                 req_id = f"__kate_sighelp_{self.next_internal_id}"
                 self.next_internal_id += 1
                 loop = asyncio.get_running_loop()
-                fut: asyncio.Future[Any] = loop.create_future()
+                fut = loop.create_future()
                 self.pending_internal[req_id] = fut
 
                 lsp_msg = {
@@ -198,7 +230,9 @@ class LspSigHelpBridge:
             try:
                 msg = json.loads(payload.decode("utf-8"))
                 method = msg.get("method")
-                if method == "textDocument/didOpen":
+                if method == "initialize":
+                    self.init_req_id = msg.get("id")
+                elif method == "textDocument/didOpen":
                     uri = ((msg.get("params") or {}).get("textDocument") or {}).get("uri")
                     if isinstance(uri, str) and uri:
                         self.open_uris.add(uri)
@@ -225,7 +259,7 @@ class LspSigHelpBridge:
             if payload is None:
                 break
             intercepted = False
-            if self.pending_internal:
+            if self.pending_internal or self.init_req_id is not None:
                 try:
                     msg = json.loads(payload.decode("utf-8"))
                     msg_id = msg.get("id")
@@ -234,6 +268,16 @@ class LspSigHelpBridge:
                         if not fut.done():
                             fut.set_result(None if "error" in msg else msg.get("result"))
                         intercepted = True
+                    elif self.init_req_id is not None and msg_id == self.init_req_id:
+                        self.init_req_id = None
+                        caps = (msg.get("result") or {}).get("capabilities") or {}
+                        sem = caps.get("semanticTokensProvider")
+                        if isinstance(sem, dict):
+                            legend = sem.get("legend")
+                            full = sem.get("full")
+                            if isinstance(legend, dict) and bool(full):
+                                self.semantic_legend = legend
+                                self.supports_semantic_full = True
                 except Exception:
                     pass
             if not intercepted:

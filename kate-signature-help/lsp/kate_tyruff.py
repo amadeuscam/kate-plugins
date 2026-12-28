@@ -131,13 +131,42 @@ class KateTyRuffLogic(LspLogic):
             if not raw:
                 return
             req = json.loads(raw.decode("utf-8"))
+            req_method = str(req.get("method") or "signatureHelp")
             uri = str(req.get("uri") or "")
-            line = int(req.get("line", 0))
-            character = int(req.get("character", 0))
 
             if not uri or uri not in self.documents:
                 resp: dict[str, Any] = {"matched": False, "result": None}
+            elif req_method == "semanticTokens":
+                target = next(
+                    (
+                        s
+                        for s in self.servers.values()
+                        if isinstance(s.caps.get("semanticTokensProvider"), dict)
+                        and bool(s.caps["semanticTokensProvider"].get("full"))
+                    ),
+                    None,
+                )
+                if target is None:
+                    resp = {"matched": True, "supported": False, "legend": None, "result": None}
+                else:
+                    legend = target.caps["semanticTokensProvider"].get("legend")
+                    is_err, payload = await asyncio.wait_for(
+                        self.request_server(
+                            target,
+                            "textDocument/semanticTokens/full",
+                            {"textDocument": {"uri": uri}},
+                        ),
+                        timeout=4.0,
+                    )
+                    resp = {
+                        "matched": True,
+                        "supported": True,
+                        "legend": legend,
+                        "result": None if is_err else payload,
+                    }
             else:
+                line = int(req.get("line", 0))
+                character = int(req.get("character", 0))
                 target = next(
                     (
                         s

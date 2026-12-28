@@ -1,0 +1,15 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Lucian"
+            }
+        ],
+        "Category": "Editor",
+        "Description": "VS Code-style semantic and structural code coloring using live LSP semantic tokens and a fast structural fallback, automatically adapted to your active Kate theme.",
+        "Icon": "color-picker",
+        "License": "MIT",
+        "Name": "Semantic Colors (VS Code Style)",
+        "Version": "1.0"
+    }
+}
