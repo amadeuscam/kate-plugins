@@ -90,6 +90,21 @@ class OpenAICompatProvider(BaseProvider):
         self._limits_cache[cache_key] = (now, limits)
         return limits
 
+    def get_model_context_window(self, model: str) -> int | None:
+        limits = self.query_model_limits(model)
+        if limits.get("n_ctx"):
+            return limits["n_ctx"]
+        m = model.lower()
+        if "gpt-4.1" in m:
+            return 1047576
+        if any(k in m for k in ("gpt-5", "o1", "o3", "o4")):
+            return 200000
+        if "gpt-4o" in m or "gpt-4-turbo" in m:
+            return 128000
+        if "deepseek" in m:
+            return 131072
+        return None
+
     def complete_fim(self, req: CompletionRequest) -> str:
         system, user = build_fim_messages(req)
         payload = {

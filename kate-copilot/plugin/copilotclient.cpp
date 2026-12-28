@@ -544,6 +544,29 @@ void CopilotClient::fetchModels(const QString &provider)
     });
 }
 
+void CopilotClient::fetchModelInfo(const QString &provider, const QString &model)
+{
+    if (provider.isEmpty() || model.isEmpty()) {
+        return;
+    }
+    QUrl url(m_config.baseUrl() + QStringLiteral("/model-info"));
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("provider"), provider);
+    query.addQueryItem(QStringLiteral("model"), model);
+    url.setQuery(query);
+
+    QNetworkRequest req(url);
+    req.setTransferTimeout(6000);
+    QNetworkReply *reply = m_nam.get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, provider, model]() {
+        const QByteArray body = reply->readAll();
+        reply->deleteLater();
+        const QJsonDocument doc = QJsonDocument::fromJson(body);
+        const int ctxWin = doc.object().value(QStringLiteral("context_window")).toInt(0);
+        Q_EMIT modelInfoReceived(provider, model, ctxWin);
+    });
+}
+
 void CopilotClient::checkCopilotAuthStatus()
 {
     QNetworkRequest req(QUrl(m_config.baseUrl() + QStringLiteral("/copilot/status")));

@@ -119,3 +119,14 @@ class GeminiProvider(BaseProvider):
             return sorted(result)
         except ProviderError:
             return []
+
+    def get_model_context_window(self, model: str) -> int | None:
+        if self.api_key and model:
+            try:
+                data = http_json(f"{self.base_url}/{self._model_path(model)}", headers=self._headers(), timeout=4.0)
+                lim = data.get("inputTokenLimit")
+                if isinstance(lim, int) and lim > 0:
+                    return lim
+            except ProviderError:
+                pass
+        return 1048576

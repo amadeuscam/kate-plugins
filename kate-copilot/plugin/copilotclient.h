@@ -82,6 +82,7 @@ public:
 
     void pushConfigToBackend();
     void fetchModels(const QString &provider);
+    void fetchModelInfo(const QString &provider, const QString &model);
 
     // GitHub Copilot official auth & usage endpoints
     void checkCopilotAuthStatus();
@@ -102,6 +103,7 @@ Q_SIGNALS:
     void inlineEditFinished(const QString &cleanedCode);
     void inlineEditError(const QString &error);
     void modelsReceived(const QString &provider, const QStringList &models);
+    void modelInfoReceived(const QString &provider, const QString &model, int contextWindow);
     void copilotAuthStatus(bool signedIn,
                            const QString &user,
                            const QString &status,

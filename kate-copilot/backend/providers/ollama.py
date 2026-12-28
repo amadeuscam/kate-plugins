@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import time
 from collections.abc import Iterator
 from typing import Any
 
@@ -24,6 +26,7 @@ class OllamaProvider(BaseProvider):
     """Talks to Ollama (/api/generate with suffix FIM, /api/chat) or llama.cpp (/infill)."""
 
     name = "ollama"
+    _ctx_cache: dict[tuple[str, str], tuple[float, int | None]] = {}
 
     def _headers(self) -> dict[str, str]:
         if self.api_key:
@@ -131,3 +134,33 @@ class OllamaProvider(BaseProvider):
             return [str(m["name"]) for m in models if isinstance(m, dict) and "name" in m]
         except ProviderError:
             return []
+
+    def get_model_context_window(self, model: str) -> int | None:
+        if not model:
+            return None
+        key = (self.base_url, model)
+        now = time.monotonic()
+        cached = self._ctx_cache.get(key)
+        if cached and (now - cached[0]) < 60.0:
+            return cached[1]
+        ctx: int | None = None
+        try:
+            data = http_json(
+                f"{self.base_url}/api/show",
+                payload={"name": model},
+                headers=self._headers(),
+                timeout=3.0,
+            )
+            params = str(data.get("parameters") or "")
+            m = re.search(r"num_ctx\s+(\d+)", params)
+            if m:
+                ctx = int(m.group(1))
+            if ctx is None and isinstance(data.get("model_info"), dict):
+                for k, v in data["model_info"].items():
+                    if k.endswith(".context_length") and isinstance(v, int) and v > 0:
+                        ctx = v
+                        break
+        except ProviderError:
+            pass
+        self._ctx_cache[key] = (now, ctx)
+        return ctx

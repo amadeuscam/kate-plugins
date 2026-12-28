@@ -29,7 +29,9 @@
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
+#include <QLocale>
 #include <QMenu>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollBar>
@@ -332,11 +334,38 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
 
     rootLayout->addWidget(m_composerFrame);
 
+    // Slim footer: live free context window bar + counter
+    auto *footerRow = new QHBoxLayout();
+    footerRow->setContentsMargins(3, 0, 3, 0);
+    footerRow->setSpacing(6);
+
+    m_contextFooterLabel = new QLabel(QStringLiteral("Contexto: calculando…"), this);
+    m_contextFooterLabel->setObjectName(QStringLiteral("copilotContextFooterLabel"));
+    footerRow->addWidget(m_contextFooterLabel, 1);
+
+    m_contextProgress = new QProgressBar(this);
+    m_contextProgress->setObjectName(QStringLiteral("copilotContextProgress"));
+    m_contextProgress->setRange(0, 1000);
+    m_contextProgress->setValue(0);
+    m_contextProgress->setTextVisible(false);
+    m_contextProgress->setFixedSize(76, 5);
+    footerRow->addWidget(m_contextProgress);
+
+    rootLayout->addLayout(footerRow);
+
     connect(m_client, &CopilotClient::backendStatusChanged, this, &ChatWidget::onBackendStatusChanged);
     connect(m_client, &CopilotClient::modelsReceived, this, &ChatWidget::onModelsReceived);
+    connect(m_client, &CopilotClient::modelInfoReceived, this, &ChatWidget::onModelInfoReceived);
     connect(m_client, &CopilotClient::chatDelta, this, &ChatWidget::onChatDelta);
     connect(m_client, &CopilotClient::chatFinished, this, &ChatWidget::onChatFinished);
     connect(m_client, &CopilotClient::chatError, this, &ChatWidget::onChatError);
+
+    m_contextFooterTimer.setSingleShot(true);
+    m_contextFooterTimer.setInterval(150);
+    connect(&m_contextFooterTimer, &QTimer::timeout, this, &ChatWidget::updateContextFooter);
+    connect(m_input, &QPlainTextEdit::textChanged, this, [this]() {
+        m_contextFooterTimer.start();
+    });
 
     m_selectionRefreshTimer.setSingleShot(true);
     m_selectionRefreshTimer.setInterval(65);
@@ -396,6 +425,7 @@ void ChatWidget::onEditorThemeChanged()
     m_lastContextSignature.clear();
     applyThemePolish();
     refreshContextChips();
+    updateContextFooter();
     renderConversation(false);
 }
 
@@ -807,6 +837,174 @@ void ChatWidget::refreshContextChips()
     }
 
     m_contextBar->updateGeometry();
+    updateContextFooter();
+}
+
+int ChatWidget::estimateUsedTokens() const
+{
+    qint64 chars = 0;
+    if (m_client) {
+        chars += m_client->config().systemPrompt.size();
+    }
+    static const QRegularExpression stripThinkRe(QStringLiteral("<think>[\\s\\S]*?(?:</think>|$)"));
+    for (const ChatTurn &turn : m_history) {
+        if (turn.role == QStringLiteral("user")) {
+            chars += turn.content.size() + 24;
+        } else if (turn.role == QStringLiteral("assistant")) {
+            QString clean = turn.content;
+            clean.remove(stripThinkRe);
+            chars += clean.size() + 24;
+        }
+    }
+
+    KTextEditor::View *activeView = m_mainWindow ? m_mainWindow->activeView() : nullptr;
+    KTextEditor::Document *activeDoc = activeView ? activeView->document() : nullptr;
+
+    if (m_includeActiveFile && activeDoc) {
+        chars += activeDoc->text().size() + 80;
+    }
+    if (m_includeSelection) {
+        const SelectionSnapshot sel = effectiveSelection();
+        if (sel.isValid()) {
+            chars += sel.text.size() + 80;
+        }
+    }
+    if (!m_attachedFilePaths.isEmpty()) {
+        QHash<QString, KTextEditor::Document *> openByPath;
+        if (m_mainWindow) {
+            for (KTextEditor::View *v : m_mainWindow->views()) {
+                if (KTextEditor::Document *d = v ? v->document() : nullptr) {
+                    const QString lp = d->url().toLocalFile();
+                    if (!lp.isEmpty()) {
+                        openByPath.insert(lp, d);
+                    }
+                }
+            }
+        }
+        const QString activePath = activeDoc ? activeDoc->url().toLocalFile() : QString();
+        int count = 0;
+        for (const QString &filePath : m_attachedFilePaths) {
+            if (filePath.isEmpty() || (m_includeActiveFile && filePath == activePath)) {
+                continue;
+            }
+            if (KTextEditor::Document *od = openByPath.value(filePath, nullptr)) {
+                chars += qMin<qint64>(12000, od->text().size()) + 80;
+            } else {
+                chars += qMin<qint64>(12000, QFileInfo(filePath).size()) + 80;
+            }
+            if (++count >= 6) {
+                break;
+            }
+        }
+    }
+    if (m_input) {
+        chars += m_input->toPlainText().size();
+    }
+    return static_cast<int>(chars / 4);
+}
+
+void ChatWidget::requestActiveModelInfo()
+{
+    if (!m_client || !m_client->isBackendOnline()) {
+        return;
+    }
+    const QString prov = m_providerCombo ? m_providerCombo->currentData().toString() : m_client->config().chatProvider;
+    const QString model = m_modelCombo ? m_modelCombo->currentText().trimmed() : m_client->config().chatModel;
+    if (prov.isEmpty() || model.isEmpty()) {
+        return;
+    }
+    const QString key = prov + QLatin1Char('|') + model;
+    if (key == m_lastModelInfoKey && m_modelContextWindow > 0) {
+        return;
+    }
+    m_lastModelInfoKey = key;
+    m_client->fetchModelInfo(prov, model);
+}
+
+void ChatWidget::onModelInfoReceived(const QString &provider, const QString &model, int contextWindow)
+{
+    const QString curProv = m_providerCombo ? m_providerCombo->currentData().toString() : QString();
+    const QString curModel = m_modelCombo ? m_modelCombo->currentText().trimmed() : QString();
+    if (provider != curProv || model != curModel) {
+        return;
+    }
+    m_modelContextWindow = contextWindow;
+    updateContextFooter();
+}
+
+void ChatWidget::updateContextFooter()
+{
+    if (!m_contextFooterLabel || !m_contextProgress) {
+        return;
+    }
+    const auto ep = KateCopilotUI::EditorPalette::fromEditor(QApplication::palette());
+    const int used = estimateUsedTokens();
+    const int total = m_modelContextWindow;
+
+    auto fmtK = [](int tokens) -> QString {
+        if (tokens >= 1000000) {
+            return QStringLiteral("%1M").arg(static_cast<double>(tokens) / 1000000.0, 0, 'f', 1);
+        }
+        if (tokens >= 10000) {
+            return QStringLiteral("%1k").arg(tokens / 1000);
+        }
+        if (tokens >= 1000) {
+            return QStringLiteral("%1k").arg(static_cast<double>(tokens) / 1000.0, 0, 'f', 1);
+        }
+        return QString::number(tokens);
+    };
+
+    const QString curModel = m_modelCombo ? m_modelCombo->currentText().trimmed() : QString();
+    QString barColor = ep.accent.name();
+
+    if (total > 0) {
+        const int freeTok = qMax(0, total - used);
+        const double usedPct = qBound(0.0, (static_cast<double>(used) * 100.0) / static_cast<double>(total), 100.0);
+        const double freePct = qMax(0.0, 100.0 - usedPct);
+        const int permille = qBound(0, static_cast<int>(usedPct * 10.0), 1000);
+
+        if (usedPct >= 90.0) {
+            barColor = ep.errorFg.name();
+        } else if (usedPct >= 75.0) {
+            barColor = QStringLiteral("#f59e0b");
+        }
+
+        m_contextProgress->setVisible(true);
+        m_contextProgress->setValue(permille);
+        m_contextFooterLabel->setText(
+            QStringLiteral("Contexto libre: %1 / %2 (%3%)")
+                .arg(fmtK(freeTok), fmtK(total))
+                .arg(qRound(freePct)));
+
+        const QString tip = QStringLiteral(
+                                "Modelo: %1\n"
+                                "Ventana de contexto: %2 tokens\n"
+                                "Usado aprox.: ~%3 tokens (%4%)\n"
+                                "Contexto libre: ~%5 tokens (%6%)\n"
+                                "Incluye: prompt de sistema + historial + archivo actual + selección + adjuntos + borrador.")
+                                .arg(curModel,
+                                     QLocale().toString(total),
+                                     QLocale().toString(used),
+                                     QString::number(usedPct, 'f', 1),
+                                     QLocale().toString(freeTok),
+                                     QString::number(freePct, 'f', 1));
+        m_contextFooterLabel->setToolTip(tip);
+        m_contextProgress->setToolTip(tip);
+    } else {
+        m_contextProgress->setVisible(false);
+        m_contextFooterLabel->setText(QStringLiteral("Contexto usado: ~%1 tokens").arg(fmtK(used)));
+        m_contextFooterLabel->setToolTip(
+            QStringLiteral("Modelo: %1\nTokens estimados en el envío actual: ~%2\n(El servidor no reportó el tamaño de ventana de contexto.)")
+                .arg(curModel, QLocale().toString(used)));
+    }
+
+    m_contextFooterLabel->setStyleSheet(
+        QStringLiteral("QLabel { color: %1; font-size: 10px; background: transparent; }").arg(ep.mutedFg.name()));
+    m_contextProgress->setStyleSheet(
+        QStringLiteral(
+            "QProgressBar { background-color: %1; border: none; border-radius: 2px; }"
+            "QProgressBar::chunk { background-color: %2; border-radius: 2px; }")
+            .arg(ep.border.name(), barColor));
 }
 
 void ChatWidget::onAddContextMenu()
@@ -954,6 +1152,7 @@ void ChatWidget::refreshHeaderFromConfig()
         m_lastLoadedModelsProvider = cfg.chatProvider;
         m_client->fetchModels(cfg.chatProvider);
     }
+    requestActiveModelInfo();
 }
 
 void ChatWidget::onQuickProviderChanged(int)
@@ -973,7 +1172,11 @@ void ChatWidget::onQuickProviderChanged(int)
     }
     m_plugin->applyConfig(cfg);
     m_lastLoadedModelsProvider = prov;
+    m_modelContextWindow = 0;
+    m_lastModelInfoKey.clear();
     m_client->fetchModels(prov);
+    requestActiveModelInfo();
+    updateContextFooter();
 }
 
 void ChatWidget::onQuickModelChanged(const QString &model)
@@ -991,6 +1194,10 @@ void ChatWidget::onQuickModelChanged(const QString &model)
     }
     cfg.chatModel = trimmed;
     m_plugin->applyConfig(cfg);
+    m_modelContextWindow = 0;
+    m_lastModelInfoKey.clear();
+    requestActiveModelInfo();
+    updateContextFooter();
 }
 
 void ChatWidget::onQuickReasoningChanged(int)
@@ -1018,6 +1225,7 @@ void ChatWidget::onModelsReceived(const QString &provider, const QStringList &mo
     m_modelCombo->addItems(models);
     m_modelCombo->setCurrentText(current.isEmpty() ? models.first() : current);
     m_updatingCombo = false;
+    requestActiveModelInfo();
 }
 
 void ChatWidget::onBackendStatusChanged(bool online, const QString &message)
@@ -1028,6 +1236,8 @@ void ChatWidget::onBackendStatusChanged(bool online, const QString &message)
     if (online) {
         m_lastLoadedModelsProvider = m_client->config().chatProvider;
         m_client->fetchModels(m_lastLoadedModelsProvider);
+        m_lastModelInfoKey.clear();
+        requestActiveModelInfo();
     }
 }
 
@@ -1078,6 +1288,7 @@ void ChatWidget::onClearChat()
     m_copiedBlockIndex = -1;
     m_history.clear();
     m_codeBlocks.clear();
+    updateContextFooter();
     renderConversation(true);
 }
 
@@ -1312,6 +1523,7 @@ void ChatWidget::onChatFinished()
     }
     m_renderTimer.stop();
     setStreamingUi(false);
+    updateContextFooter();
     renderConversation(false);
     // If Agent mode edited files on disk, reload active unmodified document so Kate reflects changes immediately
     if (m_chkAgentWrite && m_chkAgentWrite->isChecked() && m_mainWindow) {

@@ -196,6 +196,28 @@ class CopilotRequestHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": str(exc), "models": []}, status=exc.status_code)
             return
 
+        if path == "/model-info":
+            qs = parse_qs(parsed.query)
+            cfg = state.get_config()
+            provider_name = (qs.get("provider") or [cfg["chat"]["provider"]])[0]
+            model_name = (qs.get("model") or [cfg["chat"]["model"]])[0]
+            try:
+                provider = create_provider(provider_name, cfg)
+                ctx_win = provider.get_model_context_window(model_name)
+                self._send_json(
+                    {
+                        "provider": provider_name,
+                        "model": model_name,
+                        "context_window": ctx_win or 0,
+                    }
+                )
+            except ProviderError as exc:
+                self._send_json(
+                    {"error": str(exc), "provider": provider_name, "model": model_name, "context_window": 0},
+                    status=exc.status_code,
+                )
+            return
+
         if path == "/copilot/status":
             cfg = state.get_config()
             custom_path = ((cfg.get("providers") or {}).get("github-copilot") or {}).get("base_url") or ""

@@ -111,3 +111,6 @@ class AnthropicProvider(BaseProvider):
                 raise ProviderError(str(err.get("message", err)))
             elif ev_type == "message_stop":
                 break
+
+    def get_model_context_window(self, model: str) -> int | None:
+        return 200000

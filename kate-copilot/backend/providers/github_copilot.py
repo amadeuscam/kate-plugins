@@ -1000,3 +1000,9 @@ class GitHubCopilotProvider(BaseProvider):
                 LOG.debug("Could not parse copilot CLI models: %s", exc)
 
         return models
+
+    def get_model_context_window(self, model: str) -> int | None:
+        m = (model or "").lower()
+        if any(k in m for k in ("claude", "o1", "o3", "o4", "gemini")):
+            return 200000
+        return 128000

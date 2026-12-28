@@ -544,3 +544,7 @@ class BaseProvider(ABC):
     def list_models(self) -> list[str]:
         """Optional: list models available on this provider."""
         return []
+
+    def get_model_context_window(self, model: str) -> int | None:
+        """Optional: return the model's context window size in tokens (if known)."""
+        return None

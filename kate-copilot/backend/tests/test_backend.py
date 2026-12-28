@@ -508,6 +508,16 @@ class TestHTTPServer(unittest.TestCase):
                 sync_data = json.loads(resp.read().decode("utf-8"))
             self.assertEqual(sync_data["code"], "return a * b")
 
+    def test_model_info_endpoint(self) -> None:
+        fake_provider = mock.MagicMock()
+        fake_provider.get_model_context_window.return_value = 262144
+        with mock.patch("server.create_provider", return_value=fake_provider):
+            with urllib.request.urlopen(self._url("/model-info?provider=openai&model=inkling")) as resp:
+                info = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(info["provider"], "openai")
+        self.assertEqual(info["model"], "inkling")
+        self.assertEqual(info["context_window"], 262144)
+
 
 if __name__ == "__main__":
     unittest.main()

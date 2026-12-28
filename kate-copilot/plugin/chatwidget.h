@@ -16,6 +16,7 @@ class QCheckBox;
 class QComboBox;
 class QFrame;
 class QLabel;
+class QProgressBar;
 class QPushButton;
 class QTextBrowser;
 class QToolButton;
@@ -81,6 +82,7 @@ private Q_SLOTS:
     void onQuickModelChanged(const QString &model);
     void onQuickReasoningChanged(int index);
     void onModelsReceived(const QString &provider, const QStringList &models);
+    void onModelInfoReceived(const QString &provider, const QString &model, int contextWindow);
     void onChatDelta(const QString &delta);
     void onChatFinished();
     void onChatError(const QString &error);
@@ -123,6 +125,9 @@ private:
     QJsonObject buildEditorContext(QVector<ContextBadgeItem> *contextItemsOut = nullptr,
                                    SelectionSnapshot *usedSelectionOut = nullptr) const;
     void refreshContextChips();
+    void updateContextFooter();
+    int estimateUsedTokens() const;
+    void requestActiveModelInfo();
     void registerTranscriptIcons();
     QString currentWorkspaceDir() const;
     void renderConversation(bool forceScrollBottom = false);
@@ -172,6 +177,11 @@ private:
     QTextBrowser *m_transcript = nullptr;
     ChatInputEdit *m_input = nullptr;
     QPushButton *m_sendBtn = nullptr;
+    QLabel *m_contextFooterLabel = nullptr;
+    QProgressBar *m_contextProgress = nullptr;
+    QTimer m_contextFooterTimer;
+    int m_modelContextWindow = 0;
+    QString m_lastModelInfoKey;
 
     QVector<ChatTurn> m_history;
     QStringList m_codeBlocks;
