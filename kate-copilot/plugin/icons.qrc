@@ -3,6 +3,10 @@
         <file alias="kate-copilot.svg">icons/kate-copilot.svg</file>
         <file alias="kate-copilot-inline.svg">icons/kate-copilot-inline.svg</file>
         <file alias="kate-copilot-chat.svg">icons/kate-copilot-chat.svg</file>
+        <file alias="copilot-file.svg">icons/copilot-file.svg</file>
+        <file alias="copilot-file-off.svg">icons/copilot-file-off.svg</file>
+        <file alias="copilot-selection.svg">icons/copilot-selection.svg</file>
+        <file alias="copilot-attach.svg">icons/copilot-attach.svg</file>
         <file alias="sidebar-documents.svg">icons/sidebar-documents.svg</file>
         <file alias="sidebar-projects.svg">icons/sidebar-projects.svg</file>
         <file alias="sidebar-git.svg">icons/sidebar-git.svg</file>

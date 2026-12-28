@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none">
+  <defs>
+    <linearGradient id="gSel" x1="3" y1="4" x2="21" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#c084fc"/>
+    </linearGradient>
+  </defs>
+  <path d="M8.5 5H5.5C4.67 5 4 5.67 4 6.5V17.5C4 18.33 4.67 19 5.5 19H8.5"
+        stroke="url(#gSel)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M15.5 5H18.5C19.33 5 20 5.67 20 6.5V17.5C20 18.33 19.33 19 18.5 19H15.5"
+        stroke="url(#gSel)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M8.5 9.5H15.5M8.5 12.5H13.5M8.5 15.5H15.5"
+        stroke="url(#gSel)" stroke-width="1.6" stroke-linecap="round"/>
+</svg>

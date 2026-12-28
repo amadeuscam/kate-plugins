@@ -75,6 +75,7 @@ private Q_SLOTS:
     void onExplainSelection();
     void onRefactorSelection();
     void onTogglePinSelection(bool pinned);
+    void onAddContextMenu();
     void onActiveViewChanged(KTextEditor::View *view);
     void onQuickProviderChanged(int index);
     void onQuickModelChanged(const QString &model);
@@ -98,16 +99,25 @@ private:
         bool isValid() const { return !text.isEmpty(); }
     };
 
+    struct ContextBadgeItem {
+        QString kind; // "file" | "selection" | "agent" | "none"
+        QString label;
+    };
+
     struct ChatTurn {
         QString role; // "user" | "assistant" | "error"
         QString content;
-        QString contextBadge;
+        QVector<ContextBadgeItem> contextItems;
         QString modelLabel;
     };
 
     SelectionSnapshot captureLiveSelection() const;
     SelectionSnapshot effectiveSelection() const;
-    QJsonObject buildEditorContext(QString *contextBadgeOut = nullptr, SelectionSnapshot *usedSelectionOut = nullptr) const;
+    QJsonObject buildEditorContext(QVector<ContextBadgeItem> *contextItemsOut = nullptr,
+                                   SelectionSnapshot *usedSelectionOut = nullptr) const;
+    void refreshContextChips();
+    void registerTranscriptIcons();
+    QString currentWorkspaceDir() const;
     void renderConversation(bool forceScrollBottom = false);
     void scheduleStreamingRender();
     void onEditorThemeChanged();
@@ -124,21 +134,20 @@ private:
     KTextEditor::MainWindow *m_mainWindow = nullptr;
     CopilotClient *m_client = nullptr;
     QPointer<KTextEditor::View> m_trackedView;
+    QPointer<KTextEditor::Document> m_trackedDoc;
 
     QLabel *m_statusLabel = nullptr;
     QComboBox *m_providerCombo = nullptr;
     QComboBox *m_modelCombo = nullptr;
     QString m_lastLoadedModelsProvider;
     bool m_updatingCombo = false;
-    QCheckBox *m_chkActiveFile = nullptr;
-    QCheckBox *m_chkSelection = nullptr;
-    QCheckBox *m_chkOpenFiles = nullptr;
     QCheckBox *m_chkAgentWrite = nullptr;
 
-    QFrame *m_selectionBanner = nullptr;
-    QLabel *m_selectionLabel = nullptr;
-    QToolButton *m_pinSelectionBtn = nullptr;
-    QToolButton *m_inlineEditBtn = nullptr;
+    QFrame *m_composerFrame = nullptr;
+    QWidget *m_contextBar = nullptr;
+    bool m_includeActiveFile = true;
+    bool m_includeSelection = true;
+    QStringList m_attachedFilePaths;
     bool m_selectionPinned = false;
     SelectionSnapshot m_pinnedSelection;
     SelectionSnapshot m_lastSentSelection;
@@ -146,8 +155,7 @@ private:
     QTimer m_renderTimer;
     QTimer m_copyFeedbackTimer;
     int m_copiedBlockIndex = -1;
-    int m_lastBannerState = -1;
-    bool m_lastBannerDark = false;
+    QString m_lastContextSignature;
     bool m_applyingTheme = false;
     bool m_themeUpdateQueued = false;
     QString m_lastEditorThemeName;
