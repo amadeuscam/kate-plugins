@@ -1423,7 +1423,8 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
                     body = turn.cachedHtml;
                     m_codeBlocks.append(turn.cachedCodeBlocks);
                 } else {
-                    body = KateCopilotUI::renderMarkdownToHtml(turn.content, ep, m_codeBlocks, m_copiedBlockIndex, fallbackLang);
+                    body = KateCopilotUI::renderMarkdownToHtml(
+                        turn.content, ep, m_codeBlocks, m_copiedBlockIndex, fallbackLang, tIdx, turn.expandThinking);
                     if (!isActiveStreamingTurn) {
                         turn.cachedHtml = body;
                         turn.cachedCodeBlocks = m_codeBlocks.mid(startIdx);
@@ -1508,7 +1509,18 @@ void ChatWidget::onAnchorClicked(const QUrl &url)
     const QString action = url.host();
     bool ok = false;
     const int idx = url.path().mid(1).toInt(&ok);
-    if (!ok || idx < 0 || idx >= m_codeBlocks.size()) {
+    if (!ok) {
+        return;
+    }
+    if (action == QStringLiteral("togglethink")) {
+        if (idx >= 0 && idx < m_history.size()) {
+            m_history[idx].expandThinking = !m_history[idx].expandThinking;
+            m_history[idx].cachedHtml.clear();
+            renderConversation(false);
+        }
+        return;
+    }
+    if (idx < 0 || idx >= m_codeBlocks.size()) {
         return;
     }
     if (action == QStringLiteral("apply")) {

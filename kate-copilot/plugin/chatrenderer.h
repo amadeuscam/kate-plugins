@@ -67,6 +67,8 @@ QString renderMarkdownToHtml(const QString &markdown,
                              const EditorPalette &pal,
                              QStringList &extractedCodeBlocks,
                              int copiedBlockIndex = -1,
-                             const QString &fallbackCodeLanguage = QString());
+                             const QString &fallbackCodeLanguage = QString(),
+                             int turnIndex = -1,
+                             bool expandThinking = false);
 
 } // namespace KateCopilotUI

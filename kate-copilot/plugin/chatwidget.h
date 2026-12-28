@@ -114,6 +114,7 @@ private:
         QString cachedThemeName;
         int cachedStartBlockIndex = -1;
         int cachedCopiedBlockIndex = -1;
+        bool expandThinking = false;
     };
 
     SelectionSnapshot captureLiveSelection() const;
