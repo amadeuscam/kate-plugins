@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
+from typing import Any
 
 from .base import (
     BaseProvider,
@@ -23,12 +25,70 @@ class OpenAICompatProvider(BaseProvider):
     """Supports OpenAI /v1/chat/completions and any compatible cloud or local server."""
 
     name = "openai"
+    _limits_cache: dict[tuple[str, str], tuple[float, dict[str, int | None]]] = {}
 
     def _headers(self) -> dict[str, str]:
         headers: dict[str, str] = {}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
         return headers
+
+    def query_model_limits(self, model: str) -> dict[str, int | None]:
+        """Query /models (and llama-server /props) to discover n_ctx and max_output_tokens."""
+        cache_key = (self.base_url, model)
+        now = time.monotonic()
+        cached = self._limits_cache.get(cache_key)
+        if cached and (now - cached[0]) < 60.0:
+            return cached[1]
+
+        limits: dict[str, int | None] = {"n_ctx": None, "max_output_tokens": None}
+        try:
+            data = http_json(f"{self.base_url}/models", headers=self._headers(), timeout=4.0)
+            items = data.get("data") or []
+            matched: dict[str, Any] | None = None
+            for m in items:
+                if not isinstance(m, dict):
+                    continue
+                mid = str(m.get("id", ""))
+                aliases = m.get("aliases") if isinstance(m.get("aliases"), list) else []
+                if mid == model or model in [str(a) for a in aliases]:
+                    matched = m
+                    break
+            if matched is None and len(items) == 1 and isinstance(items[0], dict):
+                matched = items[0]
+            if matched:
+                meta = matched.get("meta") if isinstance(matched.get("meta"), dict) else {}
+                top_prov = matched.get("top_provider") if isinstance(matched.get("top_provider"), dict) else {}
+                n_ctx = (
+                    meta.get("n_ctx")
+                    or matched.get("context_length")
+                    or matched.get("max_context_length")
+                    or top_prov.get("context_length")
+                )
+                max_out = (
+                    matched.get("max_output_tokens")
+                    or matched.get("max_completion_tokens")
+                    or top_prov.get("max_completion_tokens")
+                )
+                if isinstance(n_ctx, int) and n_ctx > 0:
+                    limits["n_ctx"] = n_ctx
+                if isinstance(max_out, int) and max_out > 0:
+                    limits["max_output_tokens"] = max_out
+        except ProviderError:
+            pass
+
+        if limits["n_ctx"] is None and self.base_url.rstrip("/").endswith("/v1"):
+            root_url = self.base_url.rstrip("/")[:-3]
+            try:
+                props = http_json(f"{root_url}/props", headers=self._headers(), timeout=2.0)
+                gen = props.get("default_generation_settings")
+                if isinstance(gen, dict) and isinstance(gen.get("n_ctx"), int) and gen["n_ctx"] > 0:
+                    limits["n_ctx"] = gen["n_ctx"]
+            except ProviderError:
+                pass
+
+        self._limits_cache[cache_key] = (now, limits)
+        return limits
 
     def complete_fim(self, req: CompletionRequest) -> str:
         system, user = build_fim_messages(req)
@@ -62,13 +122,16 @@ class OpenAICompatProvider(BaseProvider):
         for msg in augment_messages_with_selection(req.messages, req.context):
             messages.append({"role": msg.role, "content": msg.content})
 
-        payload = {
+        payload: dict[str, Any] = {
             "model": req.model,
             "messages": messages,
             "temperature": req.temperature,
-            "max_tokens": req.max_tokens,
             "stream": True,
         }
+        if req.max_tokens > 0:
+            payload["max_tokens"] = req.max_tokens
+        # When max_tokens <= 0 (auto), omit max_tokens so llama-server / OpenAI-compatible
+        # servers automatically use their configured n_ctx / model maximum output limit.
         inline_edit_mode = bool((req.context or {}).get("inline_edit_mode"))
         in_thinking = False
         emitted_content = False

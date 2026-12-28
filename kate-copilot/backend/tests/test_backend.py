@@ -279,6 +279,33 @@ class TestProviders(unittest.TestCase):
             )
         self.assertEqual("".join(edit_chunks), "Final answer")
 
+    def test_auto_max_tokens_and_model_limits(self) -> None:
+        provider = OpenAICompatProvider("http://127.0.0.1:9931/v1")
+        provider._limits_cache.clear()
+        models_resp = {
+            "data": [
+                {
+                    "id": "Inkling-2-Mini-IQ4_NL",
+                    "aliases": ["ggml-org/Inkling-2-Mini-GGUF:IQ4_NL"],
+                    "meta": {"n_ctx": 262144},
+                }
+            ]
+        }
+        with mock.patch("providers.openai_compat.http_json", return_value=models_resp):
+            limits = provider.query_model_limits("ggml-org/Inkling-2-Mini-GGUF:IQ4_NL")
+        self.assertEqual(limits["n_ctx"], 262144)
+
+        captured: dict[str, object] = {}
+
+        def fake_stream(url, payload, headers):
+            captured["payload"] = payload
+            return iter(['data: {"choices": [{"delta": {"content": "ok"}}]}', "data: [DONE]"])
+
+        with mock.patch("providers.openai_compat.http_stream_lines", side_effect=fake_stream):
+            res = "".join(provider.stream_chat(ChatRequest(messages=[ChatMessage("user", "hi")], model="inkling", max_tokens=0)))
+        self.assertEqual(res, "ok")
+        self.assertNotIn("max_tokens", captured["payload"])  # auto omits max_tokens so server uses full n_ctx
+
     def test_gemini_fim_and_stream(self) -> None:
         provider = GeminiProvider("https://generativelanguage.googleapis.com/v1beta", api_key="gm-test")
         with mock.patch(

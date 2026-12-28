@@ -80,14 +80,14 @@ class OllamaProvider(BaseProvider):
         for msg in augment_messages_with_selection(req.messages, req.context):
             messages.append({"role": msg.role, "content": msg.content})
 
+        options: dict[str, Any] = {"temperature": req.temperature}
+        if req.max_tokens > 0:
+            options["num_predict"] = req.max_tokens
         payload = {
             "model": req.model,
             "messages": messages,
             "stream": True,
-            "options": {
-                "temperature": req.temperature,
-                "num_predict": req.max_tokens,
-            },
+            "options": options,
         }
         inline_edit_mode = bool((req.context or {}).get("inline_edit_mode"))
         in_thinking = False

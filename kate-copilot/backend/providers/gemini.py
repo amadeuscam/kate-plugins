@@ -72,12 +72,12 @@ class GeminiProvider(BaseProvider):
             role = "model" if msg.role == "assistant" else "user"
             contents.append({"role": role, "parts": [{"text": msg.content}]})
 
+        gen_cfg: dict[str, Any] = {"temperature": req.temperature}
+        if req.max_tokens > 0:
+            gen_cfg["maxOutputTokens"] = req.max_tokens
         payload: dict[str, Any] = {
             "contents": contents,
-            "generationConfig": {
-                "temperature": req.temperature,
-                "maxOutputTokens": req.max_tokens,
-            },
+            "generationConfig": gen_cfg,
         }
         if system_parts:
             payload["system_instruction"] = {"parts": [{"text": "\n\n".join(system_parts)}]}

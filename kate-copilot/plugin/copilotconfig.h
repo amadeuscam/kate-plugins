@@ -28,7 +28,7 @@ struct CopilotConfig {
     // Chat
     QString chatProvider = QStringLiteral("ollama");
     QString chatModel = QStringLiteral("qwen2.5-coder:7b");
-    int chatMaxTokens = 4096;
+    int chatMaxTokens = 0; // 0 = auto (query / defer to API model limit)
     double chatTemperature = 0.3;
     QString systemPrompt = QStringLiteral(
         "Eres Kate Copilot, un asistente experto de programación integrado en el editor Kate. "

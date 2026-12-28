@@ -60,7 +60,7 @@ class ChatRequest:
     messages: list[ChatMessage]
     system_prompt: str = ""
     model: str = ""
-    max_tokens: int = 16384
+    max_tokens: int = 0  # 0 = auto (let API / model metadata decide)
     temperature: float = 0.3
     context: dict[str, Any] = field(default_factory=dict)
 
@@ -78,7 +78,7 @@ class InlineEditRequest:
     start_line: int = 1
     end_line: int = 1
     model: str = ""
-    max_tokens: int = 4096
+    max_tokens: int = 0  # 0 = auto (let API / model metadata decide)
     temperature: float = 0.2
 
 

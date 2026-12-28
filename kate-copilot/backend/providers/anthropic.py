@@ -67,10 +67,20 @@ class AnthropicProvider(BaseProvider):
             if msg.role in ("user", "assistant"):
                 messages.append({"role": msg.role, "content": msg.content})
 
+        max_tokens = req.max_tokens
+        if max_tokens <= 0:
+            m = req.model.lower()
+            if any(k in m for k in ("claude-4", "claude-sonnet-4", "claude-opus-4", "claude-haiku-4", "3-7")):
+                max_tokens = 16384
+            elif "3-5" in m:
+                max_tokens = 8192
+            else:
+                max_tokens = 4096
+
         payload: dict[str, Any] = {
             "model": req.model,
             "messages": messages,
-            "max_tokens": req.max_tokens,
+            "max_tokens": max_tokens,
             "temperature": req.temperature,
             "stream": True,
         }
