@@ -321,6 +321,58 @@ class TestProviders(unittest.TestCase):
         self.assertEqual(res2, "ok")
         self.assertEqual(captured["payload"]["reasoning_effort"], "low")
 
+    def test_openai_agent_mode_edit_file_tool_loop(self) -> None:
+        from providers.agent_tools import execute_agent_tool
+
+        with tempfile.TemporaryDirectory() as tmp:
+            nested = Path(tmp) / "sub" / "document_loaders.py"
+            nested.parent.mkdir(parents=True, exist_ok=True)
+            nested.write_text('url = "https://old.example"\n', encoding="utf-8")
+
+            # Path traversal must be rejected
+            res_escape, _ = execute_agent_tool("read_file", {"path": "../../etc/passwd"}, tmp, str(nested))
+            self.assertFalse(res_escape["ok"])
+
+            # Simulate streaming tool call using only the active file's basename -> edits nested file -> final answer
+            round1 = [
+                'data: {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": {"name": "edit_file", "arguments": "{\\"path\\": \\"document_loaders.py\\","}}]}}]}',
+                'data: {"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": " \\"old_text\\": \\"https://old.example\\", \\"new_text\\": \\"https://example.com\\"}"}}]}}]}',
+                'data: {"choices": [{"finish_reason": "tool_calls", "delta": {}}]}',
+                "data: [DONE]",
+            ]
+            round2 = [
+                'data: {"choices": [{"delta": {"content": "Listo, URL actualizada."}}]}',
+                "data: [DONE]",
+            ]
+
+            provider = OpenAICompatProvider("http://127.0.0.1:9931/v1")
+            calls: list[dict] = []
+
+            def fake_stream(url, payload, headers):
+                calls.append(payload)
+                return iter(round1 if len(calls) == 1 else round2)
+
+            with mock.patch("providers.openai_compat.http_stream_lines", side_effect=fake_stream):
+                out = "".join(
+                    provider.stream_chat(
+                        ChatRequest(
+                            messages=[ChatMessage("user", "Cambia la URL")],
+                            model="inkling",
+                            context={
+                                "agent_write": True,
+                                "workspace_dir": tmp,
+                                "active_file": {"filename": "document_loaders.py", "path": str(nested)},
+                            },
+                        )
+                    )
+                )
+
+            self.assertEqual(len(calls), 2)
+            self.assertIn("tools", calls[0])
+            self.assertIn("Editado", out)
+            self.assertIn("Listo, URL actualizada.", out)
+            self.assertEqual(nested.read_text(encoding="utf-8"), 'url = "https://example.com"\n')
+
     def test_gemini_fim_and_stream(self) -> None:
         provider = GeminiProvider("https://generativelanguage.googleapis.com/v1beta", api_key="gm-test")
         with mock.patch(

@@ -5,8 +5,14 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
+from .agent_tools import (
+    AGENT_TOOLS_OPENAI,
+    build_agent_system_instructions,
+    execute_agent_tool,
+)
 from .base import (
     BaseProvider,
     ChatRequest,
@@ -130,79 +136,174 @@ class OpenAICompatProvider(BaseProvider):
         return clean_completion(str(content), req.prefix, req.suffix)
 
     def stream_chat(self, req: ChatRequest) -> Iterator[str]:
-        messages: list[dict[str, str]] = []
+        ctx = req.context or {}
+        inline_edit_mode = bool(ctx.get("inline_edit_mode"))
+        agent_write = bool(ctx.get("agent_write")) and not inline_edit_mode
+
+        active_file_obj = ctx.get("active_file") if isinstance(ctx.get("active_file"), dict) else {}
+        active_file_path = str(active_file_obj.get("path") or "")
+        workspace_dir = str(ctx.get("workspace_dir") or "")
+        if not workspace_dir and active_file_path:
+            workspace_dir = str(Path(active_file_path).parent)
+        use_tools = agent_write and bool(workspace_dir) and Path(workspace_dir).is_dir()
+
+        messages: list[dict[str, Any]] = []
         system_parts = [p for p in [req.system_prompt, format_context_block(req.context, include_selection=False)] if p]
+        if use_tools:
+            system_parts.append(build_agent_system_instructions(workspace_dir, active_file_path))
         if system_parts:
             messages.append({"role": "system", "content": "\n\n".join(system_parts)})
         for msg in augment_messages_with_selection(req.messages, req.context):
             messages.append({"role": msg.role, "content": msg.content})
 
-        payload: dict[str, Any] = {
-            "model": req.model,
-            "messages": messages,
-            "temperature": req.temperature,
-            "stream": True,
-        }
-        if req.max_tokens > 0:
-            payload["max_tokens"] = req.max_tokens
-        if req.reasoning_effort and not (req.context or {}).get("inline_edit_mode"):
-            payload["reasoning_effort"] = req.reasoning_effort
-        # When max_tokens <= 0 (auto), omit max_tokens so llama-server / OpenAI-compatible
-        # servers automatically use their configured n_ctx / model maximum output limit.
-        inline_edit_mode = bool((req.context or {}).get("inline_edit_mode"))
-        in_thinking = False
-        emitted_content = False
-        finish_reason: str | None = None
+        max_rounds = 8 if use_tools else 1
+        tools_enabled = use_tools
 
-        for line in http_stream_lines(
-            f"{self.base_url}/chat/completions",
-            payload=payload,
-            headers=self._headers(),
-        ):
-            if not line.startswith("data:"):
-                continue
-            data_str = line[5:].strip()
-            if not data_str or data_str == "[DONE]":
-                if data_str == "[DONE]":
-                    break
-                continue
+        for _round in range(max_rounds):
+            payload: dict[str, Any] = {
+                "model": req.model,
+                "messages": messages,
+                "temperature": req.temperature,
+                "stream": True,
+            }
+            if req.max_tokens > 0:
+                payload["max_tokens"] = req.max_tokens
+            if req.reasoning_effort and not inline_edit_mode:
+                payload["reasoning_effort"] = req.reasoning_effort
+            if tools_enabled:
+                payload["tools"] = AGENT_TOOLS_OPENAI
+                payload["tool_choice"] = "auto"
+
+            in_thinking = False
+            emitted_content = False
+            finish_reason: str | None = None
+            assistant_text_parts: list[str] = []
+            tool_calls_by_idx: dict[int, dict[str, Any]] = {}
+
             try:
-                chunk = json.loads(data_str)
-            except json.JSONDecodeError:
-                continue
-            if "error" in chunk:
-                err = chunk["error"]
-                msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
-                raise ProviderError(msg)
-            choices = chunk.get("choices") or []
-            if not choices:
-                continue
-            choice0 = choices[0]
-            if choice0.get("finish_reason"):
-                finish_reason = str(choice0["finish_reason"])
-            delta = choice0.get("delta") or {}
+                stream = http_stream_lines(
+                    f"{self.base_url}/chat/completions",
+                    payload=payload,
+                    headers=self._headers(),
+                )
+                for line in stream:
+                    if not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if not data_str or data_str == "[DONE]":
+                        if data_str == "[DONE]":
+                            break
+                        continue
+                    try:
+                        chunk = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    if "error" in chunk:
+                        err = chunk["error"]
+                        msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
+                        raise ProviderError(msg)
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    choice0 = choices[0]
+                    if choice0.get("finish_reason"):
+                        finish_reason = str(choice0["finish_reason"])
+                    delta = choice0.get("delta") or {}
 
-            reasoning = delta.get("reasoning_content") or delta.get("reasoning")
-            if reasoning and not inline_edit_mode:
-                if not in_thinking:
-                    in_thinking = True
-                    yield "<think>\n"
-                yield str(reasoning)
+                    reasoning = delta.get("reasoning_content") or delta.get("reasoning")
+                    if reasoning and not inline_edit_mode:
+                        if not in_thinking:
+                            in_thinking = True
+                            yield "<think>\n"
+                        yield str(reasoning)
 
-            content = delta.get("content")
-            if content:
-                if in_thinking:
-                    in_thinking = False
-                    yield "\n</think>\n\n"
-                emitted_content = True
-                yield str(content)
+                    content = delta.get("content")
+                    if content:
+                        if in_thinking:
+                            in_thinking = False
+                            yield "\n</think>\n\n"
+                        emitted_content = True
+                        s_content = str(content)
+                        assistant_text_parts.append(s_content)
+                        yield s_content
 
-        if in_thinking:
-            yield "\n</think>\n"
-            if not emitted_content and finish_reason == "length":
-                yield (
-                    "\n*El modelo alcanzó el límite de `max_tokens` durante el razonamiento antes de escribir la respuesta final. "
-                    "Puedes aumentar `max_tokens` o reducir el contexto.*"
+                    tc_deltas = delta.get("tool_calls")
+                    if isinstance(tc_deltas, list):
+                        for tc in tc_deltas:
+                            if not isinstance(tc, dict):
+                                continue
+                            idx = int(tc.get("index", 0))
+                            entry = tool_calls_by_idx.setdefault(
+                                idx,
+                                {
+                                    "id": f"call_{_round}_{idx}",
+                                    "type": "function",
+                                    "function": {"name": "", "arguments": ""},
+                                },
+                            )
+                            if tc.get("id"):
+                                entry["id"] = str(tc["id"])
+                            if tc.get("type"):
+                                entry["type"] = str(tc["type"])
+                            fn = tc.get("function")
+                            if isinstance(fn, dict):
+                                if fn.get("name"):
+                                    entry["function"]["name"] += str(fn["name"])
+                                if fn.get("arguments"):
+                                    entry["function"]["arguments"] += str(fn["arguments"])
+            except ProviderError as exc:
+                # If the server does not support OpenAI `tools` (e.g. llama-server without --jinja), fall back gracefully.
+                if tools_enabled and exc.status_code in (400, 404, 422):
+                    tools_enabled = False
+                    yield (
+                        "> *Este servidor/modelo no soporta tool calling (`tools`); respondiendo en modo chat normal.*\n\n"
+                    )
+                    continue
+                raise
+
+            if in_thinking:
+                yield "\n</think>\n\n"
+
+            if not tool_calls_by_idx:
+                if not emitted_content and finish_reason == "length":
+                    yield (
+                        "\n*El modelo alcanzó el límite de `max_tokens` durante el razonamiento antes de escribir la respuesta final. "
+                        "Puedes aumentar `max_tokens` o reducir el contexto.*"
+                    )
+                break
+
+            ordered_calls = [tool_calls_by_idx[i] for i in sorted(tool_calls_by_idx.keys())]
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": "".join(assistant_text_parts) or None,
+                    "tool_calls": ordered_calls,
+                }
+            )
+
+            for call in ordered_calls:
+                fn_name = str((call.get("function") or {}).get("name") or "")
+                raw_args = str((call.get("function") or {}).get("arguments") or "{}")
+                try:
+                    parsed_args = json.loads(raw_args) if raw_args.strip() else {}
+                    if not isinstance(parsed_args, dict):
+                        parsed_args = {}
+                except json.JSONDecodeError as exc:
+                    parsed_args = {}
+                    result_obj: dict[str, Any] = {"ok": False, "error": f"Invalid JSON arguments: {exc}"}
+                    note = f"> **Error de argumentos ({fn_name}):** JSON inválido"
+                else:
+                    result_obj, note = execute_agent_tool(fn_name, parsed_args, workspace_dir, active_file_path)
+
+                if note:
+                    yield f"\n{note}\n\n"
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call["id"],
+                        "name": fn_name,
+                        "content": json.dumps(result_obj, ensure_ascii=False),
+                    }
                 )
 
     def list_models(self) -> list[str]:

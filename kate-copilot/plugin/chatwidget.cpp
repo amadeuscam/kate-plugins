@@ -310,7 +310,7 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     m_chkAgentWrite = new QCheckBox(QStringLiteral("Agente (editar)"), m_composerFrame);
     m_chkAgentWrite->setChecked(false);
     m_chkAgentWrite->setToolTip(
-        QStringLiteral("Permitir a GitHub Copilot editar archivos del proyecto directamente en disco.\n"
+        QStringLiteral("Permitir al modelo editar archivos del proyecto directamente en disco (GitHub Copilot, llama-server y OpenAI con tool calling).\n"
                        "Desactivado: propone el código en el chat con botón [✓ Aplicar] y vista diff."));
     bottomRow->addWidget(m_chkAgentWrite);
 
@@ -1525,15 +1525,18 @@ void ChatWidget::onChatFinished()
     setStreamingUi(false);
     updateContextFooter();
     renderConversation(false);
-    // If Agent mode edited files on disk, reload active unmodified document so Kate reflects changes immediately
+    // If Agent mode edited files on disk, reload open unmodified documents so Kate reflects changes immediately
     if (m_chkAgentWrite && m_chkAgentWrite->isChecked() && m_mainWindow) {
-        if (KTextEditor::View *v = m_mainWindow->activeView()) {
-            if (KTextEditor::Document *doc = v->document()) {
-                if (!doc->isModified() && !doc->url().toLocalFile().isEmpty()) {
+        QSet<KTextEditor::Document *> reloaded;
+        for (KTextEditor::View *v : m_mainWindow->views()) {
+            if (KTextEditor::Document *doc = v ? v->document() : nullptr) {
+                if (!reloaded.contains(doc) && !doc->isModified() && !doc->url().toLocalFile().isEmpty()) {
+                    reloaded.insert(doc);
                     doc->documentReload();
                 }
             }
         }
+        updateContextFooter();
     }
 }
 
