@@ -1,16 +1,19 @@
 #include "chatwidget.h"
 
+#include "chatrenderer.h"
 #include "copilotclient.h"
 #include "copilotplugin.h"
 #include "inlineeditwidget.h"
 
 #include <KTextEditor/Document>
+#include <KTextEditor/Editor>
 #include <KTextEditor/MainWindow>
 #include <KTextEditor/View>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -69,8 +72,11 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     , m_mainWindow(mainWindow)
     , m_client(client)
 {
+    setObjectName(QStringLiteral("kateCopilotChatWidget"));
+    setAutoFillBackground(true);
+
     auto *rootLayout = new QVBoxLayout(this);
-    rootLayout->setContentsMargins(6, 6, 6, 6);
+    rootLayout->setContentsMargins(8, 8, 8, 8);
     rootLayout->setSpacing(6);
 
     // Header row: status + model + actions
@@ -184,16 +190,19 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
 
     // Quick actions
     auto *quickRow = new QHBoxLayout();
-    quickRow->setSpacing(4);
+    quickRow->setSpacing(5);
     auto *explainBtn = new QPushButton(QStringLiteral("Explicar"), this);
+    explainBtn->setObjectName(QStringLiteral("copilotQuickChip"));
     explainBtn->setToolTip(QStringLiteral("Explicar la selección o archivo actual"));
     connect(explainBtn, &QPushButton::clicked, this, &ChatWidget::onExplainSelection);
 
     auto *fixBtn = new QPushButton(QStringLiteral("Mejorar / Corregir"), this);
+    fixBtn->setObjectName(QStringLiteral("copilotQuickChip"));
     fixBtn->setToolTip(QStringLiteral("Detectar errores o mejorar la selección actual"));
     connect(fixBtn, &QPushButton::clicked, this, &ChatWidget::onRefactorSelection);
 
     auto *inlineBtn = new QPushButton(QIcon(QStringLiteral(":/icons/kate-copilot-inline.svg")), QStringLiteral("Edición inline"), this);
+    inlineBtn->setObjectName(QStringLiteral("copilotQuickChip"));
     inlineBtn->setToolTip(QStringLiteral("Editar la selección o generar código en el editor (Ctrl+Alt+I)"));
     connect(inlineBtn, &QPushButton::clicked, this, &ChatWidget::inlineEditRequested);
 
@@ -205,20 +214,24 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
 
     // Chat transcript
     m_transcript = new QTextBrowser(this);
+    m_transcript->setObjectName(QStringLiteral("copilotTranscript"));
     m_transcript->setOpenLinks(false);
     m_transcript->setOpenExternalLinks(false);
     m_transcript->setReadOnly(true);
+    m_transcript->setFrameShape(QFrame::NoFrame);
     connect(m_transcript, &QTextBrowser::anchorClicked, this, &ChatWidget::onAnchorClicked);
     rootLayout->addWidget(m_transcript, 1);
 
     // Input area
     m_input = new ChatInputEdit(this);
+    m_input->setObjectName(QStringLiteral("copilotInput"));
     connect(m_input, &ChatInputEdit::submitRequested, this, &ChatWidget::onSendOrStop);
     rootLayout->addWidget(m_input);
 
     auto *bottomRow = new QHBoxLayout();
     bottomRow->addStretch();
     m_sendBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-send")), QStringLiteral("Enviar"), this);
+    m_sendBtn->setObjectName(QStringLiteral("copilotSendBtn"));
     connect(m_sendBtn, &QPushButton::clicked, this, &ChatWidget::onSendOrStop);
     bottomRow->addWidget(m_sendBtn);
     rootLayout->addLayout(bottomRow);
@@ -233,6 +246,31 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     m_selectionRefreshTimer.setInterval(65);
     connect(&m_selectionRefreshTimer, &QTimer::timeout, this, &ChatWidget::refreshSelectionStatus);
 
+    m_renderTimer.setSingleShot(true);
+    m_renderTimer.setInterval(45);
+    connect(&m_renderTimer, &QTimer::timeout, this, [this]() {
+        renderConversation(false);
+    });
+
+    m_copyFeedbackTimer.setSingleShot(true);
+    m_copyFeedbackTimer.setInterval(1500);
+    connect(&m_copyFeedbackTimer, &QTimer::timeout, this, [this]() {
+        if (m_copiedBlockIndex != -1) {
+            m_copiedBlockIndex = -1;
+            renderConversation(false);
+        }
+    });
+
+    if (KTextEditor::Editor *editor = KTextEditor::Editor::instance()) {
+        connect(editor, &KTextEditor::Editor::configChanged, this, [this](KTextEditor::Editor *) {
+            onEditorThemeChanged();
+        });
+        connect(editor, &KTextEditor::Editor::repositoryReloaded, this, [this](KTextEditor::Editor *) {
+            onEditorThemeChanged();
+        });
+        m_lastEditorThemeName = editor->theme().name();
+    }
+
     if (m_mainWindow) {
         connect(m_mainWindow, &KTextEditor::MainWindow::viewChanged, this, &ChatWidget::onActiveViewChanged);
         onActiveViewChanged(m_mainWindow->activeView());
@@ -244,55 +282,151 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     refreshSelectionStatus();
     onBackendStatusChanged(m_client->isBackendOnline(),
                            m_client->isBackendOnline() ? QStringLiteral("Conectado") : QStringLiteral("Conectando..."));
-    renderConversation();
+    renderConversation(true);
 }
 
 bool ChatWidget::isDarkTheme() const
 {
-    return palette().color(QPalette::Window).lightness() < 128;
+    return KateCopilotUI::EditorPalette::fromEditor(palette()).isDark;
+}
+
+void ChatWidget::onEditorThemeChanged()
+{
+    if (m_applyingTheme) {
+        return;
+    }
+    const auto ep = KateCopilotUI::EditorPalette::fromEditor(palette());
+    m_lastEditorThemeName = ep.themeName;
+    m_lastBannerState = -1;
+    applyThemePolish();
+    refreshSelectionStatus();
+    renderConversation(false);
+}
+
+QString ChatWidget::activeEditorLanguage() const
+{
+    if (!m_mainWindow) {
+        return QString();
+    }
+    if (KTextEditor::View *v = m_mainWindow->activeView()) {
+        if (KTextEditor::Document *d = v->document()) {
+            return d->highlightingMode();
+        }
+    }
+    return QString();
 }
 
 void ChatWidget::changeEvent(QEvent *event)
 {
     QWidget::changeEvent(event);
-    if (event->type() == QEvent::PaletteChange || event->type() == QEvent::ApplicationPaletteChange) {
-        const QColor curBg = palette().color(QPalette::Window);
-        if (curBg != m_lastWindowBg) {
+    if (m_applyingTheme) {
+        return;
+    }
+    if (event->type() == QEvent::ApplicationPaletteChange) {
+        const QColor curBg = QApplication::palette().color(QPalette::Window);
+        const QString curTheme = KTextEditor::Editor::instance() ? KTextEditor::Editor::instance()->theme().name() : QString();
+        if (curBg != m_lastWindowBg || curTheme != m_lastEditorThemeName) {
             m_lastWindowBg = curBg;
-            applyThemePolish();
-            refreshSelectionStatus();
-            renderConversation();
+            if (!m_themeUpdateQueued) {
+                m_themeUpdateQueued = true;
+                QTimer::singleShot(0, this, [this]() {
+                    m_themeUpdateQueued = false;
+                    onEditorThemeChanged();
+                });
+            }
         }
     }
 }
 
 void ChatWidget::applyThemePolish()
 {
-    const bool dark = isDarkTheme();
-    const QString inputBg = dark ? QStringLiteral("#0b0f17") : QStringLiteral("#ffffff");
-    const QString borderCol = dark ? QStringLiteral("#243146") : QStringLiteral("#cbd5e1");
-    const QString focusCol = dark ? QStringLiteral("#38bdf8") : QStringLiteral("#0284c7");
-    const QString textCol = dark ? QStringLiteral("#e6edf7") : QStringLiteral("#1e293b");
-    const QString transcriptBg = dark ? QStringLiteral("#0c1017") : QStringLiteral("#fafbfe");
+    if (m_applyingTheme) {
+        return;
+    }
+    m_applyingTheme = true;
+
+    const auto ep = KateCopilotUI::EditorPalette::fromEditor(QApplication::palette());
+
+    const QString panelBg = ep.panelBg.name();
+    const QString cardBg = ep.cardBg.name();
+    const QString inputBg = ep.inputBg.name();
+    const QString borderCol = ep.border.name();
+    const QString strongBorder = ep.strongBorder.name();
+    const QString focusCol = ep.accent.name();
+    const QString accentHover = ep.accentHover.name();
+    const QString accentSoft = ep.accentSoftBg.name();
+    const QString accentText = ep.accentText.name();
+    const QString buttonFg = ep.buttonFg.name();
+    const QString textCol = ep.editorFg.name();
+    const QString mutedCol = ep.mutedFg.name();
+    const QString transcriptBg = ep.editorBg.name();
+    const QString sbHandle = ep.scrollbarHandle.name();
+    const QString sbHover = ep.scrollbarHover.name();
+
+    setStyleSheet(QStringLiteral(
+                      "#kateCopilotChatWidget { background-color: %1; color: %2; }"
+                      "#kateCopilotChatWidget QComboBox {"
+                      "  background-color: %3; color: %2; border: 1px solid %4; border-radius: 6px; padding: 3px 8px;"
+                      "}"
+                      "#kateCopilotChatWidget QComboBox:hover { border-color: %5; }"
+                      "#kateCopilotChatWidget QComboBox:focus { border-color: %6; }"
+                      "#kateCopilotChatWidget QComboBox QAbstractItemView {"
+                      "  background-color: %3; color: %2; border: 1px solid %5; selection-background-color: %7; selection-color: %8;"
+                      "}"
+                      "#kateCopilotChatWidget QToolButton {"
+                      "  background: transparent; color: %2; border: 1px solid transparent; border-radius: 5px; padding: 3px 5px;"
+                      "}"
+                      "#kateCopilotChatWidget QToolButton:hover { background-color: %7; border-color: %4; }"
+                      "#kateCopilotChatWidget QToolButton:checked { background-color: %7; color: %8; border-color: %6; }"
+                      "#kateCopilotChatWidget QCheckBox { color: %9; spacing: 5px; font-size: 11px; }"
+                      "#kateCopilotChatWidget QCheckBox:hover { color: %2; }"
+                      "#kateCopilotChatWidget QPushButton#copilotQuickChip {"
+                      "  background-color: %10; color: %2; border: 1px solid %4; border-radius: 6px; padding: 4px 9px; font-size: 11px;"
+                      "}"
+                      "#kateCopilotChatWidget QPushButton#copilotQuickChip:hover {"
+                      "  background-color: %7; border-color: %6; color: %8;"
+                      "}"
+                      "QScrollBar:vertical { background: transparent; width: 7px; margin: 2px 1px; }"
+                      "QScrollBar::handle:vertical { background: %11; border-radius: 3px; min-height: 24px; }"
+                      "QScrollBar::handle:vertical:hover { background: %12; }"
+                      "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+                      "QScrollBar:horizontal { background: transparent; height: 7px; margin: 1px 2px; }"
+                      "QScrollBar::handle:horizontal { background: %11; border-radius: 3px; min-width: 24px; }"
+                      "QScrollBar::handle:horizontal:hover { background: %12; }"
+                      "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }")
+                      .arg(panelBg,
+                           textCol,
+                           inputBg,
+                           borderCol,
+                           strongBorder,
+                           focusCol,
+                           accentSoft,
+                           accentText,
+                           mutedCol,
+                           cardBg,
+                           sbHandle,
+                           sbHover));
 
     if (m_input) {
         m_input->setStyleSheet(QStringLiteral(
-                                   "QPlainTextEdit { background: %1; color: %2; border: 1px solid %3; border-radius: 7px; padding: 5px 7px; }"
+                                   "QPlainTextEdit { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 6px 8px; }"
                                    "QPlainTextEdit:focus { border: 1.5px solid %4; }")
                                    .arg(inputBg, textCol, borderCol, focusCol));
     }
     if (m_transcript) {
         m_transcript->setStyleSheet(QStringLiteral(
-                                        "QTextBrowser { background: %1; border: 1px solid %2; border-radius: 7px; padding: 4px; }")
-                                        .arg(transcriptBg, borderCol));
+                                        "QTextBrowser { background-color: %1; color: %2; border: 1px solid %3; border-radius: 8px; padding: 6px; }")
+                                        .arg(transcriptBg, textCol, borderCol));
     }
     if (m_sendBtn && !m_streaming) {
         m_sendBtn->setStyleSheet(QStringLiteral(
-                                     "QPushButton { background: %1; color: #ffffff; border: none; border-radius: 6px; padding: 5px 12px; font-weight: 600; }"
-                                     "QPushButton:hover { background: %2; }")
-                                     .arg(dark ? QStringLiteral("#0284c7") : QStringLiteral("#0284c7"),
-                                          dark ? QStringLiteral("#0ea5e9") : QStringLiteral("#0369a1")));
+                                     "QPushButton { background-color: %1; color: %2; border: none; border-radius: 6px; padding: 5px 14px; font-weight: 600; }"
+                                     "QPushButton:hover { background-color: %3; }")
+                                     .arg(focusCol, buttonFg, accentHover));
     }
+
+    m_lastWindowBg = QApplication::palette().color(QPalette::Window);
+    m_applyingTheme = false;
 }
 
 void ChatWidget::onActiveViewChanged(KTextEditor::View *view)
@@ -373,7 +507,8 @@ void ChatWidget::refreshSelectionStatus()
 {
     const SelectionSnapshot sel = effectiveSelection();
     const bool selEnabled = m_chkSelection->isChecked();
-    const bool dark = isDarkTheme();
+    const auto ep = KateCopilotUI::EditorPalette::fromEditor(palette());
+    const bool dark = ep.isDark;
 
     int newState = 0; // 0 = none, 1 = active, 2 = disabled
     if (sel.isValid() && selEnabled) {
@@ -400,12 +535,10 @@ void ChatWidget::refreshSelectionStatus()
         m_selectionBanner->setToolTip(tip);
         if (styleChanged) {
             m_selectionBanner->setStyleSheet(
-                dark ? QStringLiteral(
-                           "QFrame { background: rgba(56,189,248,0.13); border: 1px solid rgba(56,189,248,0.50); border-radius: 6px; }"
-                           "QLabel { background: transparent; border: none; font-size: 11px; font-weight: 600; color: #bae6fd; }")
-                     : QStringLiteral(
-                           "QFrame { background: #e0f2fe; border: 1px solid #7dd3fc; border-radius: 6px; }"
-                           "QLabel { background: transparent; border: none; font-size: 11px; font-weight: 600; color: #0369a1; }"));
+                QStringLiteral(
+                    "QFrame { background-color: %1; border: 1px solid %2; border-radius: 6px; }"
+                    "QLabel { background: transparent; border: none; font-size: 11px; font-weight: 600; color: %3; }")
+                    .arg(ep.accentSoftBg.name(), ep.accentBorder.name(), ep.accentText.name()));
         }
         m_pinSelectionBtn->setEnabled(true);
         m_pinSelectionBtn->setText(m_selectionPinned ? QStringLiteral("Soltar") : QStringLiteral("Fijar"));
@@ -417,9 +550,11 @@ void ChatWidget::refreshSelectionStatus()
         }
         m_selectionBanner->setToolTip(QStringLiteral("Marca la casilla «Selección» para enviarla a Copilot."));
         if (styleChanged) {
-            m_selectionBanner->setStyleSheet(QStringLiteral(
-                "QFrame { background: rgba(128,128,128,0.09); border: 1px dashed rgba(128,128,128,0.40); border-radius: 6px; }"
-                "QLabel { background: transparent; border: none; font-size: 11px; color: gray; }"));
+            m_selectionBanner->setStyleSheet(
+                QStringLiteral(
+                    "QFrame { background-color: %1; border: 1px dashed %2; border-radius: 6px; }"
+                    "QLabel { background: transparent; border: none; font-size: 11px; color: %3; }")
+                    .arg(ep.cardBg.name(), ep.strongBorder.name(), ep.mutedFg.name()));
         }
         m_pinSelectionBtn->setEnabled(true);
         m_inlineEditBtn->setEnabled(true);
@@ -430,9 +565,11 @@ void ChatWidget::refreshSelectionStatus()
         }
         m_selectionBanner->setToolTip(QStringLiteral("Selecciona líneas en Kate para enfocar el chat o usar Edición inline (Ctrl+Alt+I)."));
         if (styleChanged) {
-            m_selectionBanner->setStyleSheet(QStringLiteral(
-                "QFrame { background: rgba(128,128,128,0.06); border: 1px solid rgba(128,128,128,0.22); border-radius: 6px; }"
-                "QLabel { background: transparent; border: none; font-size: 11px; color: gray; }"));
+            m_selectionBanner->setStyleSheet(
+                QStringLiteral(
+                    "QFrame { background-color: %1; border: 1px solid %2; border-radius: 6px; }"
+                    "QLabel { background: transparent; border: none; font-size: 11px; color: %3; }")
+                    .arg(ep.cardBg.name(), ep.border.name(), ep.mutedFg.name()));
         }
         if (m_pinSelectionBtn->isChecked()) {
             m_pinSelectionBtn->setChecked(false);
@@ -584,20 +721,27 @@ void ChatWidget::onClearChat()
         m_client->cancelChatStream();
         setStreamingUi(false);
     }
+    m_renderTimer.stop();
+    m_copyFeedbackTimer.stop();
+    m_copiedBlockIndex = -1;
     m_history.clear();
     m_codeBlocks.clear();
-    renderConversation();
+    renderConversation(true);
 }
 
 void ChatWidget::setStreamingUi(bool streaming)
 {
     m_streaming = streaming;
     if (streaming) {
+        const auto ep = KateCopilotUI::EditorPalette::fromEditor(palette());
+        const QColor stopBg = ep.errorFg;
+        const QColor stopHover = ep.isDark ? stopBg.lighter(112) : stopBg.darker(110);
         m_sendBtn->setText(QStringLiteral("Detener"));
         m_sendBtn->setIcon(QIcon::fromTheme(QStringLiteral("process-stop")));
         m_sendBtn->setStyleSheet(QStringLiteral(
-            "QPushButton { background: #e11d48; color: #ffffff; border: none; border-radius: 6px; padding: 5px 12px; font-weight: 600; }"
-            "QPushButton:hover { background: #f43f5e; }"));
+                                     "QPushButton { background-color: %1; color: #ffffff; border: none; border-radius: 6px; padding: 5px 14px; font-weight: 600; }"
+                                     "QPushButton:hover { background-color: %2; }")
+                                     .arg(stopBg.name(), stopHover.name()));
     } else {
         m_sendBtn->setText(QStringLiteral("Enviar"));
         m_sendBtn->setIcon(QIcon::fromTheme(QStringLiteral("document-send")));
@@ -726,7 +870,7 @@ void ChatWidget::onSendOrStop()
     }
 
     m_input->clear();
-    m_history.append({QStringLiteral("user"), userText, contextBadge});
+    m_history.append({QStringLiteral("user"), userText, contextBadge, QString()});
 
     QJsonArray messages;
     for (const ChatTurn &turn : m_history) {
@@ -738,11 +882,19 @@ void ChatWidget::onSendOrStop()
         }
     }
 
-    m_history.append({QStringLiteral("assistant"), QString(), QString()});
+    const QString modelTag = m_modelCombo ? m_modelCombo->currentText().trimmed() : QString();
+    m_history.append({QStringLiteral("assistant"), QString(), QString(), modelTag});
     setStreamingUi(true);
-    renderConversation();
+    renderConversation(true);
 
     m_client->startChatStream(messages, ctx);
+}
+
+void ChatWidget::scheduleStreamingRender()
+{
+    if (!m_renderTimer.isActive()) {
+        m_renderTimer.start();
+    }
 }
 
 void ChatWidget::onChatDelta(const QString &delta)
@@ -751,11 +903,12 @@ void ChatWidget::onChatDelta(const QString &delta)
         return;
     }
     if (m_history.isEmpty() || m_history.last().role != QStringLiteral("assistant")) {
-        m_history.append({QStringLiteral("assistant"), delta, QString()});
+        const QString modelTag = m_modelCombo ? m_modelCombo->currentText().trimmed() : QString();
+        m_history.append({QStringLiteral("assistant"), delta, QString(), modelTag});
     } else {
         m_history.last().content.append(delta);
     }
-    renderConversation();
+    scheduleStreamingRender();
 }
 
 void ChatWidget::onChatFinished()
@@ -763,8 +916,9 @@ void ChatWidget::onChatFinished()
     if (!m_streaming) {
         return;
     }
+    m_renderTimer.stop();
     setStreamingUi(false);
-    renderConversation();
+    renderConversation(false);
     // If Agent mode edited files on disk, reload active unmodified document so Kate reflects changes immediately
     if (m_chkAgentWrite && m_chkAgentWrite->isChecked() && m_mainWindow) {
         if (KTextEditor::View *v = m_mainWindow->activeView()) {
@@ -782,131 +936,130 @@ void ChatWidget::onChatError(const QString &error)
     if (!m_streaming) {
         return;
     }
+    m_renderTimer.stop();
     setStreamingUi(false);
     if (!m_history.isEmpty() && m_history.last().role == QStringLiteral("assistant") && m_history.last().content.isEmpty()) {
         m_history.removeLast();
     }
-    m_history.append({QStringLiteral("error"), error, QString()});
-    renderConversation();
+    m_history.append({QStringLiteral("error"), error, QString(), QString()});
+    renderConversation(true);
 }
 
-QString ChatWidget::renderMarkdownToHtml(const QString &markdown, QStringList &extractedCodeBlocks) const
+void ChatWidget::renderConversation(bool forceScrollBottom)
 {
-    static const QRegularExpression fenceRe(QStringLiteral("```([a-zA-Z0-9_+.-]*)\\n([\\s\\S]*?)```"));
-    static const QRegularExpression inlineCodeRe(QStringLiteral("`([^`\\n]+)`"));
-    static const QRegularExpression boldRe(QStringLiteral("\\*\\*([^\\*\\n]+)\\*\\*"));
+    auto *bar = m_transcript->verticalScrollBar();
+    const int prevScroll = bar ? bar->value() : 0;
+    const bool wasAtBottom = !bar || (bar->maximum() - bar->value() <= 40);
 
-    QString out;
-    int lastPos = 0;
-    auto it = fenceRe.globalMatch(markdown);
-    auto formatPlain = [&](const QString &chunk) {
-        QString esc = chunk.toHtmlEscaped();
-        esc.replace(boldRe, QStringLiteral("<b>\\1</b>"));
-        esc.replace(inlineCodeRe, QStringLiteral("<code style=\"background:rgba(128,128,128,0.2); padding:1px 3px;\">\\1</code>"));
-        esc.replace(QLatin1Char('\n'), QStringLiteral("<br/>"));
-        return esc;
-    };
-
-    const bool dark = isDarkTheme();
-    const QString codeBorder = dark ? QStringLiteral("#243146") : QStringLiteral("#cbd5e1");
-    const QString codeHdrBg = dark ? QStringLiteral("#141c29") : QStringLiteral("#e8eef6");
-    const QString codeBodyBg = dark ? QStringLiteral("#0a0e14") : QStringLiteral("#f1f5f9");
-    const QString linkCol = dark ? QStringLiteral("#38bdf8") : QStringLiteral("#0284c7");
-
-    while (it.hasNext()) {
-        const auto m = it.next();
-        out.append(formatPlain(markdown.mid(lastPos, m.capturedStart() - lastPos)));
-        const QString lang = m.captured(1).trimmed();
-        const QString code = m.captured(2);
-        const int idx = extractedCodeBlocks.size();
-        extractedCodeBlocks.append(code.endsWith(QLatin1Char('\n')) ? code.left(code.size() - 1) : code);
-
-        out.append(QStringLiteral(
-                       "<div style=\"margin:7px 0; border:1px solid %4; border-radius:6px; overflow:hidden;\">"
-                       "<div style=\"background:%5; padding:4px 8px; font-size:11px;\">"
-                       "<b>%1</b> &nbsp; "
-                       "<a style=\"color:%7; text-decoration:none; font-weight:600;\" href=\"copilot://apply/%2\">[✓ Revisar y aplicar]</a> &nbsp; "
-                       "<a style=\"color:%7; text-decoration:none;\" href=\"copilot://replace/%2\">[Reemplazar selección]</a> &nbsp; "
-                       "<a style=\"color:%7; text-decoration:none;\" href=\"copilot://insert/%2\">[Insertar]</a> &nbsp; "
-                       "<a style=\"color:%7; text-decoration:none;\" href=\"copilot://copy/%2\">[Copiar]</a>"
-                       "</div>"
-                       "<pre style=\"margin:0; padding:7px 8px; background:%6; white-space:pre-wrap; font-family:monospace;\">%3</pre>"
-                       "</div>")
-                       .arg(lang.isEmpty() ? QStringLiteral("código") : lang.toHtmlEscaped())
-                       .arg(idx)
-                       .arg(code.toHtmlEscaped(), codeBorder, codeHdrBg, codeBodyBg, linkCol));
-
-        lastPos = m.capturedEnd();
-    }
-    out.append(formatPlain(markdown.mid(lastPos)));
-    return out;
-}
-
-void ChatWidget::renderConversation()
-{
     m_codeBlocks.clear();
-    QString html = QStringLiteral("<html><body style=\"font-size:13px;\">");
+    const auto ep = KateCopilotUI::EditorPalette::fromEditor(palette());
+    const QString fallbackLang = activeEditorLanguage();
 
-    const bool dark = isDarkTheme();
-    const QString userBg = dark ? QStringLiteral("rgba(56,189,248,0.12)") : QStringLiteral("#e0f2fe");
-    const QString userBorder = dark ? QStringLiteral("rgba(56,189,248,0.30)") : QStringLiteral("#bae6fd");
-    const QString asstBg = dark ? QStringLiteral("rgba(255,255,255,0.035)") : QStringLiteral("#ffffff");
-    const QString asstBorder = dark ? QStringLiteral("rgba(148,163,184,0.18)") : QStringLiteral("#e2e8f0");
-    const QString badgeCol = dark ? QStringLiteral("#7dd3fc") : QStringLiteral("#0369a1");
-    const QString mutedCol = dark ? QStringLiteral("#8ea0b8") : QStringLiteral("#64748b");
-    const QString errBg = dark ? QStringLiteral("rgba(251,113,133,0.16)") : QStringLiteral("#ffe4e6");
-    const QString errBorder = dark ? QStringLiteral("rgba(251,113,133,0.40)") : QStringLiteral("#fecdd3");
+    QString html = QStringLiteral(
+                       "<html><body style=\"margin:2px; font-size:13px; color:%1; background-color:%2;\">")
+                       .arg(ep.editorFg.name(), ep.editorBg.name());
+
+    const QString userBg = ep.userBg.name();
+    const QString userBorder = ep.userBorder.name();
+    const QString asstBg = ep.cardBg.name();
+    const QString asstBorder = ep.border.name();
+    const QString badgeCol = ep.accentText.name();
+    const QString accentCol = ep.accent.name();
+    const QString mutedCol = ep.mutedFg.name();
+    const QString errBg = ep.errorBg.name();
+    const QString errBorder = ep.errorBorder.name();
+    const QString errFg = ep.errorFg.name();
+    const QString kbdStyle = QStringLiteral(
+                                 "background-color:%1; color:%2; font-family:'%3',monospace; font-size:11px; font-weight:600;")
+                                 .arg(ep.inlineCodeBg.name(), ep.inlineCodeFg.name(), ep.monoFont.family());
 
     if (m_history.isEmpty()) {
         html.append(QStringLiteral(
-                        "<p style=\"color:%1; line-height:1.45;\"><b>✦ Kate Copilot listo.</b><br/>"
-                        "• Selecciona código en el editor y verás el chip de selección activo arriba (puedes fijarlo o usar <b>Ctrl+Alt+I</b> para <b>Edición inline</b> con vista previa diff).<br/>"
-                        "• En el editor, el <i>ghost text</i> aparece automáticamente: "
-                        "<b>Tab</b> acepta todo, <b>Ctrl+→</b> acepta palabra, <b>Alt+]</b>/<b>Alt+[</b> cambia alternativa, "
-                        "<b>Esc</b> descarta, <b>Alt+\\</b> fuerza sugerencia.</p>")
-                        .arg(mutedCol));
+                        "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
+                        "style=\"margin-top:6px; border:1px solid %1; background-color:%2;\">"
+                        "<tr><td style=\"padding:12px 14px;\">"
+                        "<p style=\"margin:0 0 6px 0; font-size:14px; font-weight:700; color:%3;\">✦ Kate Copilot listo</p>"
+                        "<p style=\"margin:0 0 8px 0; font-size:12px; color:%4; line-height:1.5;\">"
+                        "Tema sincronizado con el editor: <b style=\"color:%5;\">%6</b></p>"
+                        "<p style=\"margin:0 0 6px 0; font-size:12px; color:%4; line-height:1.55;\">"
+                        "• Selecciona código para enfocar el chat o pulsa <code style=\"%7\">&nbsp;Ctrl+Alt+I&nbsp;</code> para <b>Edición inline</b> con vista diff.<br/>"
+                        "• <b>Ghost text:</b> "
+                        "<code style=\"%7\">&nbsp;Tab&nbsp;</code> aceptar · "
+                        "<code style=\"%7\">&nbsp;Ctrl+→&nbsp;</code> palabra · "
+                        "<code style=\"%7\">&nbsp;Alt+]&nbsp;</code> siguiente · "
+                        "<code style=\"%7\">&nbsp;Esc&nbsp;</code> descartar · "
+                        "<code style=\"%7\">&nbsp;Alt+\\&nbsp;</code> forzar"
+                        "</p></td></tr></table>")
+                        .arg(asstBorder, asstBg, badgeCol, mutedCol, ep.editorFg.name(), ep.themeName.toHtmlEscaped(), kbdStyle));
     } else {
         for (const ChatTurn &turn : m_history) {
             if (turn.role == QStringLiteral("user")) {
                 QString badgeHtml;
                 if (!turn.contextBadge.isEmpty()) {
                     badgeHtml = QStringLiteral(
-                                    "<span style=\"font-size:11px; color:%1;\">%2</span><br/>")
+                                    "<div style=\"margin-bottom:4px; font-size:11px; color:%1;\">%2</div>")
                                     .arg(badgeCol, turn.contextBadge.toHtmlEscaped());
                 }
+                const QString body = turn.content.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br/>"));
                 html.append(QStringLiteral(
-                                "<div style=\"margin:7px 0; padding:7px 9px; background:%1; border:1px solid %2; border-radius:8px;\">"
-                                "%3<b>Tú:</b><br/>%4</div>")
-                                .arg(userBg,
-                                     userBorder,
-                                     badgeHtml,
-                                     turn.content.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br/>"))));
+                                "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
+                                "style=\"margin-top:6px; margin-bottom:6px; border:1px solid %1; background-color:%2;\">"
+                                "<tr>"
+                                "<td width=\"3\" style=\"background-color:%3;\"></td>"
+                                "<td style=\"padding:8px 10px;\">"
+                                "%4"
+                                "<div style=\"margin-bottom:3px; font-size:11px; font-weight:700; color:%5;\">TÚ</div>"
+                                "<div style=\"color:%6; line-height:1.45;\">%7</div>"
+                                "</td></tr></table>")
+                                .arg(userBorder, userBg, accentCol, badgeHtml, badgeCol, ep.editorFg.name(), body));
             } else if (turn.role == QStringLiteral("assistant")) {
                 const QString body = turn.content.isEmpty()
-                    ? QStringLiteral("<i style=\"color:%1;\">Pensando...</i>").arg(mutedCol)
-                    : renderMarkdownToHtml(turn.content, m_codeBlocks);
+                    ? QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">Pensando…</p>").arg(mutedCol)
+                    : KateCopilotUI::renderMarkdownToHtml(turn.content, ep, m_codeBlocks, m_copiedBlockIndex, fallbackLang);
+                QString modelPill;
+                if (!turn.modelLabel.isEmpty()) {
+                    modelPill = QStringLiteral("&nbsp;&nbsp;<span style=\"font-weight:400; color:%1;\">%2</span>")
+                                    .arg(mutedCol, turn.modelLabel.toHtmlEscaped());
+                }
                 html.append(QStringLiteral(
-                                "<div style=\"margin:7px 0; padding:7px 9px; background:%1; border:1px solid %2; border-radius:8px;\">"
-                                "<b>✦ Copilot:</b><br/>%3</div>")
-                                .arg(asstBg, asstBorder, body));
+                                "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
+                                "style=\"margin-top:6px; margin-bottom:8px; border:1px solid %1; background-color:%2;\">"
+                                "<tr><td style=\"padding:9px 11px;\">"
+                                "<div style=\"margin-bottom:5px; font-size:11px; font-weight:700; color:%3;\">✦ COPILOT%4</div>"
+                                "<div style=\"color:%5;\">%6</div>"
+                                "</td></tr></table>")
+                                .arg(asstBorder, asstBg, badgeCol, modelPill, ep.editorFg.name(), body));
             } else {
                 html.append(QStringLiteral(
-                                "<div style=\"margin:7px 0; padding:7px 9px; background:%1; border:1px solid %2; border-radius:8px;\">"
-                                "<b>Error:</b> %3</div>")
-                                .arg(errBg, errBorder, turn.content.toHtmlEscaped()));
+                                "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
+                                "style=\"margin-top:6px; margin-bottom:6px; border:1px solid %1; background-color:%2;\">"
+                                "<tr>"
+                                "<td width=\"3\" style=\"background-color:%3;\"></td>"
+                                "<td style=\"padding:8px 10px; color:%4;\">"
+                                "<b style=\"color:%3;\">Error:</b> %5"
+                                "</td></tr></table>")
+                                .arg(errBorder, errBg, errFg, ep.editorFg.name(), turn.content.toHtmlEscaped()));
             }
         }
     }
 
     html.append(QStringLiteral("</body></html>"));
     m_transcript->setHtml(html);
-    if (auto *bar = m_transcript->verticalScrollBar()) {
-        bar->setValue(bar->maximum());
+    if (bar) {
+        if (forceScrollBottom || wasAtBottom) {
+            bar->setValue(bar->maximum());
+        } else {
+            bar->setValue(qMin(prevScroll, bar->maximum()));
+        }
     }
 }
 
 void ChatWidget::onAnchorClicked(const QUrl &url)
 {
+    if (url.scheme() == QStringLiteral("http") || url.scheme() == QStringLiteral("https")) {
+        QDesktopServices::openUrl(url);
+        return;
+    }
     if (url.scheme() != QStringLiteral("copilot")) {
         return;
     }
@@ -965,19 +1118,20 @@ void ChatWidget::applyCodeBlockWithDiffApproval(int index)
     dlg.setWindowTitle(QStringLiteral("Aprobar cambios — Kate Copilot"));
     dlg.resize(780, 520);
 
+    const auto ep = KateCopilotUI::EditorPalette::fromEditor(palette());
+    dlg.setStyleSheet(QStringLiteral("QDialog { background-color: %1; color: %2; }")
+                          .arg(ep.panelBg.name(), ep.editorFg.name()));
+
     auto *vbox = new QVBoxLayout(&dlg);
-    const bool dark = isDarkTheme();
     int added = 0;
     int removed = 0;
-    const QString diffHtml = InlineEditWidget::renderUnifiedDiffHtml(originalText, proposed, true, dark, added, removed);
+    const QString diffHtml = InlineEditWidget::renderUnifiedDiffHtml(originalText, proposed, true, ep.isDark, added, removed);
 
-    const QString addCol = dark ? QStringLiteral("#4ade80") : QStringLiteral("#15803d");
-    const QString remCol = dark ? QStringLiteral("#fb7185") : QStringLiteral("#be123c");
     auto *hdr = new QLabel(
         QStringLiteral("<b>%1</b> &nbsp; (<span style=\"color:%2;\">+%3</span> / <span style=\"color:%4;\">-%5</span> líneas)")
-            .arg(targetTitle.toHtmlEscaped(), addCol)
+            .arg(targetTitle.toHtmlEscaped(), ep.successFg.name())
             .arg(added)
-            .arg(remCol)
+            .arg(ep.errorFg.name())
             .arg(removed),
         &dlg);
     vbox->addWidget(hdr);
@@ -985,14 +1139,18 @@ void ChatWidget::applyCodeBlockWithDiffApproval(int index)
     auto *browser = new QTextBrowser(&dlg);
     browser->setReadOnly(true);
     browser->setLineWrapMode(QTextEdit::NoWrap);
+    browser->setStyleSheet(QStringLiteral(
+                               "QTextBrowser { background-color: %1; color: %2; border: 1px solid %3; border-radius: 6px; }")
+                               .arg(ep.editorBg.name(), ep.editorFg.name(), ep.border.name()));
     browser->setHtml(diffHtml);
     vbox->addWidget(browser, 1);
 
     auto *buttons = new QDialogButtonBox(&dlg);
     auto *approveBtn = buttons->addButton(QStringLiteral("✓ Aprobar y aplicar"), QDialogButtonBox::AcceptRole);
     approveBtn->setStyleSheet(QStringLiteral(
-        "QPushButton { background: #0284c7; color: #ffffff; border: none; border-radius: 6px; padding: 6px 14px; font-weight: 600; }"
-        "QPushButton:hover { background: #0ea5e9; }"));
+                                  "QPushButton { background-color: %1; color: %2; border: none; border-radius: 6px; padding: 6px 14px; font-weight: 600; }"
+                                  "QPushButton:hover { background-color: %3; }")
+                                  .arg(ep.accent.name(), ep.buttonFg.name(), ep.accentHover.name()));
     buttons->addButton(QStringLiteral("Cancelar"), QDialogButtonBox::RejectRole);
     connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
@@ -1038,8 +1196,9 @@ void ChatWidget::insertCodeBlock(int index, bool replaceSelection)
         }
         m_history.append({QStringLiteral("error"),
                           QStringLiteral("No hay texto seleccionado en el editor para reemplazar. Selecciona el bloque destino o usa [Insertar]."),
+                          QString(),
                           QString()});
-        renderConversation();
+        renderConversation(true);
         return;
     }
 
@@ -1058,4 +1217,7 @@ void ChatWidget::copyCodeBlock(int index)
     if (auto *cb = QApplication::clipboard()) {
         cb->setText(m_codeBlocks.at(index));
     }
+    m_copiedBlockIndex = index;
+    m_copyFeedbackTimer.start();
+    renderConversation(false);
 }

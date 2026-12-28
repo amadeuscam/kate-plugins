@@ -1,0 +1,926 @@
+#include "chatrenderer.h"
+
+#include <KSyntaxHighlighting/AbstractHighlighter>
+#include <KSyntaxHighlighting/Definition>
+#include <KSyntaxHighlighting/Format>
+#include <KSyntaxHighlighting/Repository>
+#include <KSyntaxHighlighting/State>
+#include <KTextEditor/Editor>
+
+#include <QFontDatabase>
+#include <QHash>
+#include <QRegularExpression>
+#include <QtMath>
+#include <algorithm>
+
+namespace KateCopilotUI
+{
+
+namespace
+{
+
+QColor validOr(const QColor &candidate, const QColor &fallback)
+{
+    return (candidate.isValid() && candidate.alpha() > 0) ? candidate : fallback;
+}
+
+qreal relativeLuminance(const QColor &c)
+{
+    auto chan = [](qreal v) {
+        return (v <= 0.03928) ? (v / 12.92) : qPow((v + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * chan(c.redF()) + 0.7152 * chan(c.greenF()) + 0.0722 * chan(c.blueF());
+}
+
+qreal contrastRatio(const QColor &a, const QColor &b)
+{
+    const qreal l1 = relativeLuminance(a);
+    const qreal l2 = relativeLuminance(b);
+    const qreal hi = qMax(l1, l2);
+    const qreal lo = qMin(l1, l2);
+    return (hi + 0.05) / (lo + 0.05);
+}
+
+QColor ensureContrast(const QColor &fg, const QColor &bg, qreal minRatio, bool darkBg)
+{
+    if (contrastRatio(fg, bg) >= minRatio) {
+        return fg;
+    }
+    QColor target = darkBg ? QColor(Qt::white) : QColor(Qt::black);
+    QColor cur = fg;
+    for (int step = 1; step <= 8; ++step) {
+        cur = blendColors(fg, target, step * 0.12);
+        if (contrastRatio(cur, bg) >= minRatio) {
+            return cur;
+        }
+    }
+    return cur;
+}
+
+QString cssHex(const QColor &c)
+{
+    return c.name(QColor::HexRgb);
+}
+
+QString monoFontFamilyCss(const QFont &font)
+{
+    QString fam = font.family().trimmed();
+    fam.replace(QLatin1Char('\''), QString());
+    fam.replace(QLatin1Char('"'), QString());
+    if (fam.isEmpty()) {
+        return QStringLiteral("'JetBrains Mono', 'Fira Code', monospace");
+    }
+    return QStringLiteral("'%1', monospace").arg(fam);
+}
+
+QString normalizeLanguageName(const QString &rawHint)
+{
+    QString token = rawHint.trimmed();
+    // Strip info-string extras like: python title="foo.py" or py {1-3}
+    static const QRegularExpression wsRe(QStringLiteral("[\\s{]"));
+    const int cut = token.indexOf(wsRe);
+    if (cut > 0) {
+        token = token.left(cut);
+    }
+    return token.trimmed();
+}
+
+KSyntaxHighlighting::Definition resolveDefinition(const KSyntaxHighlighting::Repository &repo,
+                                                  const QString &langHint,
+                                                  const QString &fallbackMode)
+{
+    auto tryLookup = [&](const QString &name) -> KSyntaxHighlighting::Definition {
+        if (name.isEmpty()) {
+            return {};
+        }
+        static const QHash<QString, QString> aliases = {
+            {QStringLiteral("py"), QStringLiteral("Python")},
+            {QStringLiteral("python"), QStringLiteral("Python")},
+            {QStringLiteral("python3"), QStringLiteral("Python")},
+            {QStringLiteral("py3"), QStringLiteral("Python")},
+            {QStringLiteral("js"), QStringLiteral("JavaScript")},
+            {QStringLiteral("javascript"), QStringLiteral("JavaScript")},
+            {QStringLiteral("mjs"), QStringLiteral("JavaScript")},
+            {QStringLiteral("cjs"), QStringLiteral("JavaScript")},
+            {QStringLiteral("jsx"), QStringLiteral("JavaScript React (JSX)")},
+            {QStringLiteral("ts"), QStringLiteral("TypeScript")},
+            {QStringLiteral("typescript"), QStringLiteral("TypeScript")},
+            {QStringLiteral("tsx"), QStringLiteral("TypeScript React (TSX)")},
+            {QStringLiteral("cpp"), QStringLiteral("C++")},
+            {QStringLiteral("c++"), QStringLiteral("C++")},
+            {QStringLiteral("cxx"), QStringLiteral("C++")},
+            {QStringLiteral("cc"), QStringLiteral("C++")},
+            {QStringLiteral("hpp"), QStringLiteral("C++")},
+            {QStringLiteral("h"), QStringLiteral("C")},
+            {QStringLiteral("c"), QStringLiteral("C")},
+            {QStringLiteral("rs"), QStringLiteral("Rust")},
+            {QStringLiteral("rust"), QStringLiteral("Rust")},
+            {QStringLiteral("sh"), QStringLiteral("Bash")},
+            {QStringLiteral("bash"), QStringLiteral("Bash")},
+            {QStringLiteral("shell"), QStringLiteral("Bash")},
+            {QStringLiteral("zsh"), QStringLiteral("Zsh")},
+            {QStringLiteral("fish"), QStringLiteral("Fish")},
+            {QStringLiteral("yml"), QStringLiteral("YAML")},
+            {QStringLiteral("yaml"), QStringLiteral("YAML")},
+            {QStringLiteral("json"), QStringLiteral("JSON")},
+            {QStringLiteral("jsonc"), QStringLiteral("JSON")},
+            {QStringLiteral("toml"), QStringLiteral("TOML")},
+            {QStringLiteral("ini"), QStringLiteral("INI Files")},
+            {QStringLiteral("md"), QStringLiteral("Markdown")},
+            {QStringLiteral("markdown"), QStringLiteral("Markdown")},
+            {QStringLiteral("html"), QStringLiteral("HTML")},
+            {QStringLiteral("htm"), QStringLiteral("HTML")},
+            {QStringLiteral("xml"), QStringLiteral("XML")},
+            {QStringLiteral("svg"), QStringLiteral("XML")},
+            {QStringLiteral("css"), QStringLiteral("CSS")},
+            {QStringLiteral("scss"), QStringLiteral("SCSS")},
+            {QStringLiteral("sql"), QStringLiteral("SQL")},
+            {QStringLiteral("postgresql"), QStringLiteral("SQL (PostgreSQL)")},
+            {QStringLiteral("postgres"), QStringLiteral("SQL (PostgreSQL)")},
+            {QStringLiteral("dockerfile"), QStringLiteral("Dockerfile")},
+            {QStringLiteral("docker"), QStringLiteral("Dockerfile")},
+            {QStringLiteral("go"), QStringLiteral("Go")},
+            {QStringLiteral("golang"), QStringLiteral("Go")},
+            {QStringLiteral("java"), QStringLiteral("Java")},
+            {QStringLiteral("kt"), QStringLiteral("Kotlin")},
+            {QStringLiteral("kotlin"), QStringLiteral("Kotlin")},
+            {QStringLiteral("cs"), QStringLiteral("C#")},
+            {QStringLiteral("csharp"), QStringLiteral("C#")},
+            {QStringLiteral("rb"), QStringLiteral("Ruby")},
+            {QStringLiteral("ruby"), QStringLiteral("Ruby")},
+            {QStringLiteral("php"), QStringLiteral("PHP/PHP")},
+            {QStringLiteral("lua"), QStringLiteral("Lua")},
+            {QStringLiteral("cmake"), QStringLiteral("CMake")},
+            {QStringLiteral("makefile"), QStringLiteral("Makefile")},
+            {QStringLiteral("make"), QStringLiteral("Makefile")},
+            {QStringLiteral("diff"), QStringLiteral("Diff")},
+            {QStringLiteral("patch"), QStringLiteral("Diff")},
+            {QStringLiteral("graphql"), QStringLiteral("GraphQL")},
+            {QStringLiteral("gql"), QStringLiteral("GraphQL")},
+            {QStringLiteral("nix"), QStringLiteral("Nix")},
+            {QStringLiteral("zig"), QStringLiteral("Zig")},
+            {QStringLiteral("swift"), QStringLiteral("Swift")},
+            {QStringLiteral("dart"), QStringLiteral("Dart")},
+            {QStringLiteral("r"), QStringLiteral("R Script")},
+            {QStringLiteral("tex"), QStringLiteral("LaTeX")},
+            {QStringLiteral("latex"), QStringLiteral("LaTeX")},
+            {QStringLiteral("ps1"), QStringLiteral("PowerShell")},
+            {QStringLiteral("powershell"), QStringLiteral("PowerShell")},
+            {QStringLiteral("env"), QStringLiteral("Bash")},
+            {QStringLiteral("dotenv"), QStringLiteral("Bash")},
+        };
+
+        const QString lower = name.toLower();
+        if (lower == QStringLiteral("text") || lower == QStringLiteral("plaintext") || lower == QStringLiteral("txt")) {
+            return {};
+        }
+
+        if (const auto it = aliases.constFind(lower); it != aliases.constEnd()) {
+            auto def = repo.definitionForName(it.value());
+            if (def.isValid()) {
+                return def;
+            }
+        }
+
+        auto def = repo.definitionForName(name);
+        if (def.isValid()) {
+            return def;
+        }
+        def = repo.definitionForFileName(QStringLiteral("file.") + lower);
+        if (def.isValid()) {
+            return def;
+        }
+        return {};
+    };
+
+    const QString cleaned = normalizeLanguageName(langHint);
+    if (!cleaned.isEmpty()) {
+        return tryLookup(cleaned);
+    }
+    if (!fallbackMode.isEmpty() && fallbackMode != QStringLiteral("Normal") && fallbackMode != QStringLiteral("None")) {
+        return tryLookup(fallbackMode);
+    }
+    return {};
+}
+
+class HtmlSyntaxHighlighter final : public KSyntaxHighlighting::AbstractHighlighter
+{
+public:
+    QString highlight(const QString &code,
+                      const KSyntaxHighlighting::Definition &def,
+                      const KSyntaxHighlighting::Theme &theme)
+    {
+        setTheme(theme);
+        setDefinition(def);
+        m_theme = theme;
+        m_out.clear();
+        m_out.reserve(code.size() * 2);
+
+        const QStringList lines = code.split(QLatin1Char('\n'));
+        KSyntaxHighlighting::State state;
+        for (int i = 0; i < lines.size(); ++i) {
+            m_currentLine = lines.at(i);
+            m_lastOffset = 0;
+            state = highlightLine(m_currentLine, state);
+            if (m_lastOffset < m_currentLine.size()) {
+                m_out.append(escapeCodeText(m_currentLine.mid(m_lastOffset)));
+            }
+            if (i + 1 < lines.size()) {
+                m_out.append(QLatin1Char('\n'));
+            }
+        }
+        return m_out;
+    }
+
+protected:
+    void applyFormat(int offset, int length, const KSyntaxHighlighting::Format &format) override
+    {
+        if (length <= 0 || offset < 0 || offset >= m_currentLine.size()) {
+            return;
+        }
+        if (offset > m_lastOffset) {
+            m_out.append(escapeCodeText(m_currentLine.mid(m_lastOffset, offset - m_lastOffset)));
+        }
+        const int clampedLen = qMin(length, m_currentLine.size() - offset);
+        const QString piece = escapeCodeText(m_currentLine.mid(offset, clampedLen));
+        m_lastOffset = offset + clampedLen;
+
+        if (!format.isValid() || format.isDefaultTextStyle(m_theme)) {
+            m_out.append(piece);
+            return;
+        }
+
+        QString style;
+        if (format.hasTextColor(m_theme)) {
+            const QColor c = format.textColor(m_theme);
+            if (c.isValid()) {
+                style.append(QStringLiteral("color:%1;").arg(cssHex(c)));
+            }
+        }
+        if (format.hasBackgroundColor(m_theme)) {
+            const QColor bg = format.backgroundColor(m_theme);
+            if (bg.isValid()) {
+                style.append(QStringLiteral("background-color:%1;").arg(cssHex(bg)));
+            }
+        }
+        if (format.isBold(m_theme)) {
+            style.append(QStringLiteral("font-weight:bold;"));
+        }
+        if (format.isItalic(m_theme)) {
+            style.append(QStringLiteral("font-style:italic;"));
+        }
+        if (format.isUnderline(m_theme) && format.isStrikeThrough(m_theme)) {
+            style.append(QStringLiteral("text-decoration:underline line-through;"));
+        } else if (format.isUnderline(m_theme)) {
+            style.append(QStringLiteral("text-decoration:underline;"));
+        } else if (format.isStrikeThrough(m_theme)) {
+            style.append(QStringLiteral("text-decoration:line-through;"));
+        }
+
+        if (style.isEmpty()) {
+            m_out.append(piece);
+        } else {
+            m_out.append(QStringLiteral("<span style=\"%1\">%2</span>").arg(style, piece));
+        }
+    }
+
+private:
+    static QString escapeCodeText(QString s)
+    {
+        s.replace(QLatin1Char('\t'), QStringLiteral("    "));
+        return s.toHtmlEscaped();
+    }
+
+    KSyntaxHighlighting::Theme m_theme;
+    QString m_currentLine;
+    QString m_out;
+    int m_lastOffset = 0;
+};
+
+QString formatInlineMarkdown(const QString &text, const EditorPalette &pal)
+{
+    if (text.isEmpty()) {
+        return QString();
+    }
+
+    // 1. Protect inline code spans (`...` or ``...``) before escaping / styling
+    QStringList codePlaceholders;
+    QString working;
+    working.reserve(text.size() + 32);
+
+    const QString monoCss = monoFontFamilyCss(pal.monoFont);
+    const QString inlineCodeStyle = QStringLiteral(
+                                        "background-color:%1; color:%2; font-family:%3; font-size:12px;")
+                                        .arg(cssHex(pal.inlineCodeBg), cssHex(pal.inlineCodeFg), monoCss);
+
+    int pos = 0;
+    const int len = text.size();
+    while (pos < len) {
+        if (text.at(pos) == QLatin1Char('`')) {
+            int ticks = 0;
+            while (pos + ticks < len && text.at(pos + ticks) == QLatin1Char('`')) {
+                ++ticks;
+            }
+            const QString delim(ticks, QLatin1Char('`'));
+            const int end = text.indexOf(delim, pos + ticks);
+            if (end != -1) {
+                QString codeSpan = text.mid(pos + ticks, end - (pos + ticks));
+                if (ticks > 1 && codeSpan.startsWith(QLatin1Char(' ')) && codeSpan.endsWith(QLatin1Char(' '))
+                    && codeSpan.size() >= 2) {
+                    codeSpan = codeSpan.mid(1, codeSpan.size() - 2);
+                }
+                const int idx = codePlaceholders.size();
+                codePlaceholders.append(
+                    QStringLiteral("<code style=\"%1\">&nbsp;%2&nbsp;</code>")
+                        .arg(inlineCodeStyle, codeSpan.toHtmlEscaped()));
+                working.append(QStringLiteral("\x01CODE%1\x02").arg(idx));
+                pos = end + ticks;
+                continue;
+            }
+        }
+        working.append(text.at(pos));
+        ++pos;
+    }
+
+    // 2. HTML-escape non-code text
+    QString out = working.toHtmlEscaped();
+
+    // 3. Markdown links [label](https://...)
+    static const QRegularExpression linkRe(QStringLiteral("\\[([^\\]\\n]+)\\]\\((https?://[^\\s\\)]+)\\)"));
+    {
+        QString rebuilt;
+        rebuilt.reserve(out.size() + 32);
+        int last = 0;
+        auto it = linkRe.globalMatch(out);
+        while (it.hasNext()) {
+            const auto m = it.next();
+            rebuilt.append(out.mid(last, m.capturedStart() - last));
+            rebuilt.append(QStringLiteral("<a href=\"%1\" style=\"color:%2; text-decoration:underline;\">%3</a>")
+                               .arg(m.captured(2), cssHex(pal.accentText), m.captured(1)));
+            last = m.capturedEnd();
+        }
+        rebuilt.append(out.mid(last));
+        out = rebuilt;
+    }
+
+    // 4. Bold + italic, bold, strikethrough, italic
+    static const QRegularExpression boldItalicRe(QStringLiteral("\\*\\*\\*([^\\*\\n]+?)\\*\\*\\*"));
+    static const QRegularExpression boldRe(QStringLiteral("\\*\\*([^\\*\\n]+?)\\*\\*"));
+    static const QRegularExpression strikeRe(QStringLiteral("~~([^~\\n]+?)~~"));
+    static const QRegularExpression italicRe(QStringLiteral("(?<!\\*)\\*(?!\\s)([^\\*\\n]+?)(?<!\\s)\\*(?!\\*)"));
+
+    out.replace(boldItalicRe, QStringLiteral("<b><i>\\1</i></b>"));
+    out.replace(boldRe, QStringLiteral("<b>\\1</b>"));
+    out.replace(strikeRe, QStringLiteral("<s>\\1</s>"));
+    out.replace(italicRe, QStringLiteral("<i>\\1</i>"));
+
+    // 5. Restore protected inline code chips
+    for (int i = 0; i < codePlaceholders.size(); ++i) {
+        out.replace(QStringLiteral("\x01CODE%1\x02").arg(i), codePlaceholders.at(i));
+    }
+    return out;
+}
+
+bool isTableSeparatorLine(const QString &line)
+{
+    QString trimmed = line.trimmed();
+    if (!trimmed.contains(QLatin1Char('-')) || !trimmed.contains(QLatin1Char('|'))) {
+        return false;
+    }
+    if (trimmed.startsWith(QLatin1Char('|'))) {
+        trimmed = trimmed.mid(1);
+    }
+    if (trimmed.endsWith(QLatin1Char('|'))) {
+        trimmed.chop(1);
+    }
+    const QStringList cells = trimmed.split(QLatin1Char('|'));
+    if (cells.isEmpty()) {
+        return false;
+    }
+    static const QRegularExpression sepCellRe(QStringLiteral("^\\s*:?-{2,}:?\\s*$"));
+    for (const QString &c : cells) {
+        if (!sepCellRe.match(c).hasMatch()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+QStringList splitTableRow(const QString &line)
+{
+    QString trimmed = line.trimmed();
+    if (trimmed.startsWith(QLatin1Char('|'))) {
+        trimmed = trimmed.mid(1);
+    }
+    if (trimmed.endsWith(QLatin1Char('|'))) {
+        trimmed.chop(1);
+    }
+    QStringList parts = trimmed.split(QLatin1Char('|'));
+    for (QString &p : parts) {
+        p = p.trimmed();
+    }
+    return parts;
+}
+
+QString renderCodeBlockCard(const QString &code,
+                            const QString &langHint,
+                            int blockIndex,
+                            bool isStreamingUnclosed,
+                            bool isCopied,
+                            const EditorPalette &pal,
+                            const QString &fallbackCodeLanguage)
+{
+    const QString cleanedLang = normalizeLanguageName(langHint);
+    const QString displayLang = cleanedLang.isEmpty() ? QStringLiteral("código") : cleanedLang.toLower();
+    const int lineCount = code.isEmpty() ? 0 : (code.count(QLatin1Char('\n')) + 1);
+    const QString lineBadge = (lineCount == 1)
+        ? QStringLiteral("1 línea")
+        : QStringLiteral("%1 líneas").arg(lineCount);
+
+    const QString highlighted = highlightCodeToHtml(code, cleanedLang, pal, fallbackCodeLanguage);
+    const QString monoCss = monoFontFamilyCss(pal.monoFont);
+    const int codePt = qBound(9, pal.monoFont.pointSize() > 0 ? pal.monoFont.pointSize() - 1 : 10, 13);
+
+    QString actionsHtml;
+    if (isStreamingUnclosed) {
+        actionsHtml = QStringLiteral("<span style=\"color:%1; font-style:italic;\">escribiendo…</span>")
+                          .arg(cssHex(pal.mutedFg));
+    } else {
+        const QString copyText = isCopied ? QStringLiteral("✓ Copiado") : QStringLiteral("Copiar");
+        const QString copyColor = isCopied ? cssHex(pal.successFg) : cssHex(pal.mutedFg);
+        actionsHtml = QStringLiteral(
+                          "<a href=\"copilot://apply/%1\" style=\"color:%2; text-decoration:none; font-weight:600;\">✓ Aplicar</a>"
+                          "&nbsp;&nbsp;<span style=\"color:%5;\">·</span>&nbsp;&nbsp;"
+                          "<a href=\"copilot://replace/%1\" style=\"color:%3; text-decoration:none;\">Reemplazar</a>"
+                          "&nbsp;&nbsp;<span style=\"color:%5;\">·</span>&nbsp;&nbsp;"
+                          "<a href=\"copilot://insert/%1\" style=\"color:%3; text-decoration:none;\">Insertar</a>"
+                          "&nbsp;&nbsp;<span style=\"color:%5;\">·</span>&nbsp;&nbsp;"
+                          "<a href=\"copilot://copy/%1\" style=\"color:%4; text-decoration:none; font-weight:%6;\">%7</a>")
+                          .arg(blockIndex)
+                          .arg(cssHex(pal.accentText),
+                               cssHex(pal.mutedFg),
+                               copyColor,
+                               cssHex(pal.strongBorder),
+                               isCopied ? QStringLiteral("600") : QStringLiteral("400"),
+                               copyText);
+    }
+
+    return QStringLiteral(
+               "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
+               "style=\"margin-top:7px; margin-bottom:8px; border:1px solid %1; background-color:%2;\">"
+               "<tr>"
+               "<td style=\"background-color:%3; border-bottom:1px solid %1; padding:5px 9px; font-size:11px;\">"
+               "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\"><tr>"
+               "<td align=\"left\" style=\"color:%4;\">"
+               "<span style=\"color:%5;\">●</span>&nbsp;"
+               "<b style=\"color:%6; text-transform:uppercase; font-size:10px;\">%7</b>"
+               "&nbsp;&nbsp;<span style=\"color:%4; font-size:10px;\">%8</span>"
+               "</td>"
+               "<td align=\"right\" style=\"font-size:11px;\">%9</td>"
+               "</tr></table>"
+               "</td>"
+               "</tr>"
+               "<tr>"
+               "<td style=\"background-color:%2; padding:8px 10px;\">"
+               "<pre style=\"margin:0; font-family:%10; font-size:%11pt; color:%6; white-space:pre-wrap;\">%12</pre>"
+               "</td>"
+               "</tr>"
+               "</table>")
+        .arg(cssHex(pal.border),
+             cssHex(pal.codeBg),
+             cssHex(pal.codeHeaderBg),
+             cssHex(pal.mutedFg),
+             cssHex(pal.accent),
+             cssHex(pal.editorFg),
+             displayLang.toHtmlEscaped(),
+             lineBadge,
+             actionsHtml,
+             monoCss)
+        .arg(codePt)
+        .arg(highlighted);
+}
+
+} // namespace
+
+QColor blendColors(const QColor &base, const QColor &overlay, qreal ratio)
+{
+    const qreal t = qBound<qreal>(0.0, ratio, 1.0);
+    return QColor::fromRgbF(base.redF() * (1.0 - t) + overlay.redF() * t,
+                            base.greenF() * (1.0 - t) + overlay.greenF() * t,
+                            base.blueF() * (1.0 - t) + overlay.blueF() * t);
+}
+
+EditorPalette EditorPalette::fromEditor(const QPalette &fallbackPalette)
+{
+    EditorPalette p;
+    KTextEditor::Editor *editor = KTextEditor::Editor::instance();
+    if (editor) {
+        p.theme = editor->theme();
+        p.monoFont = editor->font();
+    }
+    if (p.monoFont.family().isEmpty()) {
+        p.monoFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    }
+
+    const bool hasTheme = p.theme.isValid();
+    p.themeName = hasTheme ? p.theme.name() : QStringLiteral("System");
+
+    const QColor fbBg = fallbackPalette.color(QPalette::Base);
+    const QColor fbFg = fallbackPalette.color(QPalette::Text);
+    const QColor fbAccent = fallbackPalette.color(QPalette::Highlight);
+
+    p.editorBg = hasTheme ? validOr(QColor(p.theme.editorColor(KSyntaxHighlighting::Theme::BackgroundColor)), fbBg) : fbBg;
+    p.editorFg = hasTheme ? validOr(QColor(p.theme.textColor(KSyntaxHighlighting::Theme::Normal)), fbFg) : fbFg;
+    p.isDark = p.editorBg.lightness() < 128;
+
+    const QColor iconBorder = hasTheme
+        ? validOr(QColor(p.theme.editorColor(KSyntaxHighlighting::Theme::IconBorder)), p.editorBg)
+        : p.editorBg;
+    const QColor currentLine = hasTheme
+        ? validOr(QColor(p.theme.editorColor(KSyntaxHighlighting::Theme::CurrentLine)),
+                  p.isDark ? p.editorBg.lighter(118) : p.editorBg.darker(104))
+        : (p.isDark ? p.editorBg.lighter(118) : p.editorBg.darker(104));
+
+    // Ensure noticeable but tasteful surface layering even if theme uses identical bg/iconBorder
+    const QColor contrastLift = p.isDark ? QColor(Qt::white) : QColor(Qt::black);
+    p.panelBg = (iconBorder != p.editorBg)
+        ? blendColors(p.editorBg, iconBorder, 0.55)
+        : blendColors(p.editorBg, contrastLift, p.isDark ? 0.03 : 0.025);
+
+    p.cardBg = (currentLine != p.editorBg)
+        ? blendColors(p.editorBg, currentLine, 0.65)
+        : blendColors(p.editorBg, contrastLift, p.isDark ? 0.045 : 0.03);
+
+    p.inputBg = p.isDark
+        ? blendColors(p.editorBg, QColor(Qt::black), 0.16)
+        : blendColors(p.editorBg, QColor(Qt::white), 0.50);
+
+    p.codeBg = p.editorBg;
+    p.codeHeaderBg = (currentLine != p.editorBg)
+        ? blendColors(p.editorBg, currentLine, 0.92)
+        : blendColors(p.editorBg, contrastLift, p.isDark ? 0.075 : 0.055);
+    if (contrastRatio(p.codeHeaderBg, p.codeBg) < 1.07) {
+        p.codeHeaderBg = blendColors(p.codeBg, contrastLift, p.isDark ? 0.07 : 0.05);
+    }
+
+    p.border = blendColors(p.editorBg, p.editorFg, p.isDark ? 0.14 : 0.16);
+    p.strongBorder = blendColors(p.editorBg, p.editorFg, p.isDark ? 0.25 : 0.26);
+
+    QColor rawAccent = fbAccent;
+    if (hasTheme) {
+        const QColor fnCol = QColor(p.theme.textColor(KSyntaxHighlighting::Theme::Function));
+        const QColor infoCol = QColor(p.theme.textColor(KSyntaxHighlighting::Theme::Information));
+        const QColor kwCol = QColor(p.theme.textColor(KSyntaxHighlighting::Theme::Keyword));
+        if (fnCol.isValid() && fnCol.saturation() >= 45) {
+            rawAccent = fnCol;
+        } else if (infoCol.isValid() && infoCol.saturation() >= 45) {
+            rawAccent = infoCol;
+        } else if (kwCol.isValid() && kwCol.saturation() >= 45) {
+            rawAccent = kwCol;
+        }
+    }
+    p.accent = rawAccent;
+    p.accentHover = p.isDark ? p.accent.lighter(114) : p.accent.darker(112);
+    p.accentSoftBg = blendColors(p.editorBg, p.accent, p.isDark ? 0.14 : 0.11);
+    p.accentBorder = blendColors(p.editorBg, p.accent, p.isDark ? 0.45 : 0.42);
+    p.accentText = ensureContrast(p.accent, p.cardBg, 4.2, p.isDark);
+    p.buttonFg = (relativeLuminance(p.accent) > 0.42) ? QColor(QStringLiteral("#0b0f17")) : QColor(Qt::white);
+
+    p.userBg = blendColors(p.editorBg, p.accent, p.isDark ? 0.12 : 0.09);
+    p.userBorder = blendColors(p.editorBg, p.accent, p.isDark ? 0.34 : 0.30);
+
+    const QColor rawH1 = hasTheme ? validOr(QColor(p.theme.textColor(KSyntaxHighlighting::Theme::Function)), p.accent) : p.accent;
+    const QColor rawH2 = hasTheme ? validOr(QColor(p.theme.textColor(KSyntaxHighlighting::Theme::Keyword)), p.accent) : p.accent;
+    const QColor rawH3 = hasTheme ? validOr(QColor(p.theme.textColor(KSyntaxHighlighting::Theme::BuiltIn)), p.editorFg) : p.editorFg;
+    p.heading1 = ensureContrast(rawH1, p.cardBg, 4.2, p.isDark);
+    p.heading2 = ensureContrast(rawH2, p.cardBg, 4.2, p.isDark);
+    p.heading3 = ensureContrast(rawH3, p.cardBg, 4.2, p.isDark);
+
+    p.inlineCodeBg = blendColors(p.cardBg, p.codeHeaderBg, 0.85);
+    if (contrastRatio(p.inlineCodeBg, p.cardBg) < 1.06) {
+        p.inlineCodeBg = blendColors(p.cardBg, contrastLift, p.isDark ? 0.09 : 0.06);
+    }
+    const QColor rawInlineFg = hasTheme
+        ? validOr(QColor(p.theme.textColor(KSyntaxHighlighting::Theme::Function)), p.accentText)
+        : p.accentText;
+    p.inlineCodeFg = ensureContrast(rawInlineFg, p.inlineCodeBg, 4.2, p.isDark);
+
+    const QColor rawComment = hasTheme
+        ? validOr(QColor(p.theme.textColor(KSyntaxHighlighting::Theme::Comment)),
+                  blendColors(p.editorFg, p.editorBg, 0.42))
+        : blendColors(p.editorFg, p.editorBg, 0.42);
+    p.mutedFg = ensureContrast(rawComment, p.cardBg, 3.0, p.isDark);
+
+    p.blockquoteBg = blendColors(p.cardBg, p.accent, p.isDark ? 0.07 : 0.05);
+    p.tableHeaderBg = p.codeHeaderBg;
+    p.tableStripeBg = blendColors(p.cardBg, p.codeHeaderBg, 0.35);
+
+    const QColor rawOk = hasTheme
+        ? validOr(QColor(p.theme.textColor(KSyntaxHighlighting::Theme::String)),
+                  QColor(p.isDark ? QStringLiteral("#4ade80") : QStringLiteral("#15803d")))
+        : QColor(p.isDark ? QStringLiteral("#4ade80") : QStringLiteral("#15803d"));
+    p.successFg = ensureContrast(rawOk, p.editorBg, 4.2, p.isDark);
+    p.successBg = blendColors(p.editorBg, p.successFg, p.isDark ? 0.16 : 0.13);
+
+    const QColor rawErr = hasTheme
+        ? validOr(QColor(p.theme.textColor(KSyntaxHighlighting::Theme::Error)),
+                  QColor(p.isDark ? QStringLiteral("#fb7185") : QStringLiteral("#be123c")))
+        : QColor(p.isDark ? QStringLiteral("#fb7185") : QStringLiteral("#be123c"));
+    p.errorFg = ensureContrast(rawErr, p.editorBg, 4.2, p.isDark);
+    p.errorBg = blendColors(p.editorBg, p.errorFg, p.isDark ? 0.15 : 0.11);
+    p.errorBorder = blendColors(p.editorBg, p.errorFg, p.isDark ? 0.44 : 0.38);
+
+    p.scrollbarHandle = blendColors(p.editorBg, p.editorFg, p.isDark ? 0.22 : 0.24);
+    p.scrollbarHover = blendColors(p.editorBg, p.accent, p.isDark ? 0.55 : 0.50);
+
+    return p;
+}
+
+QString highlightCodeToHtml(const QString &code,
+                            const QString &languageHint,
+                            const EditorPalette &pal,
+                            const QString &fallbackMode)
+{
+    if (code.isEmpty()) {
+        return QString();
+    }
+    KTextEditor::Editor *editor = KTextEditor::Editor::instance();
+    if (editor && pal.theme.isValid()) {
+        const auto &repo = editor->repository();
+        const auto def = resolveDefinition(repo, languageHint, fallbackMode);
+        if (def.isValid()) {
+            HtmlSyntaxHighlighter hl;
+            return hl.highlight(code, def, pal.theme);
+        }
+    }
+    QString plain = code;
+    plain.replace(QLatin1Char('\t'), QStringLiteral("    "));
+    return plain.toHtmlEscaped();
+}
+
+QString renderMarkdownToHtml(const QString &markdown,
+                             const EditorPalette &pal,
+                             QStringList &extractedCodeBlocks,
+                             int copiedBlockIndex,
+                             const QString &fallbackCodeLanguage)
+{
+    QString normalized = markdown;
+    normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    normalized.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+
+    const QStringList lines = normalized.split(QLatin1Char('\n'));
+    const int n = lines.size();
+
+    static const QRegularExpression fenceOpenRe(QStringLiteral("^\\s{0,3}(`{3,}|~{3,})\\s*([^`]*)$"));
+    static const QRegularExpression headingRe(QStringLiteral("^\\s{0,3}(#{1,6})\\s+(.+?)\\s*#*$"));
+    static const QRegularExpression hrRe(QStringLiteral("^\\s{0,3}([-*_])(?:\\s*\\1){2,}\\s*$"));
+    static const QRegularExpression ulRe(QStringLiteral("^(\\s*)[-*+•]\\s+(.*)$"));
+    static const QRegularExpression olRe(QStringLiteral("^(\\s*)\\d+[.)]\\s+(.*)$"));
+    static const QRegularExpression quoteRe(QStringLiteral("^\\s{0,3}>\\s?(.*)$"));
+
+    QString out;
+    out.reserve(markdown.size() * 2 + 256);
+
+    int i = 0;
+    while (i < n) {
+        const QString &line = lines.at(i);
+
+        // Skip empty lines
+        if (line.trimmed().isEmpty()) {
+            ++i;
+            continue;
+        }
+
+        // 1. Fenced code block (closed or still streaming!)
+        if (const auto fm = fenceOpenRe.match(line); fm.hasMatch()) {
+            const QString fenceChars = fm.captured(1);
+            const QChar fenceChar = fenceChars.at(0);
+            const int fenceLen = fenceChars.size();
+            const QString langHint = fm.captured(2).trimmed();
+
+            QStringList codeLines;
+            bool closed = false;
+            ++i;
+            while (i < n) {
+                const QString trimmed = lines.at(i).trimmed();
+                if (trimmed.size() >= fenceLen
+                    && std::all_of(trimmed.cbegin(), trimmed.cend(), [fenceChar](QChar ch) { return ch == fenceChar; })) {
+                    closed = true;
+                    ++i;
+                    break;
+                }
+                codeLines.append(lines.at(i));
+                ++i;
+            }
+
+            const QString code = codeLines.join(QLatin1Char('\n'));
+            int blockIdx = -1;
+            if (closed) {
+                blockIdx = extractedCodeBlocks.size();
+                extractedCodeBlocks.append(code);
+            }
+            out.append(renderCodeBlockCard(code,
+                                           langHint,
+                                           blockIdx,
+                                           !closed,
+                                           closed && blockIdx == copiedBlockIndex,
+                                           pal,
+                                           fallbackCodeLanguage));
+            continue;
+        }
+
+        // 2. Headings (# .. ######)
+        if (const auto hm = headingRe.match(line); hm.hasMatch()) {
+            const int level = hm.captured(1).size();
+            const QString text = formatInlineMarkdown(hm.captured(2), pal);
+            QString col = cssHex(pal.editorFg);
+            QString size = QStringLiteral("13px");
+            QString extra;
+            if (level == 1) {
+                col = cssHex(pal.heading1);
+                size = QStringLiteral("16px");
+                extra = QStringLiteral("border-bottom:1px solid %1; padding-bottom:3px;").arg(cssHex(pal.border));
+            } else if (level == 2) {
+                col = cssHex(pal.heading2);
+                size = QStringLiteral("14.5px");
+                extra = QStringLiteral("border-bottom:1px solid %1; padding-bottom:2px;").arg(cssHex(pal.border));
+            } else if (level == 3) {
+                col = cssHex(pal.heading3);
+                size = QStringLiteral("13.5px");
+            }
+            out.append(QStringLiteral(
+                           "<p style=\"margin-top:9px; margin-bottom:4px; font-size:%1; font-weight:700; color:%2; %3\">%4</p>")
+                           .arg(size, col, extra, text));
+            ++i;
+            continue;
+        }
+
+        // 3. Horizontal rule
+        if (hrRe.match(line).hasMatch()) {
+            out.append(QStringLiteral(
+                           "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin:8px 0;\">"
+                           "<tr><td style=\"border-top:1px solid %1; font-size:1px;\">&nbsp;</td></tr></table>")
+                           .arg(cssHex(pal.border)));
+            ++i;
+            continue;
+        }
+
+        // 4. Markdown Table (header row + separator row)
+        if (i + 1 < n && line.contains(QLatin1Char('|')) && isTableSeparatorLine(lines.at(i + 1))) {
+            const QStringList headers = splitTableRow(line);
+            const QStringList sepCells = splitTableRow(lines.at(i + 1));
+            QStringList aligns;
+            for (const QString &sc : sepCells) {
+                const bool left = sc.startsWith(QLatin1Char(':'));
+                const bool right = sc.endsWith(QLatin1Char(':'));
+                if (left && right) {
+                    aligns.append(QStringLiteral("center"));
+                } else if (right) {
+                    aligns.append(QStringLiteral("right"));
+                } else {
+                    aligns.append(QStringLiteral("left"));
+                }
+            }
+            i += 2;
+
+            out.append(QStringLiteral(
+                           "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"5\" "
+                           "style=\"margin:7px 0; border-collapse:collapse; border:1px solid %1; font-size:12px;\">"
+                           "<tr style=\"background-color:%2;\">")
+                           .arg(cssHex(pal.border), cssHex(pal.tableHeaderBg)));
+
+            for (int c = 0; c < headers.size(); ++c) {
+                const QString align = (c < aligns.size()) ? aligns.at(c) : QStringLiteral("left");
+                out.append(QStringLiteral(
+                               "<th align=\"%1\" style=\"border:1px solid %2; color:%3; font-weight:700; padding:5px 7px;\">%4</th>")
+                               .arg(align, cssHex(pal.border), cssHex(pal.editorFg), formatInlineMarkdown(headers.at(c), pal)));
+            }
+            out.append(QStringLiteral("</tr>"));
+
+            int rowIdx = 0;
+            while (i < n && lines.at(i).contains(QLatin1Char('|')) && !lines.at(i).trimmed().isEmpty()) {
+                const QStringList cells = splitTableRow(lines.at(i));
+                const QString rowBg = (rowIdx % 2 == 1) ? cssHex(pal.tableStripeBg) : cssHex(pal.cardBg);
+                out.append(QStringLiteral("<tr style=\"background-color:%1;\">").arg(rowBg));
+                const int colCount = qMax(headers.size(), cells.size());
+                for (int c = 0; c < colCount; ++c) {
+                    const QString align = (c < aligns.size()) ? aligns.at(c) : QStringLiteral("left");
+                    const QString val = (c < cells.size()) ? formatInlineMarkdown(cells.at(c), pal) : QString();
+                    out.append(QStringLiteral(
+                                   "<td align=\"%1\" style=\"border:1px solid %2; color:%3; padding:4px 7px;\">%4</td>")
+                                   .arg(align, cssHex(pal.border), cssHex(pal.editorFg), val));
+                }
+                out.append(QStringLiteral("</tr>"));
+                ++rowIdx;
+                ++i;
+            }
+            out.append(QStringLiteral("</table>"));
+            continue;
+        }
+
+        // 5. Blockquote (> ...)
+        if (quoteRe.match(line).hasMatch()) {
+            QStringList qLines;
+            while (i < n) {
+                const auto qm = quoteRe.match(lines.at(i));
+                if (!qm.hasMatch()) {
+                    break;
+                }
+                qLines.append(formatInlineMarkdown(qm.captured(1), pal));
+                ++i;
+            }
+            out.append(QStringLiteral(
+                           "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin:6px 0;\">"
+                           "<tr>"
+                           "<td width=\"3\" style=\"background-color:%1;\"></td>"
+                           "<td style=\"background-color:%2; padding:5px 9px; color:%3; font-style:italic;\">%4</td>"
+                           "</tr></table>")
+                           .arg(cssHex(pal.accent),
+                                cssHex(pal.blockquoteBg),
+                                cssHex(pal.mutedFg),
+                                qLines.join(QStringLiteral("<br/>"))));
+            continue;
+        }
+
+        // 6. Unordered list
+        if (ulRe.match(line).hasMatch()) {
+            out.append(QStringLiteral("<ul style=\"margin-top:4px; margin-bottom:6px; margin-left:-16px;\">"));
+            while (i < n) {
+                const auto um = ulRe.match(lines.at(i));
+                if (!um.hasMatch()) {
+                    break;
+                }
+                const int indentSpaces = um.captured(1).size();
+                QString itemText = formatInlineMarkdown(um.captured(2), pal);
+                ++i;
+                // Continuation lines indented under the list item
+                while (i < n && !lines.at(i).trimmed().isEmpty()
+                       && !ulRe.match(lines.at(i)).hasMatch()
+                       && !olRe.match(lines.at(i)).hasMatch()
+                       && !fenceOpenRe.match(lines.at(i)).hasMatch()
+                       && !headingRe.match(lines.at(i)).hasMatch()
+                       && lines.at(i).startsWith(QStringLiteral("  "))) {
+                    itemText.append(QStringLiteral("<br/>") + formatInlineMarkdown(lines.at(i).trimmed(), pal));
+                    ++i;
+                }
+                const int extraPad = qMin(indentSpaces / 2, 3) * 14;
+                out.append(QStringLiteral("<li style=\"margin-top:2px; margin-bottom:2px; margin-left:%1px;\">%2</li>")
+                               .arg(extraPad)
+                               .arg(itemText));
+            }
+            out.append(QStringLiteral("</ul>"));
+            continue;
+        }
+
+        // 7. Ordered list
+        if (olRe.match(line).hasMatch()) {
+            out.append(QStringLiteral("<ol style=\"margin-top:4px; margin-bottom:6px; margin-left:-14px;\">"));
+            while (i < n) {
+                const auto om = olRe.match(lines.at(i));
+                if (!om.hasMatch()) {
+                    break;
+                }
+                QString itemText = formatInlineMarkdown(om.captured(2), pal);
+                ++i;
+                while (i < n && !lines.at(i).trimmed().isEmpty()
+                       && !ulRe.match(lines.at(i)).hasMatch()
+                       && !olRe.match(lines.at(i)).hasMatch()
+                       && !fenceOpenRe.match(lines.at(i)).hasMatch()
+                       && !headingRe.match(lines.at(i)).hasMatch()
+                       && lines.at(i).startsWith(QStringLiteral("  "))) {
+                    itemText.append(QStringLiteral("<br/>") + formatInlineMarkdown(lines.at(i).trimmed(), pal));
+                    ++i;
+                }
+                out.append(QStringLiteral("<li style=\"margin-top:2px; margin-bottom:2px;\">%1</li>").arg(itemText));
+            }
+            out.append(QStringLiteral("</ol>"));
+            continue;
+        }
+
+        // 8. Normal paragraph
+        QStringList pLines;
+        while (i < n) {
+            const QString &cur = lines.at(i);
+            if (cur.trimmed().isEmpty()
+                || fenceOpenRe.match(cur).hasMatch()
+                || headingRe.match(cur).hasMatch()
+                || hrRe.match(cur).hasMatch()
+                || quoteRe.match(cur).hasMatch()
+                || ulRe.match(cur).hasMatch()
+                || olRe.match(cur).hasMatch()
+                || (i + 1 < n && cur.contains(QLatin1Char('|')) && isTableSeparatorLine(lines.at(i + 1)))) {
+                break;
+            }
+            pLines.append(formatInlineMarkdown(cur, pal));
+            ++i;
+        }
+        if (!pLines.isEmpty()) {
+            out.append(QStringLiteral("<p style=\"margin-top:4px; margin-bottom:6px; line-height:1.45;\">%1</p>")
+                           .arg(pLines.join(QStringLiteral("<br/>"))));
+        }
+    }
+
+    return out;
+}
+
+} // namespace KateCopilotUI

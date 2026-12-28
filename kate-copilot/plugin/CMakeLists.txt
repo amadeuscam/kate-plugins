@@ -5,6 +5,7 @@ kcoreaddons_add_plugin(katecopilotplugin
         copilotclient.cpp
         ghosttextprovider.cpp
         inlineeditwidget.cpp
+        chatrenderer.cpp
         chatwidget.cpp
         configpage.cpp
         copilotplugin.cpp
@@ -21,6 +22,7 @@ target_link_libraries(katecopilotplugin PRIVATE
     Qt6::Widgets
     Qt6::Network
     KF6::CoreAddons
+    KF6::SyntaxHighlighting
     KF6::TextEditor
     KF6::XmlGui
 )

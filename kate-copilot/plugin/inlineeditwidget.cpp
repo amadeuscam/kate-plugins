@@ -1,5 +1,6 @@
 #include "inlineeditwidget.h"
 
+#include "chatrenderer.h"
 #include "copilotclient.h"
 
 #include <KTextEditor/Attribute>
@@ -194,16 +195,15 @@ void InlineEditWidget::clearMovingRange()
 
 void InlineEditWidget::applyThemeStyle()
 {
-    const QPalette pal = m_view ? m_view->palette() : palette();
-    const QColor baseBg = pal.color(QPalette::Window);
-    const bool isDark = baseBg.lightness() < 128;
-    const QString panelBg = isDark ? QStringLiteral("#111621") : QStringLiteral("#fafbfe");
-    const QString inputBg = isDark ? QStringLiteral("#0b0f17") : QStringLiteral("#ffffff");
-    const QString borderCol = isDark ? QStringLiteral("#38bdf8") : QStringLiteral("#0284c7");
-    const QString subtleBorder = isDark ? QStringLiteral("#243146") : QStringLiteral("#cbd5e1");
-    const QString textCol = isDark ? QStringLiteral("#e6edf7") : QStringLiteral("#1e293b");
-    const QString accentBg = isDark ? QStringLiteral("#0284c7") : QStringLiteral("#0284c7");
-    const QString accentHover = isDark ? QStringLiteral("#0ea5e9") : QStringLiteral("#0369a1");
+    const auto ep = KateCopilotUI::EditorPalette::fromEditor(m_view ? m_view->palette() : palette());
+    const QString panelBg = ep.panelBg.name();
+    const QString inputBg = ep.inputBg.name();
+    const QString borderCol = ep.accent.name();
+    const QString subtleBorder = ep.border.name();
+    const QString textCol = ep.editorFg.name();
+    const QString accentBg = ep.accent.name();
+    const QString accentHover = ep.accentHover.name();
+    const QString buttonFg = ep.buttonFg.name();
 
     setStyleSheet(QStringLiteral(
                       "#kateCopilotInlineEdit {"
@@ -223,7 +223,7 @@ void InlineEditWidget::applyThemeStyle()
                       "  border-color: %3;"
                       "}"
                       "#kateCopilotInlineEdit QTextBrowser {"
-                      "  background-color: %4;"
+                      "  background-color: %6;"
                       "  color: %2;"
                       "  border: 1px solid %5;"
                       "  border-radius: 6px;"
@@ -232,15 +232,15 @@ void InlineEditWidget::applyThemeStyle()
                       "  border-radius: 6px;"
                       "  padding: 4px 10px;"
                       "}")
-                      .arg(panelBg, textCol, borderCol, inputBg, subtleBorder));
+                      .arg(panelBg, textCol, borderCol, inputBg, subtleBorder, ep.editorBg.name()));
 
     if (m_acceptBtn) {
         m_acceptBtn->setStyleSheet(QStringLiteral(
-                                       "QPushButton { background-color: %1; color: #ffffff; border: none; "
+                                       "QPushButton { background-color: %1; color: %2; border: none; "
                                        "border-radius: 6px; padding: 5px 12px; font-weight: 600; }"
-                                       "QPushButton:hover { background-color: %2; }"
+                                       "QPushButton:hover { background-color: %3; }"
                                        "QPushButton:disabled { opacity: 0.45; }")
-                                       .arg(accentBg, accentHover));
+                                       .arg(accentBg, buttonFg, accentHover));
     }
 }
 
@@ -653,17 +653,25 @@ QString InlineEditWidget::renderUnifiedDiffHtml(const QString &originalText,
                                                 int &addedLines,
                                                 int &removedLines)
 {
+    Q_UNUSED(isDark);
     addedLines = 0;
     removedLines = 0;
 
-    const QString addBg = isDark ? QStringLiteral("rgba(52,211,153,0.16)") : QStringLiteral("#dcfce7");
-    const QString addFg = isDark ? QStringLiteral("#4ade80") : QStringLiteral("#15803d");
-    const QString remBg = isDark ? QStringLiteral("rgba(251,113,133,0.16)") : QStringLiteral("#ffe4e6");
-    const QString remFg = isDark ? QStringLiteral("#fb7185") : QStringLiteral("#be123c");
+    const auto ep = KateCopilotUI::EditorPalette::fromEditor(QApplication::palette());
+    const QString addBg = ep.successBg.name();
+    const QString addFg = ep.successFg.name();
+    const QString remBg = ep.errorBg.name();
+    const QString remFg = ep.errorFg.name();
+    const QString normFg = ep.editorFg.name();
+    const QString bgHex = ep.editorBg.name();
+    const QString monoFam = ep.monoFont.family().isEmpty() ? QStringLiteral("monospace") : ep.monoFont.family();
+    const int diffPt = qBound(9, ep.monoFont.pointSize() > 0 ? ep.monoFont.pointSize() - 1 : 10, 13);
 
     QString html = QStringLiteral(
-        "<html><body style=\"margin:0; font-family:monospace; font-size:12px;\">"
-        "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"1\" style=\"border-collapse:collapse;\">");
+                       "<html><body style=\"margin:0; background-color:%1; color:%2; font-family:'%3',monospace; font-size:%4pt;\">"
+                       "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"1\" style=\"border-collapse:collapse;\">")
+                       .arg(bgHex, normFg, monoFam)
+                       .arg(diffPt);
 
     auto appendRow = [&](const QString &marker, const QString &line, const QString &bgCss, const QString &fgCss) {
         QString escaped = line.toHtmlEscaped();

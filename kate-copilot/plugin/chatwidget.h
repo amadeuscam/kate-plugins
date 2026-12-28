@@ -102,13 +102,16 @@ private:
         QString role; // "user" | "assistant" | "error"
         QString content;
         QString contextBadge;
+        QString modelLabel;
     };
 
     SelectionSnapshot captureLiveSelection() const;
     SelectionSnapshot effectiveSelection() const;
     QJsonObject buildEditorContext(QString *contextBadgeOut = nullptr, SelectionSnapshot *usedSelectionOut = nullptr) const;
-    void renderConversation();
-    QString renderMarkdownToHtml(const QString &markdown, QStringList &extractedCodeBlocks) const;
+    void renderConversation(bool forceScrollBottom = false);
+    void scheduleStreamingRender();
+    void onEditorThemeChanged();
+    QString activeEditorLanguage() const;
     void applyCodeBlockWithDiffApproval(int index);
     void insertCodeBlock(int index, bool replaceSelection);
     void copyCodeBlock(int index);
@@ -140,8 +143,14 @@ private:
     SelectionSnapshot m_pinnedSelection;
     SelectionSnapshot m_lastSentSelection;
     QTimer m_selectionRefreshTimer;
+    QTimer m_renderTimer;
+    QTimer m_copyFeedbackTimer;
+    int m_copiedBlockIndex = -1;
     int m_lastBannerState = -1;
     bool m_lastBannerDark = false;
+    bool m_applyingTheme = false;
+    bool m_themeUpdateQueued = false;
+    QString m_lastEditorThemeName;
     QColor m_lastWindowBg;
 
     QTextBrowser *m_transcript = nullptr;

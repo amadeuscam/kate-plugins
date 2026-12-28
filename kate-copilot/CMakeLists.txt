@@ -14,7 +14,7 @@ include(KDECMakeSettings)
 include(KDECompilerSettings NO_POLICY_SCOPE)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network)
-find_package(KF6 REQUIRED COMPONENTS CoreAddons TextEditor XmlGui)
+find_package(KF6 REQUIRED COMPONENTS CoreAddons SyntaxHighlighting TextEditor XmlGui)
 
 add_subdirectory(plugin)
 
