@@ -70,6 +70,7 @@ CopilotConfig CopilotConfig::fromJson(const QJsonObject &obj)
         cfg.chatModel = chat.value(QStringLiteral("model")).toString(cfg.chatModel);
         cfg.chatMaxTokens = chat.value(QStringLiteral("max_tokens")).toInt(cfg.chatMaxTokens);
         cfg.chatTemperature = chat.value(QStringLiteral("temperature")).toDouble(cfg.chatTemperature);
+        cfg.chatReasoningEffort = chat.value(QStringLiteral("reasoning_effort")).toString(cfg.chatReasoningEffort);
         cfg.systemPrompt = chat.value(QStringLiteral("system_prompt")).toString(cfg.systemPrompt);
     }
 
@@ -112,6 +113,7 @@ QJsonObject CopilotConfig::toJson() const
     chat.insert(QStringLiteral("model"), chatModel);
     chat.insert(QStringLiteral("max_tokens"), chatMaxTokens);
     chat.insert(QStringLiteral("temperature"), chatTemperature);
+    chat.insert(QStringLiteral("reasoning_effort"), chatReasoningEffort);
     chat.insert(QStringLiteral("system_prompt"), systemPrompt);
 
     QJsonObject provs;

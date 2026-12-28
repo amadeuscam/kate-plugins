@@ -30,6 +30,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "model": "qwen2.5-coder:7b",
         "temperature": 0.3,
         "max_tokens": 0,
+        "reasoning_effort": "",
         "system_prompt": (
             "Eres Kate Copilot, un asistente experto de programación integrado en el editor Kate. "
             "Responde de forma clara y concisa. Cuando sugieras código, usa bloques Markdown con el lenguaje."

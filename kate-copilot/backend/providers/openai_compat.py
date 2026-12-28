@@ -130,6 +130,8 @@ class OpenAICompatProvider(BaseProvider):
         }
         if req.max_tokens > 0:
             payload["max_tokens"] = req.max_tokens
+        if req.reasoning_effort and not (req.context or {}).get("inline_edit_mode"):
+            payload["reasoning_effort"] = req.reasoning_effort
         # When max_tokens <= 0 (auto), omit max_tokens so llama-server / OpenAI-compatible
         # servers automatically use their configured n_ctx / model maximum output limit.
         inline_edit_mode = bool((req.context or {}).get("inline_edit_mode"))

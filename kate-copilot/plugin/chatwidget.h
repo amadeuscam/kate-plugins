@@ -79,6 +79,7 @@ private Q_SLOTS:
     void onActiveViewChanged(KTextEditor::View *view);
     void onQuickProviderChanged(int index);
     void onQuickModelChanged(const QString &model);
+    void onQuickReasoningChanged(int index);
     void onModelsReceived(const QString &provider, const QStringList &models);
     void onChatDelta(const QString &delta);
     void onChatFinished();
@@ -148,6 +149,7 @@ private:
     QString m_lastLoadedModelsProvider;
     bool m_updatingCombo = false;
     QCheckBox *m_chkAgentWrite = nullptr;
+    QComboBox *m_reasoningCombo = nullptr;
 
     QFrame *m_composerFrame = nullptr;
     QWidget *m_contextBar = nullptr;

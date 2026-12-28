@@ -305,6 +305,21 @@ class TestProviders(unittest.TestCase):
             res = "".join(provider.stream_chat(ChatRequest(messages=[ChatMessage("user", "hi")], model="inkling", max_tokens=0)))
         self.assertEqual(res, "ok")
         self.assertNotIn("max_tokens", captured["payload"])  # auto omits max_tokens so server uses full n_ctx
+        self.assertNotIn("reasoning_effort", captured["payload"])  # auto omits reasoning_effort
+
+        with mock.patch("providers.openai_compat.http_stream_lines", side_effect=fake_stream):
+            res2 = "".join(
+                provider.stream_chat(
+                    ChatRequest(
+                        messages=[ChatMessage("user", "hi")],
+                        model="inkling",
+                        max_tokens=0,
+                        reasoning_effort="low",
+                    )
+                )
+            )
+        self.assertEqual(res2, "ok")
+        self.assertEqual(captured["payload"]["reasoning_effort"], "low")
 
     def test_gemini_fim_and_stream(self) -> None:
         provider = GeminiProvider("https://generativelanguage.googleapis.com/v1beta", api_key="gm-test")

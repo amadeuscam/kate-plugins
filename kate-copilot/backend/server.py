@@ -406,6 +406,7 @@ class CopilotRequestHandler(BaseHTTPRequestHandler):
             model=model,
             max_tokens=resolved_max_tokens,
             temperature=float(body.get("temperature", chat_cfg.get("temperature", 0.3))),
+            reasoning_effort=str(body.get("reasoning_effort") if body.get("reasoning_effort") is not None else chat_cfg.get("reasoning_effort", "")),
             context=context,
         )
         stream = bool(body.get("stream", True))

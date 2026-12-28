@@ -62,6 +62,7 @@ class ChatRequest:
     model: str = ""
     max_tokens: int = 0  # 0 = auto (let API / model metadata decide)
     temperature: float = 0.3
+    reasoning_effort: str = ""  # "" = auto, "none", "low", "medium", "high"
     context: dict[str, Any] = field(default_factory=dict)
 
 

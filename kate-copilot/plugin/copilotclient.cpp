@@ -284,6 +284,9 @@ void CopilotClient::startChatStream(const QJsonArray &messages, const QJsonObjec
     payload.insert(QStringLiteral("model"), m_config.chatModel);
     payload.insert(QStringLiteral("max_tokens"), m_config.chatMaxTokens);
     payload.insert(QStringLiteral("temperature"), m_config.chatTemperature);
+    if (!m_config.chatReasoningEffort.isEmpty()) {
+        payload.insert(QStringLiteral("reasoning_effort"), m_config.chatReasoningEffort);
+    }
     payload.insert(QStringLiteral("system_prompt"), m_config.systemPrompt);
     payload.insert(QStringLiteral("stream"), true);
 

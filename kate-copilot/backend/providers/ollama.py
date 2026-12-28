@@ -83,12 +83,14 @@ class OllamaProvider(BaseProvider):
         options: dict[str, Any] = {"temperature": req.temperature}
         if req.max_tokens > 0:
             options["num_predict"] = req.max_tokens
-        payload = {
+        payload: dict[str, Any] = {
             "model": req.model,
             "messages": messages,
             "stream": True,
             "options": options,
         }
+        if req.reasoning_effort and not (req.context or {}).get("inline_edit_mode"):
+            payload["think"] = False if req.reasoning_effort == "none" else req.reasoning_effort
         inline_edit_mode = bool((req.context or {}).get("inline_edit_mode"))
         in_thinking = False
         for line in http_stream_lines(

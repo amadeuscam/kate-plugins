@@ -312,6 +312,17 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
                        "Desactivado: propone el código en el chat con botón [✓ Aplicar] y vista diff."));
     bottomRow->addWidget(m_chkAgentWrite);
 
+    m_reasoningCombo = new QComboBox(m_composerFrame);
+    m_reasoningCombo->addItem(QStringLiteral("Razonar: Auto"), QString());
+    m_reasoningCombo->addItem(QStringLiteral("Razonar: Off"), QStringLiteral("none"));
+    m_reasoningCombo->addItem(QStringLiteral("Razonar: Bajo"), QStringLiteral("low"));
+    m_reasoningCombo->addItem(QStringLiteral("Razonar: Medio"), QStringLiteral("medium"));
+    m_reasoningCombo->addItem(QStringLiteral("Razonar: Alto"), QStringLiteral("high"));
+    m_reasoningCombo->setToolTip(
+        QStringLiteral("Nivel de razonamiento (reasoning_effort) para modelos con pensamiento (llama-server, OpenAI, Ollama)"));
+    connect(m_reasoningCombo, &QComboBox::currentIndexChanged, this, &ChatWidget::onQuickReasoningChanged);
+    bottomRow->addWidget(m_reasoningCombo);
+
     bottomRow->addStretch();
     m_sendBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-send")), QStringLiteral("Enviar"), m_composerFrame);
     m_sendBtn->setObjectName(QStringLiteral("copilotSendBtn"));
@@ -931,6 +942,10 @@ void ChatWidget::refreshHeaderFromConfig()
     if (m_modelCombo->currentText() != cfg.chatModel) {
         m_modelCombo->setCurrentText(cfg.chatModel);
     }
+    if (m_reasoningCombo) {
+        const int rIdx = m_reasoningCombo->findData(cfg.chatReasoningEffort);
+        m_reasoningCombo->setCurrentIndex(rIdx >= 0 ? rIdx : 0);
+    }
     m_updatingCombo = false;
     m_modelCombo->setToolTip(
         QStringLiteral("Chat: %1 / %2\nGhost text: %3 / %4")
@@ -975,6 +990,20 @@ void ChatWidget::onQuickModelChanged(const QString &model)
         return;
     }
     cfg.chatModel = trimmed;
+    m_plugin->applyConfig(cfg);
+}
+
+void ChatWidget::onQuickReasoningChanged(int)
+{
+    if (m_updatingCombo || !m_plugin || !m_reasoningCombo) {
+        return;
+    }
+    const QString effort = m_reasoningCombo->currentData().toString();
+    CopilotConfig cfg = m_plugin->config();
+    if (cfg.chatReasoningEffort == effort) {
+        return;
+    }
+    cfg.chatReasoningEffort = effort;
     m_plugin->applyConfig(cfg);
 }
 
