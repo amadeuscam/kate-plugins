@@ -1,7 +1,7 @@
 # Kate 6 Plugins & Themes Pack (`kate-plugins`)
 
 > **Turn KDE Kate into a fast, native IDE — without Electron or QtWebEngine.**
-> A modular collection of **C++ / Qt 6 / KDE Frameworks 6** plugins, themes, window color schemes, and icons: an interactive **Jupyter Notebook (`.ipynb`) editor & Python runner**, **live Markdown preview**, **inline Git Blame**, **inline LSP diagnostics**, **AI Copilot** (Ghost Text, Chat, Agent mode, and Inline Edit), **Podman & Docker Containers manager**, **Custom Cursor** (VS Code-style color & blink animations), **LSP Semantic Colors**, **VS Code-style File Explorer**, **Python Environment Selector**, **TODO Tree**, **Signature Help**, optional **VS Code keybindings**, and the **Aurora Obsidian / Aurora Daylight** visual suite.
+> A modular collection of **C++ / Qt 6 / KDE Frameworks 6** plugins, themes, window color schemes, and icons: an interactive **Jupyter Notebook (`.ipynb`) editor & Python runner**, **live Markdown preview**, **native PDF Viewer**, **inline Git Blame**, **inline LSP diagnostics**, **AI Copilot** (Ghost Text, Chat, Agent mode, and Inline Edit), **Podman & Docker Containers manager**, **Custom Cursor** (VS Code-style color & blink animations), **LSP Semantic Colors**, **VS Code-style File Explorer**, **Python Environment Selector**, **TODO Tree**, **Signature Help**, optional **VS Code keybindings**, and the **Aurora Obsidian / Aurora Daylight** visual suite.
 
 Install everything with one command (user-local, no `sudo`), or pick only the components you want with `./install.sh --only <name>`.
 
@@ -41,8 +41,9 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 - [10. Semantic & Structural Code Colors (`kate-semantic-colors`)](#10-semantic--structural-code-colors-kate-semantic-colors)
 - [11. Podman & Docker Containers Manager (`kate-containers`)](#11-podman--docker-containers-manager-kate-containers)
 - [12. Custom Cursor — VS Code-Style Color & Blink (`kate-cursor`)](#12-custom-cursor--vs-code-style-color--blink-kate-cursor)
-- [13. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)](#13-color-themes-window-schemes--aurora-icons-themes-color-schemes-icons)
-- [14. VS Code Keybindings (`kate-vscode-keybindings`)](#14-vs-code-keybindings-kate-vscode-keybindings)
+- [13. Native PDF Viewer (`kate-pdf-viewer`)](#13-native-pdf-viewer-kate-pdf-viewer)
+- [14. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)](#14-color-themes-window-schemes--aurora-icons-themes-color-schemes-icons)
+- [15. VS Code Keybindings (`kate-vscode-keybindings`)](#15-vs-code-keybindings-kate-vscode-keybindings)
 - [Requirements](#requirements)
 - [Quick Install (Everything)](#quick-install-everything)
 - [Installing Plugins or Themes Separately](#installing-plugins-or-themes-separately)
@@ -69,6 +70,7 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 | `kate-semantic-colors` | `KTextEditor::Plugin` | VS Code-style semantic & structural code highlighting powered by LSP `semanticTokens/full` (via `kate-lsp-bridge` / `kate_tyruff.py`) + fast structural fallback and theme-adaptive palette | Qt 6 (`Network`), KF6 (`XmlGui`) |
 | `kate-containers` | `KTextEditor::Plugin` | VS Code-style **Podman & Docker** sidebar (`Alt+Shift+D`) and live ANSI log panel via Unix REST API socket: Containers, Images, Volumes, Networks, Pods, Compose actions, Dockerfile build, and integrated terminal shell | Qt 6 (`Network`), KF6 (`XmlGui`), Podman or Docker |
 | `kate-cursor` | `KTextEditor::Plugin` | VS Code-style customizable text cursor (caret): custom color & presets, blink styles (`Smooth`, `Blink`, `Phase`, `Expand`, `Solid`), speed, thickness, `Line`/`Block`/`Underline` shapes, smooth glide, optional glow, multi-cursor support, and live preview in Settings | Qt 6, KF6 (`SyntaxHighlighting`, `XmlGui`) |
+| `kate-pdf-viewer` | `KTextEditor::Plugin` | Fast native `.pdf` viewer tab inside Kate: async HiDPI rendering, continuous scroll, zoom/fit modes, thumbnails sidebar, rotation, dark reading mode, full-text search with highlight boxes, text selection/copy, and live auto-reload (LaTeX/Typst friendly) | Qt 6 (`Concurrent`), KF6 (`SyntaxHighlighting`, `XmlGui`), `poppler-utils` |
 | `themes/` (`AuroraObsidian`, `AuroraDaylight`, `MonokaiPro`, `Cobalt2`) | `KSyntaxHighlighting` Themes | Dark & light syntax color themes for Kate | None (JSON `.theme`) |
 | `color-schemes/` (`AuroraObsidian`, `AuroraDaylight`) | KDE/Kate Window Color Schemes | Full Kate UI chrome themes (sidebars, tabs, trees, toolbars) matching Aurora Obsidian & Aurora Daylight | None (`.colors`) |
 | `icons/` (`AuroraIcons`, `AuroraIconsLight`) | XDG Icon Themes | Modern duotone Aurora icon packs for Kate & KDE (inherits Breeze) | None (SVG) |
@@ -225,7 +227,20 @@ Full details: [`kate-cursor/README.md`](kate-cursor/README.md).
 
 ---
 
-## 13. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)
+## 13. Native PDF Viewer (`kate-pdf-viewer`)
+
+Fast, native **PDF viewer tab** for Kate powered by `poppler-utils` (`pdfinfo`, `pdftoppm`, `pdftotext`) — zero Electron and zero QtWebEngine:
+
+- **Automatic Tab Integration:** opening any `.pdf` in Kate (from File Explorer, Quick Open, or `kate file.pdf`) automatically opens a crisp native PDF viewer tab and closes the raw binary text buffer.
+- **HiDPI Async Rendering & Continuous Scroll:** renders visible pages in a background thread pool with `devicePixelRatio` sharpness, LRU caching, `Fit Width` / `Fit Page` / preset zooms (`50%–300%`), `Ctrl+Wheel` zoom, rotation (`↺`/`↻ 90°`), and a collapsible **Thumbnails** sidebar.
+- **Full-Text Search & Text Selection:** press `Ctrl+F` to search across all pages with highlight rectangles drawn directly over matching words, or drag across text and press `Ctrl+C` to copy.
+- **Dark Reading Mode & Live Auto-Reload:** one-click soft dark page inversion for dark themes, plus automatic reload when the PDF changes on disk (great for LaTeX / Typst / Pandoc workflows).
+
+Full details: [`kate-pdf-viewer/README.md`](kate-pdf-viewer/README.md).
+
+---
+
+## 14. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)
 
 Complete dark & light visual suite for Kate:
 
@@ -236,7 +251,7 @@ Complete dark & light visual suite for Kate:
 
 ---
 
-## 14. VS Code Keybindings (`kate-vscode-keybindings`)
+## 15. VS Code Keybindings (`kate-vscode-keybindings`)
 
 Optional plugin that brings the usual **VS Code editor shortcuts** to Kate without touching shared KTextEditor/Konsole configuration. It is **disabled by default** and **not part of the default `./install.sh`**; install it explicitly with `./install.sh --only kate-vscode-keybindings`.
 
@@ -425,6 +440,7 @@ cp -a icons/* ~/.local/share/icons/
    - **Semantic Colors (VS Code Style)**
    - **Containers (Podman / Docker)**
    - **Custom Cursor (VS Code Style)**
+   - **PDF Viewer**
    - **VS Code personal keybindings** *(optional, disabled by default)*
 3. Activate your preferred theme:
    - **Editor syntax theme:** **Settings → Editor Color Theme → Aurora Obsidian / Aurora Daylight / Monokai Pro / Cobalt2**

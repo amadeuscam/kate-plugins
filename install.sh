@@ -19,6 +19,7 @@ ALL_PLUGINS=(
     "kate-semantic-colors"
     "kate-containers"
     "kate-cursor"
+    "kate-pdf-viewer"
 )
 
 while [[ $# -gt 0 ]]; do
@@ -48,7 +49,7 @@ Options:
   --only <items>    Comma-separated components to build/install:
                     kate-copilot, kate-file-explorer, kate-python-env, kate-todo-tree,
                     kate-signature-help, kate-semantic-colors, kate-containers, kate-cursor,
-                    kate-ipynb-preview, kate-markdown-preview, kate-git-blame,
+                    kate-pdf-viewer, kate-ipynb-preview, kate-markdown-preview, kate-git-blame,
                     kate-inline-diagnostics, kate-vscode-keybindings, themes, color-schemes, icons
                     (can be passed multiple times)
   --test-only       Build and run unit/integration tests without installing
@@ -88,12 +89,12 @@ else
             icons|aurora-icons)
                 INSTALL_ICONS=1
                 ;;
-            kate-git-blame|kate-inline-diagnostics|kate-markdown-preview|kate-ipynb-preview|kate-vscode-keybindings|kate-copilot|kate-file-explorer|kate-python-env|kate-todo-tree|kate-signature-help|kate-semantic-colors|kate-containers|kate-cursor)
+            kate-git-blame|kate-inline-diagnostics|kate-markdown-preview|kate-ipynb-preview|kate-vscode-keybindings|kate-copilot|kate-file-explorer|kate-python-env|kate-todo-tree|kate-signature-help|kate-semantic-colors|kate-containers|kate-cursor|kate-pdf-viewer)
                 PLUGINS+=("$item")
                 ;;
             *)
                 echo "Unknown component in --only: $item" >&2
-                echo "Valid components: kate-copilot, kate-file-explorer, kate-python-env, kate-todo-tree, kate-signature-help, kate-semantic-colors, kate-containers, kate-cursor, kate-ipynb-preview, kate-markdown-preview, kate-git-blame, kate-inline-diagnostics, kate-vscode-keybindings, themes, color-schemes, icons" >&2
+                echo "Valid components: kate-copilot, kate-file-explorer, kate-python-env, kate-todo-tree, kate-signature-help, kate-semantic-colors, kate-containers, kate-cursor, kate-pdf-viewer, kate-ipynb-preview, kate-markdown-preview, kate-git-blame, kate-inline-diagnostics, kate-vscode-keybindings, themes, color-schemes, icons" >&2
                 exit 1
                 ;;
         esac

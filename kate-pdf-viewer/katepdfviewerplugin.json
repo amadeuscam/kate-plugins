@@ -1,0 +1,15 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Lucian"
+            }
+        ],
+        "Category": "Tools",
+        "Description": "Fast native PDF viewer tab for Kate with HiDPI rendering, continuous scroll, zoom/fit modes, thumbnails, rotation, dark reading mode, full-text search with highlight boxes, text selection/copy, and live auto-reload",
+        "Icon": "application-pdf",
+        "License": "MIT",
+        "Name": "PDF Viewer",
+        "Version": "1.0"
+    }
+}
