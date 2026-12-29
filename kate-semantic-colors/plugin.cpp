@@ -49,7 +49,7 @@ public:
         connect(&m_refreshTimer, &QTimer::timeout, this, &SemanticColorsPluginView::refreshActiveView);
 
         m_toggleAct = actionCollection()->addAction(QStringLiteral("kate_semantic_colors_toggle"));
-        m_toggleAct->setText(QStringLiteral("Semantic Colors: Activar resaltado estilo VS Code"));
+        m_toggleAct->setText(QStringLiteral("Semantic Colors: Enable VS Code-Style Highlighting"));
         m_toggleAct->setCheckable(true);
         m_toggleAct->setChecked(true);
         connect(m_toggleAct, &QAction::toggled, this, [this](bool enabled) {
@@ -62,14 +62,14 @@ public:
         });
 
         auto *reloadAct = actionCollection()->addAction(QStringLiteral("kate_semantic_colors_reload"));
-        reloadAct->setText(QStringLiteral("Semantic Colors: Recargar tema y reglas"));
+        reloadAct->setText(QStringLiteral("Semantic Colors: Reload Theme and Rules"));
         connect(reloadAct, &QAction::triggered, this, [this]() {
             m_lastThemeName.clear();
             scheduleRefresh(10);
         });
 
         auto *editRulesAct = actionCollection()->addAction(QStringLiteral("kate_semantic_colors_edit_rules"));
-        editRulesAct->setText(QStringLiteral("Semantic Colors: Editar reglas personalizadas (JSON)"));
+        editRulesAct->setText(QStringLiteral("Semantic Colors: Edit Custom Rules (JSON)"));
         connect(editRulesAct, &QAction::triggered, this, &SemanticColorsPluginView::openUserRulesFile);
 
         if (m_mainWindow->guiFactory()) {

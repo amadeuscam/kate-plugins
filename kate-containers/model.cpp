@@ -189,21 +189,21 @@ QString humanAge(qint64 unixSeconds, qint64 nowUnixSeconds)
     }
     const qint64 d = qMax<qint64>(0, nowUnixSeconds - unixSeconds);
     if (d < 60) {
-        return QStringLiteral("hace unos segundos");
+        return QStringLiteral("a few seconds ago");
     }
     if (d < 3600) {
-        return QStringLiteral("hace %1 min").arg(d / 60);
+        return QStringLiteral("%1m ago").arg(d / 60);
     }
     if (d < 86400) {
-        return QStringLiteral("hace %1 h").arg(d / 3600);
+        return QStringLiteral("%1h ago").arg(d / 3600);
     }
     if (d < 86400 * 30) {
-        return QStringLiteral("hace %1 d").arg(d / 86400);
+        return QStringLiteral("%1d ago").arg(d / 86400);
     }
     if (d < 86400 * 365) {
-        return QStringLiteral("hace %1 meses").arg(d / (86400 * 30));
+        return QStringLiteral("%1mo ago").arg(d / (86400 * 30));
     }
-    return QStringLiteral("hace %1 años").arg(d / (86400 * 365));
+    return QStringLiteral("%1y ago").arg(d / (86400 * 365));
 }
 
 QString portsSummary(const QList<PortInfo> &ports)

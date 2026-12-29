@@ -431,11 +431,11 @@ QString renderCodeBlockCard(const QString &code,
                             const QString &fallbackCodeLanguage)
 {
     const QString cleanedLang = normalizeLanguageName(langHint);
-    const QString displayLang = cleanedLang.isEmpty() ? QStringLiteral("código") : cleanedLang.toLower();
+    const QString displayLang = cleanedLang.isEmpty() ? QStringLiteral("code") : cleanedLang.toLower();
     const int lineCount = code.isEmpty() ? 0 : (code.count(QLatin1Char('\n')) + 1);
     const QString lineBadge = (lineCount == 1)
-        ? QStringLiteral("1 línea")
-        : QStringLiteral("%1 líneas").arg(lineCount);
+        ? QStringLiteral("1 line")
+        : QStringLiteral("%1 lines").arg(lineCount);
 
     const QString highlighted = highlightCodeToHtml(code, cleanedLang, pal, fallbackCodeLanguage);
     const QString monoCss = monoFontFamilyCss(pal.monoFont);
@@ -443,17 +443,17 @@ QString renderCodeBlockCard(const QString &code,
 
     QString actionsHtml;
     if (isStreamingUnclosed) {
-        actionsHtml = QStringLiteral("<span style=\"color:%1; font-style:italic;\">escribiendo…</span>")
+        actionsHtml = QStringLiteral("<span style=\"color:%1; font-style:italic;\">writing…</span>")
                           .arg(cssHex(pal.mutedFg));
     } else {
-        const QString copyText = isCopied ? QStringLiteral("✓ Copiado") : QStringLiteral("Copiar");
+        const QString copyText = isCopied ? QStringLiteral("✓ Copied") : QStringLiteral("Copy");
         const QString copyColor = isCopied ? cssHex(pal.successFg) : cssHex(pal.mutedFg);
         actionsHtml = QStringLiteral(
-                          "<a href=\"copilot://apply/%1\" style=\"color:%2; text-decoration:none; font-weight:600;\">✓ Aplicar</a>"
+                          "<a href=\"copilot://apply/%1\" style=\"color:%2; text-decoration:none; font-weight:600;\">✓ Apply</a>"
                           "&nbsp;&nbsp;<span style=\"color:%5;\">·</span>&nbsp;&nbsp;"
-                          "<a href=\"copilot://replace/%1\" style=\"color:%3; text-decoration:none;\">Reemplazar</a>"
+                          "<a href=\"copilot://replace/%1\" style=\"color:%3; text-decoration:none;\">Replace</a>"
                           "&nbsp;&nbsp;<span style=\"color:%5;\">·</span>&nbsp;&nbsp;"
-                          "<a href=\"copilot://insert/%1\" style=\"color:%3; text-decoration:none;\">Insertar</a>"
+                          "<a href=\"copilot://insert/%1\" style=\"color:%3; text-decoration:none;\">Insert</a>"
                           "&nbsp;&nbsp;<span style=\"color:%5;\">·</span>&nbsp;&nbsp;"
                           "<a href=\"copilot://copy/%1\" style=\"color:%4; text-decoration:none; font-weight:%6;\">%7</a>")
                           .arg(blockIndex)
@@ -729,8 +729,8 @@ QString renderMarkdownToHtml(const QString &markdown,
             static const QRegularExpression wordSepRe(QStringLiteral("\\s+"));
             const int wordCount = rawThink.isEmpty() ? 0 : rawThink.split(wordSepRe, Qt::SkipEmptyParts).size();
             const QString wordStats = (wordCount == 1)
-                ? QStringLiteral("1 palabra")
-                : QStringLiteral("%1 palabras").arg(wordCount);
+                ? QStringLiteral("1 word")
+                : QStringLiteral("%1 words").arg(wordCount);
 
             if (!closed) {
                 // Fixed 3-line rolling preview while streaming -> constant height, ZERO vertical dancing!
@@ -760,7 +760,7 @@ QString renderMarkdownToHtml(const QString &markdown,
                                "<td width=\"3\" style=\"background-color:%3;\"></td>"
                                "<td style=\"padding:6px 9px;\">"
                                "<div style=\"font-size:11px; font-weight:700; color:%4; margin-bottom:3px;\">"
-                               "Razonando… &nbsp;<span style=\"font-weight:400; color:%5;\">(%6)</span></div>"
+                               "Reasoning… &nbsp;<span style=\"font-weight:400; color:%5;\">(%6)</span></div>"
                                "<div style=\"font-size:11px; color:%5; font-style:italic; line-height:1.35; white-space:nowrap;\">%7</div>"
                                "</td></tr></table>")
                                .arg(cssHex(pal.border),
@@ -773,7 +773,7 @@ QString renderMarkdownToHtml(const QString &markdown,
             } else if (!expandThinking) {
                 // Collapsed 1-line summary bar once reasoning finishes
                 const QString toggleLink = (turnIndex >= 0)
-                    ? QStringLiteral("&nbsp;&nbsp;<a href=\"copilot://togglethink/%1\" style=\"color:%2; text-decoration:none; font-weight:600;\">Mostrar</a>")
+                    ? QStringLiteral("&nbsp;&nbsp;<a href=\"copilot://togglethink/%1\" style=\"color:%2; text-decoration:none; font-weight:600;\">Show</a>")
                           .arg(turnIndex)
                           .arg(cssHex(pal.accentText))
                     : QString();
@@ -783,7 +783,7 @@ QString renderMarkdownToHtml(const QString &markdown,
                                "<tr>"
                                "<td width=\"3\" style=\"background-color:%3;\"></td>"
                                "<td style=\"padding:5px 9px; font-size:11px; color:%3;\">"
-                               "▸ <b>Razonamiento</b> (%4)%5"
+                               "▸ <b>Reasoning</b> (%4)%5"
                                "</td></tr></table>")
                                .arg(cssHex(pal.border),
                                     cssHex(pal.blockquoteBg),
@@ -792,7 +792,7 @@ QString renderMarkdownToHtml(const QString &markdown,
                                     toggleLink));
             } else {
                 const QString toggleLink = (turnIndex >= 0)
-                    ? QStringLiteral("&nbsp;&nbsp;<a href=\"copilot://togglethink/%1\" style=\"color:%2; text-decoration:none; font-weight:600;\">Ocultar</a>")
+                    ? QStringLiteral("&nbsp;&nbsp;<a href=\"copilot://togglethink/%1\" style=\"color:%2; text-decoration:none; font-weight:600;\">Hide</a>")
                           .arg(turnIndex)
                           .arg(cssHex(pal.accentText))
                     : QString();
@@ -803,7 +803,7 @@ QString renderMarkdownToHtml(const QString &markdown,
                                "<tr>"
                                "<td width=\"3\" style=\"background-color:%3;\"></td>"
                                "<td style=\"padding:6px 9px;\">"
-                               "<div style=\"font-size:11px; color:%3; margin-bottom:4px;\">▾ <b>Razonamiento</b> (%4)%5</div>"
+                               "<div style=\"font-size:11px; color:%3; margin-bottom:4px;\">▾ <b>Reasoning</b> (%4)%5</div>"
                                "<div style=\"font-size:11px; color:%3; font-style:italic; line-height:1.4;\">%6</div>"
                                "</td></tr></table>")
                                .arg(cssHex(pal.border),

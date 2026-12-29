@@ -14,7 +14,7 @@ VS Code-style **Podman & Docker** sidebar and live log panel for **KDE Kate 6**,
   - Full ANSI color support (16 / 256 / truecolor), carriage-return progress lines, timestamps toggle, reconnect button, auto-scroll follow, line wrap, and in-log search with match highlighting.
 - **Editor integration**:
   - Right-click context menu and Kate actions for `Dockerfile` / `Containerfile` (*Build image…*) and `compose.yaml` / `docker-compose.yml` (*Compose Up/Down/Restart/Logs/Build*).
-- **Settings page** (*Settings → Configure Kate → Contenedores*):
+- **Settings page** (*Settings → Configure Kate → Containers*):
   - Choose backend (`Auto`, `Podman`, `Docker`), custom socket path, connection test button, auto-refresh toggle, initial tail lines, and max scrollback lines.
 
 ## Build & Install
@@ -23,4 +23,4 @@ VS Code-style **Podman & Docker** sidebar and live log panel for **KDE Kate 6**,
 ./install.sh --user --only kate-containers
 ```
 
-Restart Kate and enable **Contenedores (Podman / Docker)** under *Settings → Configure Kate → Plugins*.
+Restart Kate and enable **Containers (Podman / Docker)** under *Settings → Configure Kate → Plugins*.

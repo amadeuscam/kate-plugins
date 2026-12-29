@@ -86,7 +86,7 @@ bool TodoScanner::matchLine(const QString &lineText, QString *tagOut, QString *m
     if (messageOut) {
         QString msg = cleanTodoMessage(m.captured(2));
         if (msg.isEmpty()) {
-            msg = QStringLiteral("(sin descripción)");
+            msg = QStringLiteral("(no description)");
         }
         *messageOut = msg;
     }

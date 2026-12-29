@@ -29,7 +29,7 @@ class AnthropicProvider(BaseProvider):
     def _headers(self) -> dict[str, str]:
         if not self.api_key:
             raise ProviderError(
-                "Falta la API key de Anthropic. Configúrala en Preferencias -> Kate Copilot o define ANTHROPIC_API_KEY.",
+                "Missing Anthropic API key. Configure it in Settings -> Configure Kate -> Kate Copilot or set ANTHROPIC_API_KEY.",
                 status_code=401,
             )
         return {

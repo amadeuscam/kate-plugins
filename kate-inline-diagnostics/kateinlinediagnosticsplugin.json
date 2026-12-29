@@ -1,7 +1,7 @@
 {
     "KPlugin": {
-        "Name": "Diagnosticos en linea",
-        "Description": "Muestra errores y avisos junto a las lineas del editor.",
+        "Name": "Inline LSP Diagnostics",
+        "Description": "Displays LSP errors and warnings inline next to editor lines.",
         "Version": "1.0"
     }
 }

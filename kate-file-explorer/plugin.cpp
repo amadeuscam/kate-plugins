@@ -35,8 +35,8 @@ class FileExplorerConfigPage : public KTextEditor::ConfigPage
 public:
     FileExplorerConfigPage(FileExplorerPlugin *plugin, QWidget *parent = nullptr);
 
-    QString name() const override { return QStringLiteral("Explorador de archivos"); }
-    QString fullName() const override { return QStringLiteral("Explorador de archivos (VS Code) — Apariencia"); }
+    QString name() const override { return QStringLiteral("File Explorer"); }
+    QString fullName() const override { return QStringLiteral("File Explorer (VS Code) — Appearance"); }
     QIcon icon() const override { return QIcon::fromTheme(QStringLiteral("folder")); }
 
 public Q_SLOTS:
@@ -132,7 +132,7 @@ FileExplorerPluginView::FileExplorerPluginView(FileExplorerPlugin *plugin, KText
                                               QStringLiteral("kate_file_explorer"),
                                               KTextEditor::MainWindow::Left,
                                               QIcon::fromTheme(QStringLiteral("folder")),
-                                              QStringLiteral("Explorador"));
+                                              QStringLiteral("Explorer"));
     if (m_toolView) {
         m_explorer = new ExplorerWidget(m_mainWindow, m_toolView);
         m_explorer->applyStyleSettings(m_plugin->settings());
@@ -153,7 +153,7 @@ FileExplorerPluginView::FileExplorerPluginView(FileExplorerPlugin *plugin, KText
     connect(m_plugin, &FileExplorerPlugin::settingsChanged, this, &FileExplorerPluginView::applyStyle);
 
     auto *focusAct = actionCollection()->addAction(QStringLiteral("kate_file_explorer_focus"));
-    focusAct->setText(QStringLiteral("Explorador: Enfocar árbol de archivos"));
+    focusAct->setText(QStringLiteral("Explorer: Focus File Tree"));
     actionCollection()->setDefaultShortcut(focusAct, QKeySequence(Qt::ALT | Qt::SHIFT | Qt::Key_E));
     connect(focusAct, &QAction::triggered, this, [this]() {
         if (m_toolView && m_mainWindow) {
@@ -165,7 +165,7 @@ FileExplorerPluginView::FileExplorerPluginView(FileExplorerPlugin *plugin, KText
     });
 
     auto *revealAct = actionCollection()->addAction(QStringLiteral("kate_file_explorer_reveal"));
-    revealAct->setText(QStringLiteral("Explorador: Revelar archivo activo"));
+    revealAct->setText(QStringLiteral("Explorer: Reveal Active File"));
     connect(revealAct, &QAction::triggered, this, [this]() {
         if (m_toolView && m_mainWindow) {
             m_mainWindow->showToolView(m_toolView);
@@ -176,7 +176,7 @@ FileExplorerPluginView::FileExplorerPluginView(FileExplorerPlugin *plugin, KText
     });
 
     auto *openFolderAct = actionCollection()->addAction(QStringLiteral("kate_file_explorer_open_folder"));
-    openFolderAct->setText(QStringLiteral("Explorador: Abrir carpeta raíz…"));
+    openFolderAct->setText(QStringLiteral("Explorer: Open Root Folder…"));
     connect(openFolderAct, &QAction::triggered, this, [this]() {
         if (m_toolView && m_mainWindow) {
             m_mainWindow->showToolView(m_toolView);
@@ -205,7 +205,7 @@ FileExplorerConfigPage::FileExplorerConfigPage(FileExplorerPlugin *plugin, QWidg
 {
     auto *root = new QVBoxLayout(this);
 
-    auto *box = new QGroupBox(QStringLiteral("Resaltado del archivo activo en el árbol"), this);
+    auto *box = new QGroupBox(QStringLiteral("Active file highlighting in tree"), this);
     auto *form = new QFormLayout(box);
 
     // Color picker + quick presets
@@ -213,7 +213,7 @@ FileExplorerConfigPage::FileExplorerConfigPage(FileExplorerPlugin *plugin, QWidg
     m_colorBtn = new QPushButton(box);
     m_colorBtn->setMinimumWidth(140);
     connect(m_colorBtn, &QPushButton::clicked, this, [this]() {
-        const QColor picked = QColorDialog::getColor(m_color, this, QStringLiteral("Elegir color de resaltado"));
+        const QColor picked = QColorDialog::getColor(m_color, this, QStringLiteral("Choose highlight color"));
         if (picked.isValid() && picked != m_color) {
             m_color = picked;
             updateColorSwatch();
@@ -225,12 +225,12 @@ FileExplorerConfigPage::FileExplorerConfigPage(FileExplorerPlugin *plugin, QWidg
     colorRow->addWidget(m_colorBtn);
 
     const QList<QPair<QString, QString>> presets = {
-        {QStringLiteral("Cyan VS Code"), QStringLiteral("#4fc1ff")},
-        {QStringLiteral("Esmeralda"), QStringLiteral("#3fb950")},
-        {QStringLiteral("Violeta"), QStringLiteral("#a371f7")},
-        {QStringLiteral("Ámbar"), QStringLiteral("#f0b429")},
-        {QStringLiteral("Rosa"), QStringLiteral("#f778ba")},
-        {QStringLiteral("Azul Breeze"), QStringLiteral("#3daee9")},
+        {QStringLiteral("VS Code Cyan"), QStringLiteral("#4fc1ff")},
+        {QStringLiteral("Emerald"), QStringLiteral("#3fb950")},
+        {QStringLiteral("Violet"), QStringLiteral("#a371f7")},
+        {QStringLiteral("Amber"), QStringLiteral("#f0b429")},
+        {QStringLiteral("Pink"), QStringLiteral("#f778ba")},
+        {QStringLiteral("Breeze Blue"), QStringLiteral("#3daee9")},
     };
     for (const auto &preset : presets) {
         auto *sw = new QToolButton(box);
@@ -252,9 +252,9 @@ FileExplorerConfigPage::FileExplorerConfigPage(FileExplorerPlugin *plugin, QWidg
         colorRow->addWidget(sw);
     }
     colorRow->addStretch();
-    form->addRow(QStringLiteral("Color de acento:"), colorRow);
+    form->addRow(QStringLiteral("Accent color:"), colorRow);
 
-    m_chkBranches = new QCheckBox(QStringLiteral("Iluminar líneas de rama del árbol hasta el archivo activo"), box);
+    m_chkBranches = new QCheckBox(QStringLiteral("Highlight tree branch lines to active file"), box);
     connect(m_chkBranches, &QCheckBox::toggled, this, [this]() {
         if (!m_loading) {
             Q_EMIT changed();
@@ -262,7 +262,7 @@ FileExplorerConfigPage::FileExplorerConfigPage(FileExplorerPlugin *plugin, QWidg
     });
     form->addRow(QString(), m_chkBranches);
 
-    m_chkRow = new QCheckBox(QStringLiteral("Iluminar fila y barra lateral del archivo activo"), box);
+    m_chkRow = new QCheckBox(QStringLiteral("Highlight active file row and side bar"), box);
     connect(m_chkRow, &QCheckBox::toggled, this, [this]() {
         if (!m_loading) {
             Q_EMIT changed();
@@ -280,7 +280,7 @@ FileExplorerConfigPage::FileExplorerConfigPage(FileExplorerPlugin *plugin, QWidg
             Q_EMIT changed();
         }
     });
-    form->addRow(QStringLiteral("Grosor de línea de rama:"), m_spinWidth);
+    form->addRow(QStringLiteral("Branch line width:"), m_spinWidth);
 
     m_spinOpacity = new QSpinBox(box);
     m_spinOpacity->setRange(0, 100);
@@ -291,7 +291,7 @@ FileExplorerConfigPage::FileExplorerConfigPage(FileExplorerPlugin *plugin, QWidg
             Q_EMIT changed();
         }
     });
-    form->addRow(QStringLiteral("Opacidad del fondo de fila:"), m_spinOpacity);
+    form->addRow(QStringLiteral("Row background opacity:"), m_spinOpacity);
 
     root->addWidget(box);
     root->addStretch();

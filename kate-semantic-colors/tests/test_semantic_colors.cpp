@@ -169,15 +169,15 @@ private Q_SLOTS:
         QVERIFY(!SemanticTokensDecoder::isAlignedWithIdentifierBoundaries(line, utf8Col, utf8Len));
 
         // 4-byte emoji (2 UTF-16 code units, 4 UTF-8 bytes, 1 UTF-32 codepoint)
-        const QString emojiLine = QStringLiteral("x = \"🚀\" + valor");
-        const int valUtf16 = emojiLine.indexOf(QStringLiteral("valor"));
+        const QString emojiLine = QStringLiteral("x = \"🚀\" + value");
+        const int valUtf16 = emojiLine.indexOf(QStringLiteral("value"));
         const int valUtf8 = emojiLine.left(valUtf16).toUtf8().size();
         QVERIFY(SemanticTokensDecoder::convertColumnRange(emojiLine, valUtf8, 5, QStringLiteral("utf-8"), outCol, outLen));
-        QCOMPARE(emojiLine.mid(outCol, outLen), QStringLiteral("valor"));
+        QCOMPARE(emojiLine.mid(outCol, outLen), QStringLiteral("value"));
 
-        // UTF-32 codepoint count before "valor": `x = "` (5) + `🚀` (1) + `" + ` (4) = 10
+        // UTF-32 codepoint count before "value": `x = "` (5) + `🚀` (1) + `" + ` (4) = 10
         QVERIFY(SemanticTokensDecoder::convertColumnRange(emojiLine, 10, 5, QStringLiteral("utf-32"), outCol, outLen));
-        QCOMPARE(emojiLine.mid(outCol, outLen), QStringLiteral("valor"));
+        QCOMPARE(emojiLine.mid(outCol, outLen), QStringLiteral("value"));
     }
 
     void testPluginLoads()

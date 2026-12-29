@@ -23,4 +23,4 @@ From the repository root:
 ./install.sh --user --only kate-file-explorer
 ```
 
-Then restart Kate and enable **Explorador de archivos (VS Code)** under *Settings → Configure Kate → Plugins*.
+Then restart Kate and enable **File Explorer (VS Code)** under *Settings → Configure Kate → Plugins*.

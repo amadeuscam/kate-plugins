@@ -93,14 +93,14 @@ void CopilotClient::checkHealthAndAutoStart()
             if (m_config.autoStart && (ver != QLatin1String(kExpectedBackendVersion) || parentDead) && remotePid > 0 && m_startRetries < 6) {
                 // Outdated or dying backend from a previous Kate instance is still occupying the port: restart it.
                 m_online = false;
-                Q_EMIT backendStatusChanged(false, QStringLiteral("Reiniciando backend local..."));
+                Q_EMIT backendStatusChanged(false, QStringLiteral("Restarting local backend..."));
                 ::kill(static_cast<pid_t>(remotePid), SIGTERM);
                 scheduleHealthRetry();
                 return;
             }
             m_online = true;
             m_startRetries = 0;
-            Q_EMIT backendStatusChanged(true, QStringLiteral("Backend conectado v%1 (%2)").arg(ver, m_config.baseUrl()));
+            Q_EMIT backendStatusChanged(true, QStringLiteral("Backend connected v%1 (%2)").arg(ver, m_config.baseUrl()));
             return;
         }
         m_online = false;
@@ -109,7 +109,7 @@ void CopilotClient::checkHealthAndAutoStart()
         } else if (m_process && m_process->state() != QProcess::NotRunning && m_startRetries < 10) {
             scheduleHealthRetry();
         } else {
-            Q_EMIT backendStatusChanged(false, QStringLiteral("Backend desconectado: %1").arg(errStr));
+            Q_EMIT backendStatusChanged(false, QStringLiteral("Backend disconnected: %1").arg(errStr));
         }
     });
 }
@@ -118,7 +118,7 @@ void CopilotClient::startBackendProcess()
 {
     const QString script = findBackendScript();
     if (script.isEmpty()) {
-        Q_EMIT backendStatusChanged(false, QStringLiteral("No se encontró backend/server.py"));
+        Q_EMIT backendStatusChanged(false, QStringLiteral("Could not find backend/server.py"));
         return;
     }
     if (!m_process) {
@@ -126,7 +126,7 @@ void CopilotClient::startBackendProcess()
         m_process->setProcessChannelMode(QProcess::MergedChannels);
     }
     m_startRetries = 0;
-    Q_EMIT backendStatusChanged(false, QStringLiteral("Iniciando backend local..."));
+    Q_EMIT backendStatusChanged(false, QStringLiteral("Starting local backend..."));
     m_process->start(QStringLiteral("python3"),
                      {script,
                       QStringLiteral("--host"),

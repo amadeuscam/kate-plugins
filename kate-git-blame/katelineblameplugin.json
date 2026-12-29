@@ -1,7 +1,7 @@
 {
     "KPlugin": {
-        "Name": "Git Blame por linea",
-        "Description": "Muestra el autor, la fecha y el commit junto a cada linea.",
+        "Name": "Inline Git Blame",
+        "Description": "Shows commit author, date, and summary inline next to the current line.",
         "Version": "1.0"
     }
 }

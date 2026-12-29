@@ -42,12 +42,12 @@ public:
         connect(&m_queryTimer, &QTimer::timeout, this, &SignatureHelpPluginView::executePendingQuery);
 
         auto *triggerAct = actionCollection()->addAction(QStringLiteral("kate_signature_help_trigger"));
-        triggerAct->setText(QStringLiteral("Parameter Hints: Mostrar parámetros de función"));
+        triggerAct->setText(QStringLiteral("Parameter Hints: Show Function Parameters"));
         actionCollection()->setDefaultShortcut(triggerAct, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Space));
         connect(triggerAct, &QAction::triggered, this, &SignatureHelpPluginView::triggerManually);
 
         m_autoToggleAct = actionCollection()->addAction(QStringLiteral("kate_signature_help_auto"));
-        m_autoToggleAct->setText(QStringLiteral("Parameter Hints: Activar automáticamente"));
+        m_autoToggleAct->setText(QStringLiteral("Parameter Hints: Trigger Automatically"));
         m_autoToggleAct->setCheckable(true);
         m_autoToggleAct->setChecked(true);
         connect(m_autoToggleAct, &QAction::toggled, this, [this](bool enabled) {

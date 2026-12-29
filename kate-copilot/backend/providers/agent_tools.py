@@ -166,24 +166,24 @@ def execute_agent_tool(
         if name == "edit_file":
             target = resolve_workspace_path(workspace_dir, str(args.get("path", "")), active_file_path)
             if not target.is_file():
-                return {"ok": False, "error": f"File not found: {target.name}"}, f"> **Error al editar:** no existe `{target.name}`"
+                return {"ok": False, "error": f"File not found: {target.name}"}, f"> **Edit error:** `{target.name}` does not exist"
             old_text = str(args.get("old_text", ""))
             new_text = str(args.get("new_text", ""))
             if not old_text:
-                return {"ok": False, "error": "old_text must be non-empty"}, "> **Error al editar:** `old_text` vacío"
+                return {"ok": False, "error": "old_text must be non-empty"}, "> **Edit error:** `old_text` is empty"
             original = target.read_text(encoding="utf-8")
             count = original.count(old_text)
             if count == 0:
                 return (
                     {"ok": False, "error": "old_text not found verbatim in file; call read_file to check exact text."},
-                    f"> **Aviso:** no se encontró el bloque exacto en `{_display_rel(ws, target)}`",
+                    f"> **Warning:** exact block not found in `{_display_rel(ws, target)}`",
                 )
             updated = original.replace(old_text, new_text, 1)
             target.write_text(updated, encoding="utf-8")
             rel = _display_rel(ws, target)
             return (
                 {"ok": True, "path": rel, "replacements": 1},
-                f"> **Editado:** `{rel}`",
+                f"> **Edited:** `{rel}`",
             )
 
         if name == "write_file":
@@ -194,13 +194,13 @@ def execute_agent_tool(
             rel = _display_rel(ws, target)
             return (
                 {"ok": True, "path": rel, "bytes": len(content.encode("utf-8"))},
-                f"> **Guardado:** `{rel}`",
+                f"> **Written:** `{rel}`",
             )
 
         if name == "read_file":
             target = resolve_workspace_path(workspace_dir, str(args.get("path", "")), active_file_path)
             if not target.is_file():
-                return {"ok": False, "error": f"File not found: {target.name}"}, f"> **No encontrado:** `{target.name}`"
+                return {"ok": False, "error": f"File not found: {target.name}"}, f"> **Not found:** `{target.name}`"
             lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
             start = max(1, int(args.get("start_line") or 1))
             end = min(len(lines), int(args.get("end_line") or 300))
@@ -208,7 +208,7 @@ def execute_agent_tool(
             rel = _display_rel(ws, target)
             return (
                 {"ok": True, "path": rel, "total_lines": len(lines), "start_line": start, "end_line": end, "content": snippet},
-                f"> **Leído:** `{rel}` (L{start}–L{end})",
+                f"> **Read:** `{rel}` (L{start}–L{end})",
             )
 
         if name == "list_files":
@@ -226,10 +226,10 @@ def execute_agent_tool(
                         break
             return (
                 {"ok": True, "files": found, "truncated": len(found) >= 120},
-                f"> **Explorados:** {len(found)} archivos en `{subdir or '.'}`",
+                f"> **Listed:** {len(found)} files in `{subdir or '.'}`",
             )
 
-        return {"ok": False, "error": f"Unknown tool: {name}"}, f"> **Herramienta desconocida:** `{name}`"
+        return {"ok": False, "error": f"Unknown tool: {name}"}, f"> **Unknown tool:** `{name}`"
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": str(exc)}, f"> **Error ({name}):** {exc}"
 
@@ -243,11 +243,11 @@ def build_agent_system_instructions(workspace_dir: str, active_file_path: str = 
             rel = str(Path(active_file_path).resolve().relative_to(ws))
         except ValueError:
             rel = active_file_path
-        active_hint = f"\n- Archivo activo actual: `{rel}` (usa esta ruta al llamar a `edit_file` o `read_file`)."
+        active_hint = f"\n- Current active file: `{rel}` (use this path when calling `edit_file` or `read_file`)."
     return (
-        "MODO AGENTE ACTIVO (edición directa de archivos):\n"
-        f"- Directorio del proyecto: `{ws}`.{active_hint}\n"
-        "- Tienes herramientas reales para modificar archivos (`edit_file`, `write_file`, `read_file`, `list_files`).\n"
-        "- Cuando el usuario te pida cambiar, corregir o crear código en un archivo, USA `edit_file` o `write_file` "
-        "directamente sobre el archivo (no digas que no tienes herramientas). Tras aplicar el cambio, responde brevemente confirmando qué cambiaste."
+        "AGENT MODE ACTIVE (direct file editing):\n"
+        f"- Workspace directory: `{ws}`.{active_hint}\n"
+        "- You have real tools to modify files (`edit_file`, `write_file`, `read_file`, `list_files`).\n"
+        "- When the user asks you to change, fix, or create code in a file, USE `edit_file` or `write_file` "
+        "directly on the file (do not say you lack tools). After applying the change, briefly confirm what you modified."
     )

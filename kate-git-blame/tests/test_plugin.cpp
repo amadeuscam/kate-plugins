@@ -58,16 +58,16 @@ private Q_SLOTS:
             return process.waitForFinished() && process.exitCode() == 0;
         };
         QVERIFY(run({QStringLiteral("init"), QStringLiteral("-q")}));
-        QFile file(dir.filePath(QStringLiteral("prueba.txt")));
+        QFile file(dir.filePath(QStringLiteral("sample.txt")));
         QVERIFY(file.open(QIODevice::WriteOnly));
-        QCOMPARE(file.write("una\ndos\n"), 8);
+        QCOMPARE(file.write("one\ntwo\n"), 8);
         file.close();
-        QVERIFY(run({QStringLiteral("add"), QStringLiteral("prueba.txt")}));
-        const QString authorName = QStringLiteral("Autora Ejemplo con un nombre bastante largo para comprobar que se ajusta correctamente");
-        const QString authorEmail = QStringLiteral("correo.largo.para.verificar.que.no.se.corte.ni.se.trunque.al.mostrarlo@example.invalid");
+        QVERIFY(run({QStringLiteral("add"), QStringLiteral("sample.txt")}));
+        const QString authorName = QStringLiteral("Example Author with a fairly long name to verify that line wrapping adjusts properly");
+        const QString authorEmail = QStringLiteral("long.email.address.to.verify.that.it.does.not.get.clipped.or.truncated@example.invalid");
         QVERIFY(run({QStringLiteral("-c"), QStringLiteral("user.name=") + authorName,
                      QStringLiteral("-c"), QStringLiteral("user.email=") + authorEmail,
-                     QStringLiteral("commit"), QStringLiteral("-qm"), QStringLiteral("Prueba")}));
+                     QStringLiteral("commit"), QStringLiteral("-qm"), QStringLiteral("Test commit")}));
 
         QObject owner;
         auto *doc = KTextEditor::Editor::instance()->createDocument(&owner);
@@ -112,7 +112,7 @@ private Q_SLOTS:
         }
         QVERIFY(card);
         QVERIFY(card->isVisible());
-        QCOMPARE(card->findChild<QLabel *>(QStringLiteral("blameSummary"))->text(), QStringLiteral("Prueba"));
+        QCOMPARE(card->findChild<QLabel *>(QStringLiteral("blameSummary"))->text(), QStringLiteral("Test commit"));
         auto *author = card->findChild<QLabel *>(QStringLiteral("blameAuthor"));
         auto *email = card->findChild<QLabel *>(QStringLiteral("blameEmail"));
         auto *avatar = card->findChild<QLabel *>(QStringLiteral("blameAvatar"));
@@ -158,7 +158,7 @@ private Q_SLOTS:
         QCOMPARE(provider->inlineNotes(1).size(), 1);
         QCOMPARE(view->property("_kateLineBlameInline").toMap().value(QStringLiteral("line")).toInt(), 1);
 
-        QVERIFY(doc->insertText(KTextEditor::Cursor(1, 0), QStringLiteral("nueva\n")));
+        QVERIFY(doc->insertText(KTextEditor::Cursor(1, 0), QStringLiteral("added\n")));
         QVERIFY(provider->inlineNotes(0).isEmpty());
         QVERIFY(view->setCursorPosition(KTextEditor::Cursor(2, 0)));
         QTRY_COMPARE_WITH_TIMEOUT(provider->inlineNotes(2).size(), 1, 5000);

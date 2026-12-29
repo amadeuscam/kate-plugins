@@ -497,8 +497,8 @@ private Q_SLOTS:
         QCOMPARE(humanSize(1720000000), QStringLiteral("1.72 GB"));
         QCOMPARE(humanSize(303000000), QStringLiteral("303 MB"));
         QCOMPARE(humanSize(44000000), QStringLiteral("44.0 MB"));
-        QCOMPARE(humanAge(1000, 1030), QStringLiteral("hace unos segundos"));
-        QCOMPARE(humanAge(1000, 1000 + 2 * 3600), QStringLiteral("hace 2 h"));
+        QCOMPARE(humanAge(1000, 1030), QStringLiteral("a few seconds ago"));
+        QCOMPARE(humanAge(1000, 1000 + 2 * 3600), QStringLiteral("2h ago"));
         QCOMPARE(humanAge(0, 5000), QString());
     }
 
@@ -728,7 +728,7 @@ private Q_SLOTS:
         QVERIFY(panel.tabTitle(0).startsWith(QStringLiteral("✗")));
         QVERIFY2(panel.viewAt(0)->plainText().contains(QStringLiteral("hired")), qPrintable(panel.viewAt(0)->plainText()));
         QVERIFY(!panel.viewAt(0)->plainText().contains(QLatin1Char('\x1b')));
-        QVERIFY(panel.viewAt(0)->plainText().contains(QStringLiteral("código 3")));
+        QVERIFY(panel.viewAt(0)->plainText().contains(QStringLiteral("code 3")));
 
         int code2 = -99;
         panel.runProcess(QStringLiteral("ok"), QStringLiteral("sh"), {QStringLiteral("-c"), QStringLiteral("exit 0")}, QString(), [&](int c) {
@@ -756,10 +756,10 @@ private Q_SLOTS:
         w.applySnapshot(sampleSnapshot());
         QTreeWidget *t = w.tree();
         QCOMPARE(t->topLevelItemCount(), 5);
-        QCOMPARE(t->topLevelItem(0)->text(0), QStringLiteral("Contenedores (3)"));
-        QCOMPARE(t->topLevelItem(1)->text(0), QStringLiteral("Imágenes (4)")); // 2 tags + 2 dangling
-        QCOMPARE(t->topLevelItem(2)->text(0), QStringLiteral("Volúmenes (1)"));
-        QCOMPARE(t->topLevelItem(3)->text(0), QStringLiteral("Redes (2)"));
+        QCOMPARE(t->topLevelItem(0)->text(0), QStringLiteral("Containers (3)"));
+        QCOMPARE(t->topLevelItem(1)->text(0), QStringLiteral("Images (4)")); // 2 tags + 2 dangling
+        QCOMPARE(t->topLevelItem(2)->text(0), QStringLiteral("Volumes (1)"));
+        QCOMPARE(t->topLevelItem(3)->text(0), QStringLiteral("Networks (2)"));
         QCOMPARE(t->topLevelItem(4)->text(0), QStringLiteral("Pods (1)"));
 
         QTreeWidgetItem *containers = t->topLevelItem(0);
@@ -818,7 +818,7 @@ private Q_SLOTS:
         QCOMPARE(plugin->configPages(), 1);
         std::unique_ptr<KTextEditor::ConfigPage> page(plugin->configPage(0, nullptr));
         QVERIFY(page != nullptr);
-        QCOMPARE(page->name(), QStringLiteral("Contenedores"));
+        QCOMPARE(page->name(), QStringLiteral("Containers"));
         QSignalSpy changedSpy(page.get(), &KTextEditor::ConfigPage::changed);
         page->defaults();
         QVERIFY(changedSpy.count() >= 1);
@@ -971,7 +971,7 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(findItem(widget.tree(), ContainersWidget::KindContainer, id) && findItem(widget.tree(), ContainersWidget::KindContainer, id)->text(1) == QStringLiteral("exited"), 8000);
 
         // the log stream ends cleanly once the container is gone
-        QTRY_VERIFY_WITH_TIMEOUT(logView.plainText().contains(QStringLiteral("stream finalizado")), 8000);
+        QTRY_VERIFY_WITH_TIMEOUT(logView.plainText().contains(QStringLiteral("stream ended")), 8000);
 
         auto removed = syncRequest(engine, "DELETE", ContainerEngine::compat(QStringLiteral("/containers/%1?force=1").arg(id)));
         QVERIFY2(removed.ok(), qPrintable(removed.message()));

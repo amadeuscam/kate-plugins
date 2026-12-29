@@ -47,11 +47,11 @@ public:
         Q_UNUSED(plugin);
 
         auto *selectAct = actionCollection()->addAction(QStringLiteral("kate_python_env_select"));
-        selectAct->setText(QStringLiteral("Python: Seleccionar entorno / intérprete…"));
+        selectAct->setText(QStringLiteral("Python: Select Environment / Interpreter…"));
         connect(selectAct, &QAction::triggered, this, &PythonEnvView::showEnvMenu);
 
         auto *activateTermAct = actionCollection()->addAction(QStringLiteral("kate_python_env_activate_terminal"));
-        activateTermAct->setText(QStringLiteral("Python: Activar entorno en Terminal integrada"));
+        activateTermAct->setText(QStringLiteral("Python: Activate Environment in Embedded Terminal"));
         connect(activateTermAct, &QAction::triggered, this, [this]() {
             activateInEmbeddedTerminal(true);
         });
@@ -112,8 +112,8 @@ private Q_SLOTS:
 
         QAction *hdr = menu.addAction(
             m_projectRoot.isEmpty()
-                ? QStringLiteral("Entorno Python (sin proyecto)")
-                : QStringLiteral("Entorno Python · %1").arg(QFileInfo(m_projectRoot).fileName()));
+                ? QStringLiteral("Python Environment (no project)")
+                : QStringLiteral("Python Environment · %1").arg(QFileInfo(m_projectRoot).fileName()));
         hdr->setEnabled(false);
         menu.addSeparator();
 
@@ -149,7 +149,7 @@ private Q_SLOTS:
 
         if (!EnvDetector::activationCommand(m_activeEnv).isEmpty()) {
             QAction *termAct = menu.addAction(QIcon::fromTheme(QStringLiteral("utilities-terminal")),
-                                              QStringLiteral("Activar en Terminal integrada"));
+                                              QStringLiteral("Activate in Embedded Terminal"));
             connect(termAct, &QAction::triggered, this, [this]() {
                 activateInEmbeddedTerminal(true);
             });
@@ -157,7 +157,7 @@ private Q_SLOTS:
 
         if (QAction *restartLsp = findKateAction(QStringLiteral("lspclient_restart_server"))) {
             QAction *lspAct = menu.addAction(QIcon::fromTheme(QStringLiteral("view-refresh")),
-                                             QStringLiteral("Reiniciar servidor LSP con este entorno"));
+                                             QStringLiteral("Restart LSP Server with This Environment"));
             connect(lspAct, &QAction::triggered, this, [restartLsp]() {
                 restartLsp->trigger();
             });
@@ -167,17 +167,17 @@ private Q_SLOTS:
             const bool hasUv = !QStandardPaths::findExecutable(QStringLiteral("uv")).isEmpty();
             QAction *createVenvAct = menu.addAction(
                 QIcon::fromTheme(QStringLiteral("folder-new")),
-                hasUv ? QStringLiteral("Crear .venv aquí (con uv)…") : QStringLiteral("Crear .venv aquí (python3 -m venv)…"));
+                hasUv ? QStringLiteral("Create .venv here (with uv)…") : QStringLiteral("Create .venv here (python3 -m venv)…"));
             connect(createVenvAct, &QAction::triggered, this, &PythonEnvView::createProjectVenv);
         }
 
         QAction *browseAct = menu.addAction(QIcon::fromTheme(QStringLiteral("document-open")),
-                                            QStringLiteral("Elegir intérprete manualmente…"));
+                                            QStringLiteral("Choose Interpreter Manually…"));
         connect(browseAct, &QAction::triggered, this, &PythonEnvView::chooseCustomInterpreter);
 
         if (!m_activeEnv.pythonPath.isEmpty()) {
             QAction *copyAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")),
-                                              QStringLiteral("Copiar ruta del intérprete"));
+                                              QStringLiteral("Copy Interpreter Path"));
             connect(copyAct, &QAction::triggered, this, [this]() {
                 if (QApplication::clipboard()) {
                     QApplication::clipboard()->setText(m_activeEnv.pythonPath);
@@ -186,7 +186,7 @@ private Q_SLOTS:
         }
 
         QAction *refreshAct = menu.addAction(QIcon::fromTheme(QStringLiteral("view-refresh")),
-                                             QStringLiteral("Actualizar entornos"));
+                                             QStringLiteral("Refresh Environments"));
         connect(refreshAct, &QAction::triggered, this, &PythonEnvView::refreshEnvironments);
 
         menu.exec(m_statusButton->mapToGlobal(QPoint(0, -menu.sizeHint().height())));
@@ -379,7 +379,7 @@ private:
         }
         if (m_activeEnv.pythonPath.isEmpty()) {
             m_statusButton->setText(QStringLiteral("Py: —"));
-            m_statusButton->setToolTip(QStringLiteral("Selector de entorno Python — clic para elegir intérprete"));
+            m_statusButton->setToolTip(QStringLiteral("Python Environment Selector — click to choose interpreter"));
             return;
         }
 
@@ -387,13 +387,13 @@ private:
         m_statusButton->setText(label);
 
         QStringList tip;
-        tip << QStringLiteral("<b>Entorno Python activo</b>");
-        tip << QStringLiteral("Intérprete: <code>%1</code>").arg(m_activeEnv.pythonPath.toHtmlEscaped());
-        tip << QStringLiteral("Tipo: %1").arg(m_activeEnv.kind.toHtmlEscaped());
+        tip << QStringLiteral("<b>Active Python Environment</b>");
+        tip << QStringLiteral("Interpreter: <code>%1</code>").arg(m_activeEnv.pythonPath.toHtmlEscaped());
+        tip << QStringLiteral("Type: %1").arg(m_activeEnv.kind.toHtmlEscaped());
         if (!m_projectRoot.isEmpty()) {
-            tip << QStringLiteral("Proyecto: <code>%1</code>").arg(m_projectRoot.toHtmlEscaped());
+            tip << QStringLiteral("Project: <code>%1</code>").arg(m_projectRoot.toHtmlEscaped());
         }
-        tip << QStringLiteral("<i>Clic para cambiar de entorno o activar en terminal</i>");
+        tip << QStringLiteral("<i>Click to switch environment or activate in terminal</i>");
         m_statusButton->setToolTip(tip.join(QStringLiteral("<br/>")));
     }
 
@@ -535,7 +535,7 @@ private:
         const QString startDir = m_projectRoot.isEmpty() ? QDir::homePath() : m_projectRoot;
         const QString chosen = QFileDialog::getOpenFileName(
             m_mainWindow ? m_mainWindow->window() : nullptr,
-            QStringLiteral("Seleccionar ejecutable de Python"),
+            QStringLiteral("Select Python Executable"),
             startDir);
         if (chosen.isEmpty()) {
             return;
@@ -563,8 +563,8 @@ private:
         const QString targetVenv = QDir(m_projectRoot).filePath(QStringLiteral(".venv"));
         if (QFileInfo::exists(targetVenv)) {
             QMessageBox::information(m_mainWindow ? m_mainWindow->window() : nullptr,
-                                     QStringLiteral("Crear .venv"),
-                                     QStringLiteral("Ya existe un entorno en %1.").arg(targetVenv));
+                                     QStringLiteral("Create .venv"),
+                                     QStringLiteral("An environment already exists at %1.").arg(targetVenv));
             return;
         }
 
@@ -575,7 +575,7 @@ private:
             : QStringList{QStringLiteral("venv"), targetVenv};
 
         if (m_statusButton) {
-            m_statusButton->setText(QStringLiteral("Py: creando .venv…"));
+            m_statusButton->setText(QStringLiteral("Py: creating .venv…"));
         }
 
         auto *proc = new QProcess(this);
@@ -594,8 +594,8 @@ private:
             } else {
                 updateStatusButton();
                 QMessageBox::warning(m_mainWindow ? m_mainWindow->window() : nullptr,
-                                     QStringLiteral("Error al crear .venv"),
-                                     errOut.isEmpty() ? QStringLiteral("No se pudo crear .venv.") : errOut);
+                                     QStringLiteral("Error Creating .venv"),
+                                     errOut.isEmpty() ? QStringLiteral("Could not create .venv.") : errOut);
             }
         });
         proc->start(prog, args);

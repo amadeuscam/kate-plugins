@@ -71,9 +71,9 @@ class TestHelpers(unittest.TestCase):
         }
         rendered = format_context_block(ctx)
         self.assertIn("main.cpp", rendered)
-        self.assertIn("línea 12", rendered)
+        self.assertIn("line 12", rendered)
         self.assertIn("return 0;", rendered)
-        self.assertIn("referencia de contexto", rendered)
+        self.assertIn("context reference", rendered)
 
     def test_selection_focus_and_message_augmentation(self) -> None:
         ctx = {
@@ -94,26 +94,26 @@ class TestHelpers(unittest.TestCase):
         # Background context should preserve the window around the selected line in large files.
         bg = format_context_block(ctx, include_selection=False)
         self.assertIn("line_1500 = 1500", bg)
-        self.assertNotIn("Código seleccionado actualmente", bg)
+        self.assertNotIn("Currently selected code", bg)
 
         sel_block = format_selection_focus_block(ctx)
         self.assertIn("app.py", sel_block)
-        self.assertIn("líneas 1500-1502", sel_block)
-        self.assertIn("IMPORTANTE", sel_block)
+        self.assertIn("lines 1500-1502", sel_block)
+        self.assertIn("IMPORTANT", sel_block)
 
         msgs = [
-            ChatMessage("user", "Hola"),
-            ChatMessage("assistant", "Hola!"),
-            ChatMessage("user", "Optimiza esto"),
+            ChatMessage("user", "Hello"),
+            ChatMessage("assistant", "Hello!"),
+            ChatMessage("user", "Optimize this"),
         ]
         aug = augment_messages_with_selection(msgs, ctx)
-        self.assertEqual(aug[0].content, "Hola")
+        self.assertEqual(aug[0].content, "Hello")
         self.assertIn("line_1500 = 1500", aug[-1].content)
-        self.assertIn("Optimiza esto", aug[-1].content)
+        self.assertIn("Optimize this", aug[-1].content)
 
     def test_inline_edit_prompt_and_cleaning(self) -> None:
         req = InlineEditRequest(
-            instruction="Convierte a comprensión de lista",
+            instruction="Convert to a list comprehension",
             selected_text="res = []\nfor x in items:\n    res.append(x * 2)",
             prefix="def double_all(items):\n",
             suffix="\n    return res\n",
@@ -125,7 +125,7 @@ class TestHelpers(unittest.TestCase):
         sys_p, usr_p = build_inline_edit_messages(req)
         self.assertIn("<SELECTION>", sys_p)
         self.assertIn("<SELECTION>", usr_p)
-        self.assertIn("Convierte a comprensión de lista", usr_p)
+        self.assertIn("Convert to a list comprehension", usr_p)
 
         raw = "```python\nres = [x * 2 for x in items]\n```"
         self.assertEqual(clean_inline_edit(raw, req.selected_text), "res = [x * 2 for x in items]")
@@ -233,12 +233,12 @@ class TestProviders(unittest.TestCase):
         self.assertEqual(res, " + b")
 
         stream_lines = [
-            json.dumps({"message": {"content": "Hola "}, "done": False}),
-            json.dumps({"message": {"content": "mundo"}, "done": True}),
+            json.dumps({"message": {"content": "Hello "}, "done": False}),
+            json.dumps({"message": {"content": "world"}, "done": True}),
         ]
         with mock.patch("providers.ollama.http_stream_lines", return_value=iter(stream_lines)):
             chunks = list(provider.stream_chat(ChatRequest(messages=[ChatMessage("user", "hi")], model="m")))
-        self.assertEqual("".join(chunks), "Hola mundo")
+        self.assertEqual("".join(chunks), "Hello world")
 
     def test_openai_fim_and_stream(self) -> None:
         provider = OpenAICompatProvider("https://api.openai.com/v1", api_key="sk-test")
@@ -341,7 +341,7 @@ class TestProviders(unittest.TestCase):
                 "data: [DONE]",
             ]
             round2 = [
-                'data: {"choices": [{"delta": {"content": "Listo, URL actualizada."}}]}',
+                'data: {"choices": [{"delta": {"content": "Done, URL updated."}}]}',
                 "data: [DONE]",
             ]
 
@@ -356,7 +356,7 @@ class TestProviders(unittest.TestCase):
                 out = "".join(
                     provider.stream_chat(
                         ChatRequest(
-                            messages=[ChatMessage("user", "Cambia la URL")],
+                            messages=[ChatMessage("user", "Change the URL")],
                             model="inkling",
                             context={
                                 "agent_write": True,
@@ -369,8 +369,8 @@ class TestProviders(unittest.TestCase):
 
             self.assertEqual(len(calls), 2)
             self.assertIn("tools", calls[0])
-            self.assertIn("Editado", out)
-            self.assertIn("Listo, URL actualizada.", out)
+            self.assertIn("Edited", out)
+            self.assertIn("Done, URL updated.", out)
             self.assertEqual(nested.read_text(encoding="utf-8"), 'url = "https://example.com"\n')
 
     def test_gemini_fim_and_stream(self) -> None:
@@ -383,12 +383,12 @@ class TestProviders(unittest.TestCase):
         self.assertEqual(res, "42")
 
         sse_lines = [
-            'data: {"candidates": [{"content": {"parts": [{"text": "Hola "}]}}]}',
+            'data: {"candidates": [{"content": {"parts": [{"text": "Hello "}]}}]}',
             'data: {"candidates": [{"content": {"parts": [{"text": "Gemini"}]}}]}',
         ]
         with mock.patch("providers.gemini.http_stream_lines", return_value=iter(sse_lines)):
             chunks = list(provider.stream_chat(ChatRequest(messages=[ChatMessage("user", "hi")], model="gemini-2.5-pro")))
-        self.assertEqual("".join(chunks), "Hola Gemini")
+        self.assertEqual("".join(chunks), "Hello Gemini")
 
     def test_anthropic_fim_and_stream(self) -> None:
         provider = AnthropicProvider("https://api.anthropic.com/v1", api_key="ant-test")
@@ -400,13 +400,13 @@ class TestProviders(unittest.TestCase):
         self.assertEqual(res, "true")
 
         sse_lines = [
-            'data: {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Hola "}}',
+            'data: {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Hello "}}',
             'data: {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Claude"}}',
             'data: {"type": "message_stop"}',
         ]
         with mock.patch("providers.anthropic.http_stream_lines", return_value=iter(sse_lines)):
             chunks = list(provider.stream_chat(ChatRequest(messages=[ChatMessage("user", "hi")], model="claude-sonnet-4-5")))
-        self.assertEqual("".join(chunks), "Hola Claude")
+        self.assertEqual("".join(chunks), "Hello Claude")
 
 
 class TestHTTPServer(unittest.TestCase):
@@ -458,7 +458,7 @@ class TestHTTPServer(unittest.TestCase):
             },
             {"text": "std::cerr << msg << std::endl;"},
         ]
-        fake_provider.stream_chat.return_value = iter(["Parte 1. ", "Parte 2."])
+        fake_provider.stream_chat.return_value = iter(["Part 1. ", "Part 2."])
 
         with mock.patch("server.create_provider", return_value=fake_provider):
             req = urllib.request.Request(
@@ -476,7 +476,7 @@ class TestHTTPServer(unittest.TestCase):
 
             chat_req = urllib.request.Request(
                 self._url("/chat"),
-                data=json.dumps({"messages": [{"role": "user", "content": "Explica esto"}], "stream": True}).encode("utf-8"),
+                data=json.dumps({"messages": [{"role": "user", "content": "Explain this"}], "stream": True}).encode("utf-8"),
                 headers={"Content-Type": "application/json"},
                 method="POST",
             )
@@ -488,7 +488,7 @@ class TestHTTPServer(unittest.TestCase):
                 if line.startswith("data:")
             ]
             combined = "".join(ev.get("delta", "") for ev in events)
-            self.assertEqual(combined, "Parte 1. Parte 2.")
+            self.assertEqual(combined, "Part 1. Part 2.")
             self.assertTrue(events[-1].get("done"))
 
         # Verify /usage and /usage/accepted endpoints
@@ -520,7 +520,7 @@ class TestHTTPServer(unittest.TestCase):
                 self._url("/edit"),
                 data=json.dumps(
                     {
-                        "instruction": "Suma a y b",
+                        "instruction": "Add a and b",
                         "selected_text": "return 0",
                         "prefix": "def f(a, b):\n    ",
                         "suffix": "\n",
@@ -548,7 +548,7 @@ class TestHTTPServer(unittest.TestCase):
                 self._url("/edit"),
                 data=json.dumps(
                     {
-                        "instruction": "Multiplica a y b",
+                        "instruction": "Multiply a and b",
                         "selected_text": "return 0",
                         "stream": False,
                     }

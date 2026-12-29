@@ -388,7 +388,7 @@ class CopilotLspBridge:
             cmd = find_copilot_lsp_command(custom_path)
             if not cmd:
                 raise ProviderError(
-                    "No se encontró @github/copilot-language-server. Instálalo con:\n"
+                    "Could not find @github/copilot-language-server. Install it with:\n"
                     f"npm --prefix {LSP_DEFAULT_DIR} install @github/copilot-language-server",
                     status_code=503,
                 )
@@ -439,7 +439,7 @@ class CopilotLspBridge:
     def _write_message(self, msg: dict[str, Any]) -> None:
         proc = self._proc
         if proc is None or proc.stdin is None or proc.poll() is not None:
-            raise ProviderError("Copilot Language Server no está en ejecución", status_code=503)
+            raise ProviderError("Copilot Language Server is not running", status_code=503)
         payload = json.dumps(msg, separators=(",", ":")).encode("utf-8")
         header = f"Content-Length: {len(payload)}\r\n\r\n".encode("ascii")
         with self._write_lock:
@@ -461,7 +461,7 @@ class CopilotLspBridge:
             self._write_message({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
             if not ev.wait(timeout):
                 self._send_notification("$/cancelRequest", {"id": req_id})
-                raise ProviderError(f"Timeout esperando respuesta LSP ({method})", status_code=504)
+                raise ProviderError(f"Timed out waiting for LSP response ({method})", status_code=504)
             if "error" in box:
                 err = box["error"]
                 msg = err.get("message", str(err)) if isinstance(err, dict) else str(err)
@@ -619,7 +619,7 @@ class CopilotLspBridge:
                 "signed_in": False,
                 "status": "MissingLSP",
                 "user": "",
-                "message": "No está instalado @github/copilot-language-server",
+                "message": "@github/copilot-language-server is not installed",
                 "lsp_available": False,
                 "cli_available": bool(cli_bin),
             }
@@ -678,7 +678,7 @@ class CopilotLspBridge:
             return dict(self._cached_quota)
         lsp_cmd = find_copilot_lsp_command(custom_path)
         if not lsp_cmd:
-            return {"available": False, "error": "LSP no instalado"}
+            return {"available": False, "error": "LSP not installed"}
         try:
             self.ensure_started(custom_path)
             res = self._send_request("checkQuota", {}, timeout=8.0)
@@ -810,8 +810,8 @@ class GitHubCopilotProvider(BaseProvider):
         cli = find_copilot_cli_binary()
         if not cli:
             raise ProviderError(
-                "No se encontró la CLI oficial de GitHub Copilot (`copilot`). "
-                "Instálala o elige otro proveedor para el Chat.",
+                "Could not find the official GitHub Copilot CLI (`copilot`). "
+                "Install it or select another provider for Chat.",
                 status_code=503,
             )
 
@@ -834,24 +834,24 @@ class GitHubCopilotProvider(BaseProvider):
             agent_write = bool((req.context or {}).get("agent_write"))
             if agent_write:
                 prompt_parts.append(
-                    "Modo Agente activo: tienes permiso para editar archivos en el directorio de trabajo. "
-                    "Aplica los cambios solicitados directamente y resume brevemente qué modificaste."
+                    "Agent mode active: you have permission to edit files in the workspace directory. "
+                    "Apply the requested changes directly and briefly summarize what you modified."
                 )
             else:
                 prompt_parts.append(
-                    "Modo Chat en Kate (sin escritura directa en disco): NO intentes invocar herramientas de escritura, "
-                    "edición de archivos ni shell. Cuando el usuario pida añadir comentarios, corregir, refactorizar o modificar "
-                    "código, entrega el código resultante en un bloque Markdown (```lenguaje ... ```) para que el usuario "
-                    "pueda revisarlo en diff y aprobarlo con un clic en Kate."
+                    "Chat mode in Kate (no direct disk writes): do NOT attempt to invoke file-writing, "
+                    "file-editing, or shell tools. When the user asks to add comments, fix, refactor, or modify "
+                    "code, return the resulting code in a Markdown code block (```language ... ```) so the user "
+                    "can review it in a diff and approve it with one click in Kate."
                 )
             ctx_block = format_context_block(req.context, include_selection=False)
             if ctx_block:
                 prompt_parts.append(ctx_block)
 
             if len(req.messages) > 1:
-                hist_lines = ["## Historial de conversación"]
+                hist_lines = ["## Conversation History"]
                 for m in req.messages[:-1]:
-                    who = "Usuario" if m.role == "user" else "Asistente"
+                    who = "User" if m.role == "user" else "Assistant"
                     hist_lines.append(f"**{who}:**\n{m.content}")
                 prompt_parts.append("\n\n".join(hist_lines))
 
@@ -860,7 +860,7 @@ class GitHubCopilotProvider(BaseProvider):
                 prompt_parts.append(sel_block)
 
             if req.messages:
-                prompt_parts.append(f"## Solicitud actual\n{req.messages[-1].content}")
+                prompt_parts.append(f"## Current Request\n{req.messages[-1].content}")
 
             full_prompt = "\n\n".join(prompt_parts)
 
@@ -936,7 +936,7 @@ class GitHubCopilotProvider(BaseProvider):
                     elif isinstance(data.get("quota"), dict):
                         _LSP_BRIDGE.update_quota_from_cli(data["quota"])
                 elif ev_type in ("session.error", "error"):
-                    err_msg = str(data.get("message") or ev.get("message") or ev.get("error") or "Error de GitHub Copilot CLI")
+                    err_msg = str(data.get("message") or ev.get("message") or ev.get("error") or "GitHub Copilot CLI error")
                     raise ProviderError(err_msg, status_code=502)
 
             if not emitted_any_delta and final_message_fallback:
@@ -946,7 +946,7 @@ class GitHubCopilotProvider(BaseProvider):
             if ret != 0 and not emitted_any_delta and not final_message_fallback:
                 stderr_out = proc.stderr.read().strip() if proc.stderr else ""
                 raise ProviderError(
-                    stderr_out or f"GitHub Copilot CLI terminó con código {ret}",
+                    stderr_out or f"GitHub Copilot CLI exited with code {ret}",
                     status_code=502,
                 )
         finally:

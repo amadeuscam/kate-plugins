@@ -40,7 +40,7 @@ TodoTreeWidget::TodoTreeWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
 
     m_scanner = new TodoScanner(this);
     connect(m_scanner, &TodoScanner::scanStarted, this, [this]() {
-        m_titleLabel->setText(QStringLiteral("Escaneando…"));
+        m_titleLabel->setText(QStringLiteral("Scanning…"));
     });
     connect(m_scanner, &TodoScanner::scanFinished, this, &TodoTreeWidget::onScanFinished);
 
@@ -78,24 +78,24 @@ TodoTreeWidget::TodoTreeWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
         return btn;
     };
 
-    m_groupModeBtn = makeBtn(QStringLiteral("view-group"), QStringLiteral("#"), QStringLiteral("Agrupar por etiqueta / por archivo"));
+    m_groupModeBtn = makeBtn(QStringLiteral("view-group"), QStringLiteral("#"), QStringLiteral("Group by tag / by file"));
     m_groupModeBtn->setCheckable(true);
     connect(m_groupModeBtn, &QToolButton::toggled, this, [this](bool checked) {
         m_groupByTag = checked;
         rebuildTree();
     });
 
-    auto *expandBtn = makeBtn(QStringLiteral("expand-all"), QStringLiteral("⊞"), QStringLiteral("Expandir todo"));
+    auto *expandBtn = makeBtn(QStringLiteral("expand-all"), QStringLiteral("⊞"), QStringLiteral("Expand all"));
     connect(expandBtn, &QToolButton::clicked, this, [this]() {
         m_tree->expandAll();
     });
 
-    auto *collapseBtn = makeBtn(QStringLiteral("collapse-all"), QStringLiteral("⊟"), QStringLiteral("Colapsar todo"));
+    auto *collapseBtn = makeBtn(QStringLiteral("collapse-all"), QStringLiteral("⊟"), QStringLiteral("Collapse all"));
     connect(collapseBtn, &QToolButton::clicked, this, [this]() {
         m_tree->collapseAll();
     });
 
-    auto *refreshBtn = makeBtn(QStringLiteral("view-refresh"), QStringLiteral("↻"), QStringLiteral("Reescanear proyecto"));
+    auto *refreshBtn = makeBtn(QStringLiteral("view-refresh"), QStringLiteral("↻"), QStringLiteral("Rescan project"));
     connect(refreshBtn, &QToolButton::clicked, this, &TodoTreeWidget::refreshNow);
 
     rootLayout->addLayout(header);
@@ -108,7 +108,7 @@ TodoTreeWidget::TodoTreeWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
     const QStringList tags = {QString(), QStringLiteral("TODO"), QStringLiteral("FIXME"), QStringLiteral("BUG"), QStringLiteral("HACK"), QStringLiteral("NOTE")};
     for (const QString &tag : tags) {
         auto *btn = new QToolButton(this);
-        btn->setText(tag.isEmpty() ? QStringLiteral("Todos") : tag);
+        btn->setText(tag.isEmpty() ? QStringLiteral("All") : tag);
         btn->setCheckable(true);
         btn->setChecked(tag.isEmpty());
         btn->setAutoRaise(true);
@@ -131,7 +131,7 @@ TodoTreeWidget::TodoTreeWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
 
     // Filter search box
     m_filterEdit = new QLineEdit(this);
-    m_filterEdit->setPlaceholderText(QStringLiteral("Filtrar por texto o archivo…"));
+    m_filterEdit->setPlaceholderText(QStringLiteral("Filter by text or file…"));
     m_filterEdit->setClearButtonEnabled(true);
     connect(m_filterEdit, &QLineEdit::textChanged, this, [this]() {
         rebuildTree();
@@ -401,15 +401,15 @@ void TodoTreeWidget::onContextMenuRequested(const QPoint &pos)
         const int line = item->data(0, kLineRole).toInt();
         const QString msg = item->data(0, kMessageRole).toString();
 
-        menu.addAction(QIcon::fromTheme(QStringLiteral("go-jump")), QStringLiteral("Ir a la línea"), this, [this, item]() {
+        menu.addAction(QIcon::fromTheme(QStringLiteral("go-jump")), QStringLiteral("Go to line"), this, [this, item]() {
             jumpToItem(item);
         });
-        menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copiar texto"), this, [msg]() {
+        menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copy text"), this, [msg]() {
             if (QApplication::clipboard()) {
                 QApplication::clipboard()->setText(msg);
             }
         });
-        menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy-path")), QStringLiteral("Copiar ruta:línea"), this, [relPath, filePath, line]() {
+        menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy-path")), QStringLiteral("Copy path:line"), this, [relPath, filePath, line]() {
             if (QApplication::clipboard()) {
                 const QString loc = QStringLiteral("%1:%2").arg(relPath.isEmpty() ? filePath : relPath).arg(line);
                 QApplication::clipboard()->setText(loc);
@@ -417,6 +417,6 @@ void TodoTreeWidget::onContextMenuRequested(const QPoint &pos)
         });
         menu.addSeparator();
     }
-    menu.addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Reescanear proyecto"), this, &TodoTreeWidget::refreshNow);
+    menu.addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Rescan project"), this, &TodoTreeWidget::refreshNow);
     menu.exec(m_tree->viewport()->mapToGlobal(pos));
 }

@@ -62,7 +62,7 @@ bool parseBlame(const QByteArray &output, QVector<BlameLine> &result)
 QString BlameLine::inlineText() const
 {
     if (uncommitted) {
-        return QStringLiteral("Sin confirmar");
+        return QStringLiteral("Uncommitted");
     }
     return QStringLiteral("%1 · %2 · %3").arg(author, dateTime, summary);
 }

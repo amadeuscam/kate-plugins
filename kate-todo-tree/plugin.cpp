@@ -40,7 +40,7 @@ public:
         }
 
         auto *showAct = actionCollection()->addAction(QStringLiteral("kate_todo_tree_show"));
-        showAct->setText(QStringLiteral("TODO Tree: Mostrar panel de TODOs"));
+        showAct->setText(QStringLiteral("TODO Tree: Show TODOs Panel"));
         actionCollection()->setDefaultShortcut(showAct, QKeySequence(Qt::ALT | Qt::SHIFT | Qt::Key_T));
         connect(showAct, &QAction::triggered, this, [this]() {
             if (m_toolView && m_mainWindow) {
@@ -52,7 +52,7 @@ public:
         });
 
         auto *refreshAct = actionCollection()->addAction(QStringLiteral("kate_todo_tree_refresh"));
-        refreshAct->setText(QStringLiteral("TODO Tree: Reescanear proyecto"));
+        refreshAct->setText(QStringLiteral("TODO Tree: Rescan Project"));
         connect(refreshAct, &QAction::triggered, this, [this]() {
             if (m_widget) {
                 m_widget->refreshNow();

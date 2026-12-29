@@ -260,7 +260,7 @@ void GhostTextProvider::updateDisplayStrings()
         if (m_firstLine.trimmed().isEmpty() && lines.size() > 1) {
             m_firstLine = QStringLiteral("↵");
         }
-        badgeParts.append(QStringLiteral("+%1 líneas").arg(m_extraLines));
+        badgeParts.append(m_extraLines == 1 ? QStringLiteral("+1 line") : QStringLiteral("+%1 lines").arg(m_extraLines));
     }
     if (m_candidates.size() > 1) {
         badgeParts.append(QStringLiteral("%1/%2 · Alt+]").arg(m_candidateIndex + 1).arg(m_candidates.size()));
@@ -284,7 +284,8 @@ void GhostTextProvider::updateDisplayStrings()
         QString joined = tail.join(QLatin1Char('\n'));
         joined.replace(QLatin1Char('\t'), QStringLiteral("    "));
         if (truncated) {
-            joined.append(QStringLiteral("\n… (+%1 líneas más)").arg(m_extraLines - kMaxPreviewLines));
+            const int moreLines = m_extraLines - kMaxPreviewLines;
+            joined.append(moreLines == 1 ? QStringLiteral("\n… (+1 more line)") : QStringLiteral("\n… (+%1 more lines)").arg(moreLines));
         }
         m_extraLinesPreview = joined;
         m_popupLineCount = static_cast<int>(tail.size()) + (truncated ? 1 : 0);

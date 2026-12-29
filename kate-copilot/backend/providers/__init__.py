@@ -26,7 +26,7 @@ def create_provider(provider_name: str, config: dict[str, Any]) -> BaseProvider:
     name = (provider_name or "ollama").strip().lower()
     cls = PROVIDER_CLASSES.get(name)
     if cls is None:
-        raise ProviderError(f"Proveedor desconocido: {provider_name}", status_code=400)
+        raise ProviderError(f"Unknown provider: {provider_name}", status_code=400)
     provider_cfg = (config.get("providers") or {}).get(name) or {}
     base_url = resolve_base_url(name, provider_cfg)
     api_key = resolve_api_key(name, provider_cfg)

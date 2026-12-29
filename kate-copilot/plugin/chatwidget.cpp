@@ -173,7 +173,7 @@ QString languageFromExtension(const QString &filePath)
 ChatInputEdit::ChatInputEdit(QWidget *parent)
     : QPlainTextEdit(parent)
 {
-    setPlaceholderText(QStringLiteral("Pregunta algo a Kate Copilot… (Enter para enviar, Shift+Enter nueva línea)"));
+    setPlaceholderText(QStringLiteral("Ask Kate Copilot anything… (Enter to send, Shift+Enter for newline)"));
     setMaximumHeight(96);
     setMinimumHeight(54);
 }
@@ -209,7 +209,7 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     headerRow->setSpacing(4);
 
     m_statusLabel = new QLabel(QStringLiteral("●"), this);
-    m_statusLabel->setToolTip(QStringLiteral("Estado del backend local"));
+    m_statusLabel->setToolTip(QStringLiteral("Local backend status"));
     headerRow->addWidget(m_statusLabel);
 
     m_providerCombo = new QComboBox(this);
@@ -218,7 +218,7 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     m_providerCombo->addItem(QStringLiteral("OpenAI"), QStringLiteral("openai"));
     m_providerCombo->addItem(QStringLiteral("Gemini"), QStringLiteral("gemini"));
     m_providerCombo->addItem(QStringLiteral("Claude"), QStringLiteral("anthropic"));
-    m_providerCombo->setToolTip(QStringLiteral("Cambiar proveedor de Chat rápidamente"));
+    m_providerCombo->setToolTip(QStringLiteral("Quickly switch Chat provider"));
     connect(m_providerCombo, &QComboBox::currentIndexChanged, this, &ChatWidget::onQuickProviderChanged);
     headerRow->addWidget(m_providerCombo);
 
@@ -226,7 +226,7 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     m_modelCombo->setEditable(true);
     m_modelCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_modelCombo->setMinimumContentsLength(12);
-    m_modelCombo->setToolTip(QStringLiteral("Modelo de Chat (igual que en VS Code)"));
+    m_modelCombo->setToolTip(QStringLiteral("Chat model (same as VS Code)"));
     connect(m_modelCombo, &QComboBox::textActivated, this, &ChatWidget::onQuickModelChanged);
     if (m_modelCombo->lineEdit()) {
         connect(m_modelCombo->lineEdit(), &QLineEdit::editingFinished, this, [this]() {
@@ -237,13 +237,13 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
 
     auto *clearBtn = new QToolButton(this);
     clearBtn->setIcon(QIcon::fromTheme(QStringLiteral("edit-clear-all")));
-    clearBtn->setToolTip(QStringLiteral("Nueva conversación"));
+    clearBtn->setToolTip(QStringLiteral("New conversation"));
     connect(clearBtn, &QToolButton::clicked, this, &ChatWidget::onClearChat);
     headerRow->addWidget(clearBtn);
 
     auto *settingsBtn = new QToolButton(this);
     settingsBtn->setIcon(QIcon::fromTheme(QStringLiteral("configure")));
-    settingsBtn->setToolTip(QStringLiteral("Configurar Kate Copilot"));
+    settingsBtn->setToolTip(QStringLiteral("Configure Kate Copilot"));
     connect(settingsBtn, &QToolButton::clicked, this, &ChatWidget::onOpenSettings);
     headerRow->addWidget(settingsBtn);
 
@@ -252,19 +252,19 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     // Quick actions
     auto *quickRow = new QHBoxLayout();
     quickRow->setSpacing(5);
-    auto *explainBtn = new QPushButton(QStringLiteral("Explicar"), this);
+    auto *explainBtn = new QPushButton(QStringLiteral("Explain"), this);
     explainBtn->setObjectName(QStringLiteral("copilotQuickChip"));
-    explainBtn->setToolTip(QStringLiteral("Explicar la selección o archivo actual"));
+    explainBtn->setToolTip(QStringLiteral("Explain the current selection or file"));
     connect(explainBtn, &QPushButton::clicked, this, &ChatWidget::onExplainSelection);
 
-    auto *fixBtn = new QPushButton(QStringLiteral("Mejorar / Corregir"), this);
+    auto *fixBtn = new QPushButton(QStringLiteral("Improve / Fix"), this);
     fixBtn->setObjectName(QStringLiteral("copilotQuickChip"));
-    fixBtn->setToolTip(QStringLiteral("Detectar errores o mejorar la selección actual"));
+    fixBtn->setToolTip(QStringLiteral("Find bugs or improve the current selection"));
     connect(fixBtn, &QPushButton::clicked, this, &ChatWidget::onRefactorSelection);
 
-    auto *inlineBtn = new QPushButton(QIcon(QStringLiteral(":/icons/kate-copilot-inline.svg")), QStringLiteral("Edición inline"), this);
+    auto *inlineBtn = new QPushButton(QIcon(QStringLiteral(":/icons/kate-copilot-inline.svg")), QStringLiteral("Inline Edit"), this);
     inlineBtn->setObjectName(QStringLiteral("copilotQuickChip"));
-    inlineBtn->setToolTip(QStringLiteral("Editar la selección o generar código en el editor (Ctrl+Alt+I)"));
+    inlineBtn->setToolTip(QStringLiteral("Edit the selection or generate code in the editor (Ctrl+Alt+I)"));
     connect(inlineBtn, &QPushButton::clicked, this, &ChatWidget::inlineEditRequested);
 
     quickRow->addWidget(explainBtn);
@@ -307,26 +307,26 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     bottomRow->setContentsMargins(0, 2, 0, 0);
     bottomRow->setSpacing(6);
 
-    m_chkAgentWrite = new QCheckBox(QStringLiteral("Agente (editar)"), m_composerFrame);
+    m_chkAgentWrite = new QCheckBox(QStringLiteral("Agent (edit)"), m_composerFrame);
     m_chkAgentWrite->setChecked(false);
     m_chkAgentWrite->setToolTip(
-        QStringLiteral("Permitir al modelo editar archivos del proyecto directamente en disco (GitHub Copilot, llama-server y OpenAI con tool calling).\n"
-                       "Desactivado: propone el código en el chat con botón [✓ Aplicar] y vista diff."));
+        QStringLiteral("Allow the model to edit project files directly on disk (GitHub Copilot, llama-server, and OpenAI with tool calling).\n"
+                       "Disabled: proposes code in chat with a [✓ Apply] button and diff preview."));
     bottomRow->addWidget(m_chkAgentWrite);
 
     m_reasoningCombo = new QComboBox(m_composerFrame);
-    m_reasoningCombo->addItem(QStringLiteral("Razonar: Auto"), QString());
-    m_reasoningCombo->addItem(QStringLiteral("Razonar: Off"), QStringLiteral("none"));
-    m_reasoningCombo->addItem(QStringLiteral("Razonar: Bajo"), QStringLiteral("low"));
-    m_reasoningCombo->addItem(QStringLiteral("Razonar: Medio"), QStringLiteral("medium"));
-    m_reasoningCombo->addItem(QStringLiteral("Razonar: Alto"), QStringLiteral("high"));
+    m_reasoningCombo->addItem(QStringLiteral("Reasoning: Auto"), QString());
+    m_reasoningCombo->addItem(QStringLiteral("Reasoning: Off"), QStringLiteral("none"));
+    m_reasoningCombo->addItem(QStringLiteral("Reasoning: Low"), QStringLiteral("low"));
+    m_reasoningCombo->addItem(QStringLiteral("Reasoning: Medium"), QStringLiteral("medium"));
+    m_reasoningCombo->addItem(QStringLiteral("Reasoning: High"), QStringLiteral("high"));
     m_reasoningCombo->setToolTip(
-        QStringLiteral("Nivel de razonamiento (reasoning_effort) para modelos con pensamiento (llama-server, OpenAI, Ollama)"));
+        QStringLiteral("Reasoning level (reasoning_effort) for thinking models (llama-server, OpenAI, Ollama)"));
     connect(m_reasoningCombo, &QComboBox::currentIndexChanged, this, &ChatWidget::onQuickReasoningChanged);
     bottomRow->addWidget(m_reasoningCombo);
 
     bottomRow->addStretch();
-    m_sendBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-send")), QStringLiteral("Enviar"), m_composerFrame);
+    m_sendBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-send")), QStringLiteral("Send"), m_composerFrame);
     m_sendBtn->setObjectName(QStringLiteral("copilotSendBtn"));
     connect(m_sendBtn, &QPushButton::clicked, this, &ChatWidget::onSendOrStop);
     bottomRow->addWidget(m_sendBtn);
@@ -339,7 +339,7 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     footerRow->setContentsMargins(3, 0, 3, 0);
     footerRow->setSpacing(6);
 
-    m_contextFooterLabel = new QLabel(QStringLiteral("Contexto: calculando…"), this);
+    m_contextFooterLabel = new QLabel(QStringLiteral("Context: calculating…"), this);
     m_contextFooterLabel->setObjectName(QStringLiteral("copilotContextFooterLabel"));
     footerRow->addWidget(m_contextFooterLabel, 1);
 
@@ -406,7 +406,7 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     applyThemePolish();
     refreshSelectionStatus();
     onBackendStatusChanged(m_client->isBackendOnline(),
-                           m_client->isBackendOnline() ? QStringLiteral("Conectado") : QStringLiteral("Conectando..."));
+                           m_client->isBackendOnline() ? QStringLiteral("Connected") : QStringLiteral("Connecting..."));
     renderConversation(true);
 }
 
@@ -656,7 +656,7 @@ QString ChatWidget::formatSelectionSummary(const SelectionSnapshot &sel)
     const int lineCount = qMax(1, sel.endLine - sel.startLine + 1);
     const QString rangePart = (sel.startLine == sel.endLine)
         ? QStringLiteral("L%1").arg(sel.startLine)
-        : QStringLiteral("L%1–L%2 (%3 líneas)").arg(sel.startLine).arg(sel.endLine).arg(lineCount);
+        : QStringLiteral("L%1–L%2 (%3 lines)").arg(sel.startLine).arg(sel.endLine).arg(lineCount);
     if (!sel.filename.isEmpty()) {
         return QStringLiteral("%1 · %2").arg(sel.filename, rangePart);
     }
@@ -734,14 +734,14 @@ void ChatWidget::refreshContextChips()
                                   "QToolButton:hover { background-color: %4; border-color: %5; color: %6; }")
                                   .arg(ep.cardBg.name(), ep.mutedFg.name(), ep.border.name(), ep.accentSoftBg.name(), ep.accent.name(), ep.accentText.name());
 
-    // 1. "+ Contexto" picker button (VS Code style)
+    // 1. "+ Context" picker button (VS Code style)
     auto *addCtxBtn = new QToolButton(m_contextBar);
     addCtxBtn->setIcon(QIcon(QStringLiteral(":/icons/copilot-attach.svg")));
     addCtxBtn->setIconSize(QSize(13, 13));
-    addCtxBtn->setText(QStringLiteral("Contexto"));
+    addCtxBtn->setText(QStringLiteral("Context"));
     addCtxBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     addCtxBtn->setStyleSheet(addBtnCss);
-    addCtxBtn->setToolTip(QStringLiteral("Añadir o quitar archivos del contexto del chat"));
+    addCtxBtn->setToolTip(QStringLiteral("Add or remove files from chat context"));
     connect(addCtxBtn, &QToolButton::clicked, this, &ChatWidget::onAddContextMenu);
     layout->addWidget(addCtxBtn);
 
@@ -756,14 +756,15 @@ void ChatWidget::refreshContextChips()
             docChip->setText(QStringLiteral("%1  ×").arg(activeName));
             docChip->setStyleSheet(activeChipCss);
             docChip->setToolTip(
-                QStringLiteral("INCLUIDO en el contexto (%1 · %2 líneas).\nHaz clic para excluir el documento actual.")
+                QStringLiteral("INCLUDED in context (%1 · %2 %3).\nClick to exclude the active document.")
                     .arg(activePath.isEmpty() ? activeName : activePath)
-                    .arg(activeLines));
+                    .arg(activeLines)
+                    .arg(activeLines == 1 ? QStringLiteral("line") : QStringLiteral("lines")));
         } else {
             docChip->setText(QStringLiteral("%1  +").arg(activeName));
             docChip->setStyleSheet(excludedChipCss);
             docChip->setToolTip(
-                QStringLiteral("EXCLUIDO del contexto (%1).\nHaz clic para volver a incluir este documento.")
+                QStringLiteral("EXCLUDED from context (%1).\nClick to include this document again.")
                     .arg(activePath.isEmpty() ? activeName : activePath));
         }
         connect(docChip, &QToolButton::clicked, this, [this]() {
@@ -785,20 +786,20 @@ void ChatWidget::refreshContextChips()
             : QStringLiteral("L%1–L%2").arg(sel.startLine).arg(sel.endLine);
 
         if (m_includeSelection) {
-            selChip->setText(m_selectionPinned ? QStringLiteral("Fijada %1  ×").arg(rangeTxt)
-                                               : QStringLiteral("Selección %1  ×").arg(rangeTxt));
+            selChip->setText(m_selectionPinned ? QStringLiteral("Pinned %1  ×").arg(rangeTxt)
+                                               : QStringLiteral("Selection %1  ×").arg(rangeTxt));
             selChip->setStyleSheet(activeChipCss);
             const QStringList previewLines = sel.text.split(QLatin1Char('\n')).mid(0, 12);
-            QString tip = QStringLiteral("Selección INCLUIDA (%1). Haz clic para excluirla.\n\n%2")
+            QString tip = QStringLiteral("Selection INCLUDED (%1). Click to exclude.\n\n%2")
                               .arg(formatSelectionSummary(sel), previewLines.join(QLatin1Char('\n')));
             if (sel.text.count(QLatin1Char('\n')) >= 12) {
                 tip.append(QStringLiteral("\n…"));
             }
             selChip->setToolTip(tip);
         } else {
-            selChip->setText(QStringLiteral("Selección %1  +").arg(rangeTxt));
+            selChip->setText(QStringLiteral("Selection %1  +").arg(rangeTxt));
             selChip->setStyleSheet(excludedChipCss);
-            selChip->setToolTip(QStringLiteral("Selección EXCLUIDA. Haz clic para volver a incluirla."));
+            selChip->setToolTip(QStringLiteral("Selection EXCLUDED. Click to include it again."));
         }
         connect(selChip, &QToolButton::clicked, this, [this]() {
             m_includeSelection = !m_includeSelection;
@@ -809,17 +810,17 @@ void ChatWidget::refreshContextChips()
 
         if (m_includeSelection) {
             auto *pinBtn = new QToolButton(m_contextBar);
-            pinBtn->setText(m_selectionPinned ? QStringLiteral("Soltar") : QStringLiteral("Fijar"));
+            pinBtn->setText(m_selectionPinned ? QStringLiteral("Unpin") : QStringLiteral("Pin"));
             pinBtn->setCheckable(true);
             pinBtn->setChecked(m_selectionPinned);
             pinBtn->setStyleSheet(addBtnCss);
-            pinBtn->setToolTip(QStringLiteral("Fijar esta selección para que no se pierda al mover el cursor"));
+            pinBtn->setToolTip(QStringLiteral("Pin this selection so it is kept when moving the cursor"));
             connect(pinBtn, &QToolButton::toggled, this, &ChatWidget::onTogglePinSelection);
             layout->addWidget(pinBtn);
         }
     }
 
-    // 4. Extra attached files (chosen via "+ Contexto")
+    // 4. Extra attached files (chosen via "+ Context")
     for (const QString &filePath : std::as_const(m_attachedFilePaths)) {
         auto *fileChip = new QToolButton(m_contextBar);
         fileChip->setIcon(QIcon(QStringLiteral(":/icons/copilot-file.svg")));
@@ -827,7 +828,7 @@ void ChatWidget::refreshContextChips()
         fileChip->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         fileChip->setText(QStringLiteral("%1  ×").arg(QFileInfo(filePath).fileName()));
         fileChip->setStyleSheet(extraChipCss);
-        fileChip->setToolTip(QStringLiteral("Adjunto: %1\nHaz clic para quitarlo del contexto.").arg(filePath));
+        fileChip->setToolTip(QStringLiteral("Attached: %1\nClick to remove from context.").arg(filePath));
         connect(fileChip, &QToolButton::clicked, this, [this, filePath]() {
             m_attachedFilePaths.removeAll(filePath);
             m_lastContextSignature.clear();
@@ -972,16 +973,16 @@ void ChatWidget::updateContextFooter()
         m_contextProgress->setVisible(true);
         m_contextProgress->setValue(permille);
         m_contextFooterLabel->setText(
-            QStringLiteral("Contexto libre: %1 / %2 (%3%)")
+            QStringLiteral("Free context: %1 / %2 (%3%)")
                 .arg(fmtK(freeTok), fmtK(total))
                 .arg(qRound(freePct)));
 
         const QString tip = QStringLiteral(
-                                "Modelo: %1\n"
-                                "Ventana de contexto: %2 tokens\n"
-                                "Usado aprox.: ~%3 tokens (%4%)\n"
-                                "Contexto libre: ~%5 tokens (%6%)\n"
-                                "Incluye: prompt de sistema + historial + archivo actual + selección + adjuntos + borrador.")
+                                "Model: %1\n"
+                                "Context window: %2 tokens\n"
+                                "Approx. used: ~%3 tokens (%4%)\n"
+                                "Free context: ~%5 tokens (%6%)\n"
+                                "Includes: system prompt + history + active file + selection + attachments + draft.")
                                 .arg(curModel,
                                      QLocale().toString(total),
                                      QLocale().toString(used),
@@ -992,9 +993,9 @@ void ChatWidget::updateContextFooter()
         m_contextProgress->setToolTip(tip);
     } else {
         m_contextProgress->setVisible(false);
-        m_contextFooterLabel->setText(QStringLiteral("Contexto usado: ~%1 tokens").arg(fmtK(used)));
+        m_contextFooterLabel->setText(QStringLiteral("Context used: ~%1 tokens").arg(fmtK(used)));
         m_contextFooterLabel->setToolTip(
-            QStringLiteral("Modelo: %1\nTokens estimados en el envío actual: ~%2\n(El servidor no reportó el tamaño de ventana de contexto.)")
+            QStringLiteral("Model: %1\nEstimated tokens in current request: ~%2\n(The server did not report the context window size.)")
                 .arg(curModel, QLocale().toString(used)));
     }
 
@@ -1019,7 +1020,7 @@ void ChatWidget::onAddContextMenu()
         QAction *toggleActive = menu.addAction(
             QIcon(m_includeActiveFile ? QStringLiteral(":/icons/copilot-file.svg")
                                       : QStringLiteral(":/icons/copilot-file-off.svg")),
-            QStringLiteral("Archivo actual: %1").arg(activeDoc->documentName()));
+            QStringLiteral("Active file: %1").arg(activeDoc->documentName()));
         toggleActive->setCheckable(true);
         toggleActive->setChecked(m_includeActiveFile);
         connect(toggleActive, &QAction::toggled, this, [this](bool on) {
@@ -1047,7 +1048,7 @@ void ChatWidget::onAddContextMenu()
     }
 
     if (!otherDocs.isEmpty()) {
-        menu.addSection(QStringLiteral("Archivos abiertos en Kate"));
+        menu.addSection(QStringLiteral("Open files in Kate"));
         for (KTextEditor::Document *d : otherDocs) {
             const QString path = d->url().toLocalFile();
             QAction *act = menu.addAction(QIcon(QStringLiteral(":/icons/copilot-file.svg")), d->documentName());
@@ -1068,7 +1069,7 @@ void ChatWidget::onAddContextMenu()
         }
 
         menu.addSeparator();
-        QAction *addAllAct = menu.addAction(QStringLiteral("Adjuntar todos los abiertos"));
+        QAction *addAllAct = menu.addAction(QStringLiteral("Attach all open files"));
         connect(addAllAct, &QAction::triggered, this, [this, otherDocs]() {
             for (KTextEditor::Document *d : otherDocs) {
                 const QString path = d->url().toLocalFile();
@@ -1083,11 +1084,11 @@ void ChatWidget::onAddContextMenu()
 
     menu.addSeparator();
     QAction *pickFileAct = menu.addAction(QIcon::fromTheme(QStringLiteral("document-open")),
-                                          QStringLiteral("Elegir archivo del proyecto…"));
+                                          QStringLiteral("Choose project file…"));
     connect(pickFileAct, &QAction::triggered, this, [this, activePath]() {
         const QString startDir = currentWorkspaceDir();
         const QStringList picked = QFileDialog::getOpenFileNames(
-            this, QStringLiteral("Adjuntar archivos al contexto de Kate Copilot"), startDir);
+            this, QStringLiteral("Attach files to Kate Copilot context"), startDir);
         for (const QString &p : picked) {
             if (!p.isEmpty() && p != activePath && !m_attachedFilePaths.contains(p) && m_attachedFilePaths.size() < 6) {
                 m_attachedFilePaths.append(p);
@@ -1099,7 +1100,7 @@ void ChatWidget::onAddContextMenu()
 
     if (!m_attachedFilePaths.isEmpty()) {
         QAction *clearExtraAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-clear")),
-                                                QStringLiteral("Quitar archivos adjuntos (%1)").arg(m_attachedFilePaths.size()));
+                                                QStringLiteral("Remove attached files (%1)").arg(m_attachedFilePaths.size()));
         connect(clearExtraAct, &QAction::triggered, this, [this]() {
             m_attachedFilePaths.clear();
             m_lastContextSignature.clear();
@@ -1262,12 +1263,12 @@ void ChatWidget::focusInputWithSelection()
 
 void ChatWidget::onExplainSelection()
 {
-    sendPromptWithSelection(QStringLiteral("Explica qué hace este código paso a paso y señala posibles problemas."));
+    sendPromptWithSelection(QStringLiteral("Explain what this code does step by step and point out any potential issues."));
 }
 
 void ChatWidget::onRefactorSelection()
 {
-    sendPromptWithSelection(QStringLiteral("Revisa este código, corrige cualquier bug y propón una versión más limpia."));
+    sendPromptWithSelection(QStringLiteral("Review this code, fix any bugs, and suggest a cleaner version."));
 }
 
 void ChatWidget::onOpenSettings()
@@ -1299,14 +1300,14 @@ void ChatWidget::setStreamingUi(bool streaming)
         const auto ep = KateCopilotUI::EditorPalette::fromEditor(palette());
         const QColor stopBg = ep.errorFg;
         const QColor stopHover = ep.isDark ? stopBg.lighter(112) : stopBg.darker(110);
-        m_sendBtn->setText(QStringLiteral("Detener"));
+        m_sendBtn->setText(QStringLiteral("Stop"));
         m_sendBtn->setIcon(QIcon::fromTheme(QStringLiteral("process-stop")));
         m_sendBtn->setStyleSheet(QStringLiteral(
                                      "QPushButton { background-color: %1; color: #ffffff; border: none; border-radius: 6px; padding: 5px 14px; font-weight: 600; }"
                                      "QPushButton:hover { background-color: %2; }")
                                      .arg(stopBg.name(), stopHover.name()));
     } else {
-        m_sendBtn->setText(QStringLiteral("Enviar"));
+        m_sendBtn->setText(QStringLiteral("Send"));
         m_sendBtn->setIcon(QIcon::fromTheme(QStringLiteral("document-send")));
         applyThemePolish();
     }
@@ -1436,7 +1437,7 @@ QJsonObject ChatWidget::buildEditorContext(QVector<ContextBadgeItem> *contextIte
 
     if (m_chkAgentWrite && m_chkAgentWrite->isChecked()) {
         ctx.insert(QStringLiteral("agent_write"), true);
-        items.append({QStringLiteral("agent"), QStringLiteral("Agente (edición directa)")});
+        items.append({QStringLiteral("agent"), QStringLiteral("Agent (direct edit)")});
     }
 
     if (contextItemsOut) {
@@ -1589,18 +1590,18 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
                         "style=\"margin-top:6px; border:1px solid %1; background-color:%2;\">"
                         "<tr><td style=\"padding:12px 14px;\">"
                         "<p style=\"margin:0 0 6px 0; font-size:14px; font-weight:700; color:%3;\">"
-                        "<img src=\"copilot-icon://bot\" width=\"15\" height=\"15\" style=\"vertical-align:middle;\"/>&nbsp; Kate Copilot listo</p>"
+                        "<img src=\"copilot-icon://bot\" width=\"15\" height=\"15\" style=\"vertical-align:middle;\"/>&nbsp; Kate Copilot ready</p>"
                         "<p style=\"margin:0 0 8px 0; font-size:12px; color:%4; line-height:1.5;\">"
-                        "Tema sincronizado con el editor: <b style=\"color:%5;\">%6</b></p>"
+                        "Synced with editor theme: <b style=\"color:%5;\">%6</b></p>"
                         "<p style=\"margin:0 0 6px 0; font-size:12px; color:%4; line-height:1.55;\">"
-                        "• Usa los chips de <b>Contexto</b> abajo para incluir o excluir el archivo actual con un clic, o adjuntar otros archivos.<br/>"
-                        "• Pulsa <code style=\"%7\">&nbsp;Ctrl+Alt+I&nbsp;</code> para <b>Edición inline</b> con vista diff.<br/>"
+                        "• Use the <b>Context</b> chips below to include or exclude the active file in one click, or attach other files.<br/>"
+                        "• Press <code style=\"%7\">&nbsp;Ctrl+Alt+I&nbsp;</code> for <b>Inline Edit</b> with diff preview.<br/>"
                         "• <b>Ghost text:</b> "
-                        "<code style=\"%7\">&nbsp;Tab&nbsp;</code> aceptar · "
-                        "<code style=\"%7\">&nbsp;Ctrl+→&nbsp;</code> palabra · "
-                        "<code style=\"%7\">&nbsp;Alt+]&nbsp;</code> siguiente · "
-                        "<code style=\"%7\">&nbsp;Esc&nbsp;</code> descartar · "
-                        "<code style=\"%7\">&nbsp;Alt+\\&nbsp;</code> forzar"
+                        "<code style=\"%7\">&nbsp;Tab&nbsp;</code> accept · "
+                        "<code style=\"%7\">&nbsp;Ctrl+→&nbsp;</code> word · "
+                        "<code style=\"%7\">&nbsp;Alt+]&nbsp;</code> next · "
+                        "<code style=\"%7\">&nbsp;Esc&nbsp;</code> dismiss · "
+                        "<code style=\"%7\">&nbsp;Alt+\\&nbsp;</code> trigger"
                         "</p></td></tr></table>")
                         .arg(asstBorder, asstBg, badgeCol, mutedCol, ep.editorFg.name(), ep.themeName.toHtmlEscaped(), kbdStyle));
     } else {
@@ -1637,7 +1638,7 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
                     }
                 } else {
                     badgeHtml = QStringLiteral(
-                                    "<div style=\"margin-bottom:4px; font-size:10px; color:%1; font-style:italic;\">Sin archivo en contexto</div>")
+                                    "<div style=\"margin-bottom:4px; font-size:10px; color:%1; font-style:italic;\">No file in context</div>")
                                     .arg(mutedCol);
                 }
                 const QString body = turn.content.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br/>"));
@@ -1648,7 +1649,7 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
                                 "<td width=\"3\" style=\"background-color:%3;\"></td>"
                                 "<td style=\"padding:8px 10px;\">"
                                 "%4"
-                                "<div style=\"margin-bottom:3px; font-size:11px; font-weight:700; color:%5;\">TÚ</div>"
+                                "<div style=\"margin-bottom:3px; font-size:11px; font-weight:700; color:%5;\">YOU</div>"
                                 "<div style=\"color:%6; line-height:1.45;\">%7</div>"
                                 "</td></tr></table>")
                                 .arg(userBorder, userBg, accentCol, badgeHtml, badgeCol, ep.editorFg.name(), body));
@@ -1657,8 +1658,8 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
                 QString body;
                 if (turn.content.isEmpty()) {
                     body = isActiveStreamingTurn
-                        ? QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">Pensando…</p>").arg(mutedCol)
-                        : QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">(El modelo terminó sin devolver contenido de respuesta.)</p>").arg(mutedCol);
+                        ? QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">Thinking…</p>").arg(mutedCol)
+                        : QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">(The model finished without returning any response content.)</p>").arg(mutedCol);
                 } else if (!isActiveStreamingTurn
                            && !turn.cachedHtml.isEmpty()
                            && turn.cachedThemeName == ep.themeName
@@ -1794,26 +1795,26 @@ void ChatWidget::applyCodeBlockWithDiffApproval(int index)
     bool applyToSelection = false;
     KTextEditor::Range targetRange = doc->documentRange();
     QString originalText = doc->text();
-    QString targetTitle = QStringLiteral("Archivo completo: %1").arg(doc->documentName());
+    QString targetTitle = QStringLiteral("Full file: %1").arg(doc->documentName());
 
     if (view->selection() && !view->selectionText().isEmpty()) {
         applyToSelection = true;
         targetRange = view->selectionRange();
         originalText = view->selectionText();
         const auto lines = effectiveOneBasedLines(targetRange);
-        targetTitle = QStringLiteral("Selección en %1 (L%2–L%3)").arg(doc->documentName()).arg(lines.first).arg(lines.second);
+        targetTitle = QStringLiteral("Selection in %1 (L%2–L%3)").arg(doc->documentName()).arg(lines.first).arg(lines.second);
     } else {
         const SelectionSnapshot &snap = m_selectionPinned && m_pinnedSelection.isValid() ? m_pinnedSelection : m_lastSentSelection;
         if (snap.isValid() && snap.doc == doc && snap.range.isValid() && doc->text(snap.range) == snap.text) {
             applyToSelection = true;
             targetRange = snap.range;
             originalText = snap.text;
-            targetTitle = QStringLiteral("Selección en %1 (L%2–L%3)").arg(doc->documentName()).arg(snap.startLine).arg(snap.endLine);
+            targetTitle = QStringLiteral("Selection in %1 (L%2–L%3)").arg(doc->documentName()).arg(snap.startLine).arg(snap.endLine);
         }
     }
 
     QDialog dlg(this);
-    dlg.setWindowTitle(QStringLiteral("Aprobar cambios — Kate Copilot"));
+    dlg.setWindowTitle(QStringLiteral("Approve Changes — Kate Copilot"));
     dlg.resize(780, 520);
 
     const auto ep = KateCopilotUI::EditorPalette::fromEditor(palette());
@@ -1826,7 +1827,7 @@ void ChatWidget::applyCodeBlockWithDiffApproval(int index)
     const QString diffHtml = InlineEditWidget::renderUnifiedDiffHtml(originalText, proposed, true, ep.isDark, added, removed);
 
     auto *hdr = new QLabel(
-        QStringLiteral("<b>%1</b> &nbsp; (<span style=\"color:%2;\">+%3</span> / <span style=\"color:%4;\">-%5</span> líneas)")
+        QStringLiteral("<b>%1</b> &nbsp; (<span style=\"color:%2;\">+%3</span> / <span style=\"color:%4;\">-%5</span> lines)")
             .arg(targetTitle.toHtmlEscaped(), ep.successFg.name())
             .arg(added)
             .arg(ep.errorFg.name())
@@ -1844,12 +1845,12 @@ void ChatWidget::applyCodeBlockWithDiffApproval(int index)
     vbox->addWidget(browser, 1);
 
     auto *buttons = new QDialogButtonBox(&dlg);
-    auto *approveBtn = buttons->addButton(QStringLiteral("✓ Aprobar y aplicar"), QDialogButtonBox::AcceptRole);
+    auto *approveBtn = buttons->addButton(QStringLiteral("✓ Approve & Apply"), QDialogButtonBox::AcceptRole);
     approveBtn->setStyleSheet(QStringLiteral(
                                   "QPushButton { background-color: %1; color: %2; border: none; border-radius: 6px; padding: 6px 14px; font-weight: 600; }"
                                   "QPushButton:hover { background-color: %3; }")
                                   .arg(ep.accent.name(), ep.buttonFg.name(), ep.accentHover.name()));
-    buttons->addButton(QStringLiteral("Cancelar"), QDialogButtonBox::RejectRole);
+    buttons->addButton(QStringLiteral("Cancel"), QDialogButtonBox::RejectRole);
     connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     vbox->addWidget(buttons);
@@ -1893,7 +1894,7 @@ void ChatWidget::insertCodeBlock(int index, bool replaceSelection)
             return;
         }
         m_history.append({QStringLiteral("error"),
-                          QStringLiteral("No hay texto seleccionado en el editor para reemplazar. Selecciona el bloque destino o usa [Insertar]."),
+                          QStringLiteral("No text is selected in the editor to replace. Select the target block or use [Insert]."),
                           {},
                           QString()});
         renderConversation(true);

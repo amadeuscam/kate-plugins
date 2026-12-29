@@ -37,7 +37,7 @@ SignaturePopupWidget::SignaturePopupWidget(QWidget *parent)
     m_prevBtn->setText(QStringLiteral("▲"));
     m_prevBtn->setAutoRaise(true);
     m_prevBtn->setFocusPolicy(Qt::NoFocus);
-    m_prevBtn->setToolTip(QStringLiteral("Sobrecarga anterior (Alt+↑)"));
+    m_prevBtn->setToolTip(QStringLiteral("Previous overload (Alt+↑)"));
     connect(m_prevBtn, &QToolButton::clicked, this, &SignaturePopupWidget::previousSignature);
     ovLayout->addWidget(m_prevBtn);
 
@@ -49,7 +49,7 @@ SignaturePopupWidget::SignaturePopupWidget(QWidget *parent)
     m_nextBtn->setText(QStringLiteral("▼"));
     m_nextBtn->setAutoRaise(true);
     m_nextBtn->setFocusPolicy(Qt::NoFocus);
-    m_nextBtn->setToolTip(QStringLiteral("Siguiente sobrecarga (Alt+↓)"));
+    m_nextBtn->setToolTip(QStringLiteral("Next overload (Alt+↓)"));
     connect(m_nextBtn, &QToolButton::clicked, this, &SignaturePopupWidget::nextSignature);
     ovLayout->addWidget(m_nextBtn);
     ovLayout->addStretch();

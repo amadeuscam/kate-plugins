@@ -151,7 +151,7 @@ public:
         auto *metadataLayout = new QFormLayout;
         metadataLayout->setHorizontalSpacing(16);
         metadataLayout->setVerticalSpacing(7);
-        metadataLayout->addRow(QStringLiteral("Fecha"), m_date);
+        metadataLayout->addRow(QStringLiteral("Date"), m_date);
         metadataLayout->addRow(QStringLiteral("Commit"), m_hash);
         detailsLayout->addLayout(metadataLayout);
         layout->addWidget(m_details);
@@ -178,10 +178,10 @@ public:
         if (!gitIcon.isNull()) {
             m_gitIcon->setPixmap(gitIcon.pixmap(m_gitIcon->size(), devicePixelRatioF()));
         }
-        m_summary->setText(line.uncommitted ? QStringLiteral("Sin confirmar") : line.summary);
+        m_summary->setText(line.uncommitted ? QStringLiteral("Uncommitted") : line.summary);
         m_details->setVisible(!line.uncommitted);
         if (line.uncommitted) {
-            m_summary->setText(QStringLiteral("Esta linea tiene cambios sin confirmar"));
+            m_summary->setText(QStringLiteral("This line has uncommitted changes"));
         } else {
             const QStringList words = line.author.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
             QString initials = words.isEmpty() ? QStringLiteral("?") : words.first().left(1);
@@ -476,7 +476,7 @@ private:
         });
         connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
             if (error == QProcess::FailedToStart) {
-                qWarning("Git Blame por linea: %s", qPrintable(process->errorString()));
+                qWarning("Inline Git Blame: %s", qPrintable(process->errorString()));
                 if (m_process == process) {
                     m_process = nullptr;
                 }
@@ -495,10 +495,10 @@ private:
                     publishInlineNote();
                     Q_EMIT inlineNotesReset();
                 } else {
-                    qWarning("Git Blame por linea: respuesta de git invalida");
+                    qWarning("Inline Git Blame: invalid git output");
                 }
             } else {
-                qInfo("Git Blame por linea: %s", process->readAllStandardError().constData());
+                qInfo("Inline Git Blame: %s", process->readAllStandardError().constData());
             }
             process->deleteLater();
         });

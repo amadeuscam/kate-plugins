@@ -305,7 +305,7 @@ private Q_SLOTS:
 
         std::unique_ptr<KTextEditor::ConfigPage> page(plugin->configPage(0, nullptr));
         QVERIFY(page != nullptr);
-        QCOMPARE(page->name(), QStringLiteral("Explorador de archivos"));
+        QCOMPARE(page->name(), QStringLiteral("File Explorer"));
         QVERIFY(!page->fullName().isEmpty());
         QSignalSpy changedSpy(page.get(), &KTextEditor::ConfigPage::changed);
         page->defaults();

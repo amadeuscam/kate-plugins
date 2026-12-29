@@ -29,7 +29,7 @@ class GeminiProvider(BaseProvider):
     def _require_key(self) -> str:
         if not self.api_key:
             raise ProviderError(
-                "Falta la API key de Gemini. Configúrala en Preferencias -> Kate Copilot o define GEMINI_API_KEY.",
+                "Missing Gemini API key. Configure it in Settings -> Configure Kate -> Kate Copilot or set GEMINI_API_KEY.",
                 status_code=401,
             )
         return self.api_key

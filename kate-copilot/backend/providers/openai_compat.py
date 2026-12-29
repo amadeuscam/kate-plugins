@@ -256,7 +256,7 @@ class OpenAICompatProvider(BaseProvider):
                 if tools_enabled and exc.status_code in (400, 404, 422):
                     tools_enabled = False
                     yield (
-                        "> *Este servidor/modelo no soporta tool calling (`tools`); respondiendo en modo chat normal.*\n\n"
+                        "> *This server/model does not support tool calling (`tools`); replying in normal chat mode.*\n\n"
                     )
                     continue
                 raise
@@ -267,8 +267,8 @@ class OpenAICompatProvider(BaseProvider):
             if not tool_calls_by_idx:
                 if not emitted_content and finish_reason == "length":
                     yield (
-                        "\n*El modelo alcanzó el límite de `max_tokens` durante el razonamiento antes de escribir la respuesta final. "
-                        "Puedes aumentar `max_tokens` o reducir el contexto.*"
+                        "\n*The model reached the `max_tokens` limit during reasoning before writing the final answer. "
+                        "You can increase `max_tokens` or reduce the context.*"
                     )
                 break
 
@@ -291,7 +291,7 @@ class OpenAICompatProvider(BaseProvider):
                 except json.JSONDecodeError as exc:
                     parsed_args = {}
                     result_obj: dict[str, Any] = {"ok": False, "error": f"Invalid JSON arguments: {exc}"}
-                    note = f"> **Error de argumentos ({fn_name}):** JSON inválido"
+                    note = f"> **Argument error ({fn_name}):** invalid JSON"
                 else:
                     result_obj, note = execute_agent_tool(fn_name, parsed_args, workspace_dir, active_file_path)
 

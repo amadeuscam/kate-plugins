@@ -51,21 +51,21 @@ LogView::LogView(QWidget *parent)
     m_toolLayout->setSpacing(2);
 
     m_search = new QLineEdit(bar);
-    m_search->setPlaceholderText(QStringLiteral("Buscar en el log…"));
+    m_search->setPlaceholderText(QStringLiteral("Search in log…"));
     m_search->setClearButtonEnabled(true);
     m_search->setMaximumWidth(260);
     m_toolLayout->addWidget(m_search);
 
-    auto *prev = makeToolButton(bar, QStringLiteral("go-up-search"), QStringLiteral("↑"), QStringLiteral("Coincidencia anterior (Mayús+Enter)"));
-    auto *next = makeToolButton(bar, QStringLiteral("go-down-search"), QStringLiteral("↓"), QStringLiteral("Siguiente coincidencia (Enter)"));
+    auto *prev = makeToolButton(bar, QStringLiteral("go-up-search"), QStringLiteral("↑"), QStringLiteral("Previous match (Shift+Enter)"));
+    auto *next = makeToolButton(bar, QStringLiteral("go-down-search"), QStringLiteral("↓"), QStringLiteral("Next match (Enter)"));
     m_toolLayout->addWidget(prev);
     m_toolLayout->addWidget(next);
     m_toolLayout->addStretch(1);
 
-    m_followBtn = makeToolButton(bar, QStringLiteral("go-bottom"), QStringLiteral("⤓"), QStringLiteral("Seguir salida (auto-scroll)"), true);
+    m_followBtn = makeToolButton(bar, QStringLiteral("go-bottom"), QStringLiteral("⤓"), QStringLiteral("Follow output (auto-scroll)"), true);
     m_followBtn->setChecked(true);
-    auto *wrapBtn = makeToolButton(bar, QStringLiteral("text-wrap"), QStringLiteral("↩"), QStringLiteral("Ajuste de línea"), true);
-    auto *clearBtn = makeToolButton(bar, QStringLiteral("edit-clear-all"), QStringLiteral("✕"), QStringLiteral("Limpiar"));
+    auto *wrapBtn = makeToolButton(bar, QStringLiteral("text-wrap"), QStringLiteral("↩"), QStringLiteral("Word wrap"), true);
+    auto *clearBtn = makeToolButton(bar, QStringLiteral("edit-clear-all"), QStringLiteral("✕"), QStringLiteral("Clear"));
     m_toolLayout->addWidget(m_followBtn);
     m_toolLayout->addWidget(wrapBtn);
     m_toolLayout->addWidget(clearBtn);
@@ -315,14 +315,14 @@ void ContainerLogSession::start(bool timestamps)
             m_view->appendBytes(f.data);
         }
         if (!error.isEmpty()) {
-            m_view->appendNotice(QStringLiteral("[error de conexión: %1]").arg(error));
+            m_view->appendNotice(QStringLiteral("[connection error: %1]").arg(error));
         } else if (*httpStatus >= 400) {
             ContainerEngine::Reply r;
             r.status = status;
             r.body = *errorBody;
             m_view->appendNotice(QStringLiteral("[error: %1]").arg(r.message()));
         } else {
-            m_view->appendNotice(QStringLiteral("[stream finalizado: el contenedor se detuvo o fue eliminado]"));
+            m_view->appendNotice(QStringLiteral("[stream ended: container stopped or removed]"));
         }
         Q_EMIT stateChanged();
     });
@@ -442,8 +442,8 @@ void LogPanel::openContainerLogs(ContainerEngine *engine, const QString &id, con
     auto *session = new ContainerLogSession(engine, id, name, m_tail, view, this);
     m_sessions.insert(key, session);
 
-    auto *tsBtn = makeToolButton(view, QStringLiteral("clock"), QStringLiteral("🕒"), QStringLiteral("Mostrar marcas de tiempo"), true);
-    auto *reconnectBtn = makeToolButton(view, QStringLiteral("view-refresh"), QStringLiteral("↻"), QStringLiteral("Reconectar / recargar logs"));
+    auto *tsBtn = makeToolButton(view, QStringLiteral("clock"), QStringLiteral("🕒"), QStringLiteral("Show timestamps"), true);
+    auto *reconnectBtn = makeToolButton(view, QStringLiteral("view-refresh"), QStringLiteral("↻"), QStringLiteral("Reconnect / reload logs"));
     view->addToolButton(tsBtn);
     view->addToolButton(reconnectBtn);
     connect(tsBtn, &QToolButton::toggled, session, [view, session](bool on) {
@@ -466,7 +466,7 @@ QProcess *LogPanel::runProcess(const QString &title, const QString &program, con
     LogView *view = createView(key, QStringLiteral("⚙ ") + title);
     view->appendNotice(QStringLiteral("$ %1 %2").arg(program, args.join(QLatin1Char(' '))));
     if (!workDir.isEmpty()) {
-        view->appendNotice(QStringLiteral("(en %1)").arg(workDir));
+        view->appendNotice(QStringLiteral("(in %1)").arg(workDir));
     }
 
     auto *proc = new QProcess(this);
@@ -494,8 +494,8 @@ QProcess *LogPanel::runProcess(const QString &title, const QString &program, con
         *finishedOnce = true;
         if (pv) {
             pv->appendBytes(proc->readAll());
-            pv->appendNotice(st == QProcess::CrashExit ? QStringLiteral("[proceso terminado abruptamente]")
-                                                       : QStringLiteral("[proceso terminó con código %1]").arg(code));
+            pv->appendNotice(st == QProcess::CrashExit ? QStringLiteral("[process crashed]")
+                                                       : QStringLiteral("[process exited with code %1]").arg(code));
         }
         const int idx = indexOfKey(key);
         if (idx >= 0) {
@@ -511,7 +511,7 @@ QProcess *LogPanel::runProcess(const QString &title, const QString &program, con
         }
         *finishedOnce = true;
         if (pv) {
-            pv->appendNotice(QStringLiteral("[no se pudo ejecutar el comando: ¿está instalado y en el PATH?]"));
+            pv->appendNotice(QStringLiteral("[failed to start command: is it installed and in PATH?]"));
         }
         if (onFinished) {
             onFinished(-1);

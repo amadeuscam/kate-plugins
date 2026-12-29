@@ -30,27 +30,27 @@ private Q_SLOTS:
             return process.readAllStandardOutput();
         };
         run({QStringLiteral("init"), QStringLiteral("-q")});
-        QFile file(dir.filePath(QStringLiteral("-fichero.txt")));
+        QFile file(dir.filePath(QStringLiteral("-file.txt")));
         QVERIFY(file.open(QIODevice::WriteOnly));
-        QCOMPARE(file.write("primera\nsegunda\n"), 16);
+        QCOMPARE(file.write("first\nsecond\n"), 13);
         file.close();
-        run({QStringLiteral("add"), QStringLiteral("--"), QStringLiteral("-fichero.txt")});
-        run({QStringLiteral("-c"), QStringLiteral("user.name=Autora"),
+        run({QStringLiteral("add"), QStringLiteral("--"), QStringLiteral("-file.txt")});
+        run({QStringLiteral("-c"), QStringLiteral("user.name=Author"),
              QStringLiteral("-c"), QStringLiteral("user.email=test@example.invalid"),
-             QStringLiteral("commit"), QStringLiteral("-qm"), QStringLiteral("Primer commit")});
+             QStringLiteral("commit"), QStringLiteral("-qm"), QStringLiteral("First commit")});
         const QByteArray output = run({QStringLiteral("blame"), QStringLiteral("--line-porcelain"),
                                        QStringLiteral("--contents"), QStringLiteral("-"),
-                                       QStringLiteral("--"), QStringLiteral("-fichero.txt")},
-                                      "primera\nmodificada\nnueva\n");
+                                       QStringLiteral("--"), QStringLiteral("-file.txt")},
+                                      "first\nmodified\nnew\n");
         QVERIFY(!output.isEmpty());
         QVector<BlameLine> result;
         QVERIFY(parseBlame(output, result));
         QCOMPARE(result.size(), 3);
-        QCOMPARE(result[0].author, QStringLiteral("Autora"));
+        QCOMPARE(result[0].author, QStringLiteral("Author"));
         QCOMPARE(result[0].email, QStringLiteral("test@example.invalid"));
         QCOMPARE(result[0].hash.size(), 40);
         QVERIFY(!result[0].dateTime.isEmpty());
-        QCOMPARE(result[0].summary, QStringLiteral("Primer commit"));
+        QCOMPARE(result[0].summary, QStringLiteral("First commit"));
         QVERIFY(!result[0].uncommitted);
         QVERIFY(result[1].uncommitted);
         QVERIFY(result[2].uncommitted);
@@ -66,17 +66,17 @@ private Q_SLOTS:
     {
         const QByteArray output =
             "0123456789012345678901234567890123456789 1 1 1\n"
-            "author Autora\n"
+            "author Author\n"
             "author-time 1700000000\n"
-            "summary Primer commit\n"
-            "\tlinea\n";
+            "summary First commit\n"
+            "\tline\n";
         QVector<BlameLine> lines;
         QVERIFY(parseBlame(output, lines));
         QCOMPARE(lines.size(), 1);
         const QString timestamp = QDateTime::fromSecsSinceEpoch(1700000000).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
-        QCOMPARE(lines[0].inlineText(), QStringLiteral("Autora · %1 · Primer commit").arg(timestamp));
+        QCOMPARE(lines[0].inlineText(), QStringLiteral("Author · %1 · First commit").arg(timestamp));
         lines[0].uncommitted = true;
-        QCOMPARE(lines[0].inlineText(), QStringLiteral("Sin confirmar"));
+        QCOMPARE(lines[0].inlineText(), QStringLiteral("Uncommitted"));
     }
 };
 

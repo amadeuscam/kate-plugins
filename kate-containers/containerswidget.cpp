@@ -123,7 +123,7 @@ ContainersWidget::ContainersWidget(KTextEditor::MainWindow *mainWindow, LogPanel
     auto *header = new QHBoxLayout();
     header->setContentsMargins(2, 0, 2, 0);
     header->setSpacing(2);
-    m_engineLabel = new QLabel(QStringLiteral("Contenedores"), this);
+    m_engineLabel = new QLabel(QStringLiteral("Containers"), this);
     QFont f = m_engineLabel->font();
     f.setBold(true);
     m_engineLabel->setFont(f);
@@ -145,31 +145,31 @@ ContainersWidget::ContainersWidget(KTextEditor::MainWindow *mainWindow, LogPanel
         header->addWidget(b);
         return b;
     };
-    auto *runBtn = addBtn(QStringLiteral("action-run"), QStringLiteral("▶"), QStringLiteral("Ejecutar una imagen…"));
+    auto *runBtn = addBtn(QStringLiteral("action-run"), QStringLiteral("▶"), QStringLiteral("Run an image…"));
     connect(runBtn, &QToolButton::clicked, this, [this]() {
         runImageDialog();
     });
-    auto *pullBtn = addBtn(QStringLiteral("action-pull"), QStringLiteral("⤓"), QStringLiteral("Descargar imagen (pull)…"));
+    auto *pullBtn = addBtn(QStringLiteral("action-pull"), QStringLiteral("⤓"), QStringLiteral("Pull image…"));
     connect(pullBtn, &QToolButton::clicked, this, &ContainersWidget::pullImageDialog);
-    auto *pruneBtn = addBtn(QStringLiteral("action-prune"), QStringLiteral("🧹"), QStringLiteral("Limpiar recursos sin usar (prune)"));
+    auto *pruneBtn = addBtn(QStringLiteral("action-prune"), QStringLiteral("🧹"), QStringLiteral("Prune unused resources"));
     auto *pruneMenu = new QMenu(pruneBtn);
-    pruneMenu->addAction(svgIcon(QStringLiteral("containers")), QStringLiteral("Contenedores detenidos"), this, [this]() {
+    pruneMenu->addAction(svgIcon(QStringLiteral("containers")), QStringLiteral("Stopped containers"), this, [this]() {
         prune(QStringLiteral("containers"));
     });
-    pruneMenu->addAction(svgIcon(QStringLiteral("image-dangling")), QStringLiteral("Imágenes sin etiqueta"), this, [this]() {
+    pruneMenu->addAction(svgIcon(QStringLiteral("image-dangling")), QStringLiteral("Dangling images"), this, [this]() {
         prune(QStringLiteral("images"));
     });
-    pruneMenu->addAction(svgIcon(QStringLiteral("volumes")), QStringLiteral("Volúmenes sin usar"), this, [this]() {
+    pruneMenu->addAction(svgIcon(QStringLiteral("volumes")), QStringLiteral("Unused volumes"), this, [this]() {
         prune(QStringLiteral("volumes"));
     });
-    pruneMenu->addAction(svgIcon(QStringLiteral("networks")), QStringLiteral("Redes sin usar"), this, [this]() {
+    pruneMenu->addAction(svgIcon(QStringLiteral("networks")), QStringLiteral("Unused networks"), this, [this]() {
         prune(QStringLiteral("networks"));
     });
     pruneBtn->setMenu(pruneMenu);
     pruneBtn->setPopupMode(QToolButton::InstantPopup);
-    auto *refreshBtn = addBtn(QStringLiteral("action-refresh"), QStringLiteral("↻"), QStringLiteral("Actualizar (F5)"));
+    auto *refreshBtn = addBtn(QStringLiteral("action-refresh"), QStringLiteral("↻"), QStringLiteral("Refresh (F5)"));
     connect(refreshBtn, &QToolButton::clicked, this, &ContainersWidget::refreshNow);
-    auto *cfgBtn = addBtn(QStringLiteral("action-settings"), QStringLiteral("⚙"), QStringLiteral("Configurar…"));
+    auto *cfgBtn = addBtn(QStringLiteral("action-settings"), QStringLiteral("⚙"), QStringLiteral("Configure…"));
     connect(cfgBtn, &QToolButton::clicked, this, &ContainersWidget::configureRequested);
     root->addLayout(header);
 
@@ -180,7 +180,7 @@ ContainersWidget::ContainersWidget(KTextEditor::MainWindow *mainWindow, LogPanel
     m_bannerText->setWordWrap(true);
     bl->addWidget(m_bannerText, 1);
     m_bannerBtn = new QToolButton(m_banner);
-    m_bannerBtn->setText(QStringLiteral("Activar podman.socket"));
+    m_bannerBtn->setText(QStringLiteral("Enable podman.socket"));
     bl->addWidget(m_bannerBtn);
     m_banner->setStyleSheet(QStringLiteral("QWidget#bannerBox { background: rgba(210,153,34,0.18); border: 1px solid rgba(210,153,34,0.6); border-radius: 4px; }"));
     m_banner->setObjectName(QStringLiteral("bannerBox"));
@@ -191,7 +191,7 @@ ContainersWidget::ContainersWidget(KTextEditor::MainWindow *mainWindow, LogPanel
         connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus) {
             p->deleteLater();
             if (code != 0) {
-                showStatus(QStringLiteral("No se pudo activar podman.socket: %1").arg(QString::fromUtf8(p->readAllStandardError()).trimmed()), true);
+                showStatus(QStringLiteral("Failed to enable podman.socket: %1").arg(QString::fromUtf8(p->readAllStandardError()).trimmed()), true);
             }
             QTimer::singleShot(800, this, &ContainersWidget::connectEngine);
         });
@@ -199,7 +199,7 @@ ContainersWidget::ContainersWidget(KTextEditor::MainWindow *mainWindow, LogPanel
     });
 
     m_filter = new QLineEdit(this);
-    m_filter->setPlaceholderText(QStringLiteral("Filtrar contenedores, imágenes…"));
+    m_filter->setPlaceholderText(QStringLiteral("Filter containers, images…"));
     m_filter->setClearButtonEnabled(true);
     connect(m_filter, &QLineEdit::textChanged, this, &ContainersWidget::applyFilter);
     root->addWidget(m_filter);
@@ -311,7 +311,7 @@ void ContainersWidget::connectEngine()
     const EngineEndpoint ep = m_engine->endpoint();
 
     if (!ep.available) {
-        setDisconnected(QStringLiteral("No se encontró el socket de %1 (%2).").arg(ep.backend == Backend::Docker ? QStringLiteral("Docker") : QStringLiteral("Podman"), ep.socketPath),
+        setDisconnected(QStringLiteral("%1 socket not found (%2).").arg(ep.backend == Backend::Docker ? QStringLiteral("Docker") : QStringLiteral("Podman"), ep.socketPath),
                         true);
         scheduleReconnect();
         return;
@@ -321,7 +321,7 @@ void ContainersWidget::connectEngine()
         ContainerEngine::compat(QStringLiteral("/version")),
         [this, ep](const ContainerEngine::Reply &r) {
             if (!r.ok()) {
-                setDisconnected(QStringLiteral("No se pudo conectar con el motor: %1").arg(r.message()), false);
+                setDisconnected(QStringLiteral("Failed to connect to engine: %1").arg(r.message()), false);
                 scheduleReconnect();
                 return;
             }
@@ -361,7 +361,7 @@ void ContainersWidget::setDisconnected(const QString &reason, bool socketMissing
     m_connected = false;
     m_connectedLabel.clear();
     stopEvents();
-    m_engineLabel->setText(QStringLiteral("Contenedores · sin conexión"));
+    m_engineLabel->setText(QStringLiteral("Containers · disconnected"));
     m_bannerText->setText(reason);
     m_bannerBtn->setVisible(socketMissing && m_engine->endpoint().backend == Backend::Podman);
     m_banner->show();
@@ -417,7 +417,7 @@ void ContainersWidget::refreshAll()
         m_refreshing = false;
         if (!*containersOk) {
             if (!transportError->isEmpty()) {
-                setDisconnected(QStringLiteral("Se perdió la conexión con el motor: %1").arg(*transportError), false);
+                setDisconnected(QStringLiteral("Lost connection to engine: %1").arg(*transportError), false);
                 scheduleReconnect();
             }
         } else {
@@ -603,7 +603,7 @@ void ContainersWidget::applySnapshot(const EngineSnapshot &s)
     std::sort(containers.begin(), containers.end(), [](const ContainerInfo &a, const ContainerInfo &b) {
         return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
     });
-    QTreeWidgetItem *secC = section(QStringLiteral("containers"), QStringLiteral("Contenedores"), int(containers.size()), QStringLiteral("containers"), true);
+    QTreeWidgetItem *secC = section(QStringLiteral("containers"), QStringLiteral("Containers"), int(containers.size()), QStringLiteral("containers"), true);
 
     auto addContainer = [&](QTreeWidgetItem *parent, const ContainerInfo &c) {
         const QString col1 = c.isRunning() ? portsSummary(c.ports) : c.state;
@@ -613,18 +613,18 @@ void ContainersWidget::applySnapshot(const EngineSnapshot &s)
         it->setIcon(0, containerStateIcon(c));
         QStringList tip;
         tip << QStringLiteral("<b>%1</b>").arg(c.name.toHtmlEscaped());
-        tip << QStringLiteral("Imagen: %1").arg(c.image.toHtmlEscaped());
+        tip << QStringLiteral("Image: %1").arg(c.image.toHtmlEscaped());
         tip << QStringLiteral("ID: %1").arg(c.shortId());
-        tip << QStringLiteral("Estado: %1").arg(c.status.toHtmlEscaped());
+        tip << QStringLiteral("Status: %1").arg(c.status.toHtmlEscaped());
         const QString ports = portsSummary(c.ports);
         if (!ports.isEmpty()) {
-            tip << QStringLiteral("Puertos: %1").arg(ports.toHtmlEscaped());
+            tip << QStringLiteral("Ports: %1").arg(ports.toHtmlEscaped());
         }
         if (!c.project.isEmpty()) {
             tip << QStringLiteral("Compose: %1 / %2").arg(c.project.toHtmlEscaped(), c.service.toHtmlEscaped());
         }
         if (c.created > 0) {
-            tip << QStringLiteral("Creado: %1").arg(humanAge(c.created, now));
+            tip << QStringLiteral("Created: %1").arg(humanAge(c.created, now));
         }
         it->setToolTip(0, tip.join(QStringLiteral("<br>")));
         it->setToolTip(1, it->toolTip(0));
@@ -654,7 +654,7 @@ void ContainersWidget::applySnapshot(const EngineSnapshot &s)
         QTreeWidgetItem *pi = makeItem(secC, KindProject, project, project, QStringLiteral("%1/%2").arg(running).arg(total));
         pi->setIcon(0, svgIcon(QStringLiteral("compose")));
         pi->setForeground(1, dim);
-        pi->setToolTip(0, QStringLiteral("Proyecto Compose <b>%1</b><br>%2 de %3 contenedores en marcha").arg(project.toHtmlEscaped()).arg(running).arg(total));
+        pi->setToolTip(0, QStringLiteral("Compose project <b>%1</b><br>%2 of %3 containers running").arg(project.toHtmlEscaped()).arg(running).arg(total));
         for (const auto &c : containers) {
             if (c.project == project) {
                 addContainer(pi, c);
@@ -679,7 +679,7 @@ void ContainersWidget::applySnapshot(const EngineSnapshot &s)
     for (const auto &im : images) {
         imageRows += qMax<qsizetype>(1, im.tags.size());
     }
-    QTreeWidgetItem *secI = section(QStringLiteral("images"), QStringLiteral("Imágenes"), imageRows, QStringLiteral("images"), false);
+    QTreeWidgetItem *secI = section(QStringLiteral("images"), QStringLiteral("Images"), imageRows, QStringLiteral("images"), false);
     for (const auto &im : images) {
         const QStringList tags = im.tags.isEmpty() ? QStringList{QString()} : im.tags;
         for (const QString &tag : tags) {
@@ -690,7 +690,7 @@ void ContainersWidget::applySnapshot(const EngineSnapshot &s)
             if (tag.isEmpty()) {
                 it->setForeground(0, dim);
             }
-            it->setToolTip(0, QStringLiteral("<b>%1</b><br>ID: %2<br>Tamaño: %3<br>Creada: %4")
+            it->setToolTip(0, QStringLiteral("<b>%1</b><br>ID: %2<br>Size: %3<br>Created: %4")
                                   .arg(imageDisplay(im, tag).toHtmlEscaped(), im.shortId(), humanSize(im.size), humanAge(im.created, now)));
         }
     }
@@ -700,7 +700,7 @@ void ContainersWidget::applySnapshot(const EngineSnapshot &s)
     std::sort(volumes.begin(), volumes.end(), [](const VolumeInfo &a, const VolumeInfo &b) {
         return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
     });
-    QTreeWidgetItem *secV = section(QStringLiteral("volumes"), QStringLiteral("Volúmenes"), int(volumes.size()), QStringLiteral("volumes"), false);
+    QTreeWidgetItem *secV = section(QStringLiteral("volumes"), QStringLiteral("Volumes"), int(volumes.size()), QStringLiteral("volumes"), false);
     for (const auto &v : volumes) {
         QTreeWidgetItem *it = makeItem(secV, KindVolume, v.name, v.name, v.driver);
         it->setIcon(0, svgIcon(QStringLiteral("volumes")));
@@ -713,13 +713,13 @@ void ContainersWidget::applySnapshot(const EngineSnapshot &s)
     std::sort(networks.begin(), networks.end(), [](const NetworkInfo &a, const NetworkInfo &b) {
         return a.name.compare(b.name, Qt::CaseInsensitive) < 0;
     });
-    QTreeWidgetItem *secN = section(QStringLiteral("networks"), QStringLiteral("Redes"), int(networks.size()), QStringLiteral("networks"), false);
+    QTreeWidgetItem *secN = section(QStringLiteral("networks"), QStringLiteral("Networks"), int(networks.size()), QStringLiteral("networks"), false);
     for (const auto &n : networks) {
         QTreeWidgetItem *it = makeItem(secN, KindNetwork, n.id.isEmpty() ? n.name : n.id, n.name, n.driver);
         it->setData(0, Qt::UserRole + 9, n.name);
         it->setIcon(0, svgIcon(QStringLiteral("networks")));
         it->setForeground(1, dim);
-        it->setToolTip(0, QStringLiteral("<b>%1</b><br>Driver: %2<br>Ámbito: %3").arg(n.name.toHtmlEscaped(), n.driver.toHtmlEscaped(), n.scope.toHtmlEscaped()));
+        it->setToolTip(0, QStringLiteral("<b>%1</b><br>Driver: %2<br>Scope: %3").arg(n.name.toHtmlEscaped(), n.driver.toHtmlEscaped(), n.scope.toHtmlEscaped()));
     }
 
     // --- pods (Podman only)
@@ -799,11 +799,11 @@ void ContainersWidget::onContextMenu(const QPoint &pos)
     QTreeWidgetItem *clicked = m_tree->itemAt(pos);
     QMenu menu(this);
     if (!clicked) {
-        menu.addAction(themed(QStringLiteral("media-playback-start")), QStringLiteral("Ejecutar imagen…"), this, [this]() {
+        menu.addAction(themed(QStringLiteral("media-playback-start")), QStringLiteral("Run Image…"), this, [this]() {
             runImageDialog();
         });
-        menu.addAction(themed(QStringLiteral("download")), QStringLiteral("Descargar imagen…"), this, &ContainersWidget::pullImageDialog);
-        menu.addAction(themed(QStringLiteral("view-refresh")), QStringLiteral("Actualizar"), this, &ContainersWidget::refreshNow);
+        menu.addAction(themed(QStringLiteral("download")), QStringLiteral("Pull Image…"), this, &ContainersWidget::pullImageDialog);
+        menu.addAction(themed(QStringLiteral("view-refresh")), QStringLiteral("Refresh"), this, &ContainersWidget::refreshNow);
         menu.exec(m_tree->viewport()->mapToGlobal(pos));
         return;
     }
@@ -869,37 +869,37 @@ void ContainersWidget::buildContainerMenu(QMenu &menu, const QStringList &ids)
         anyActive |= c.isRunning() || c.isPaused();
     }
     if (anyStopped) {
-        menu.addAction(themed(QStringLiteral("media-playback-start")), QStringLiteral("Iniciar"), this, [this, ids]() {
+        menu.addAction(themed(QStringLiteral("media-playback-start")), QStringLiteral("Start"), this, [this, ids]() {
             runLifecycle(ids, QStringLiteral("start"));
         });
     }
     if (anyActive) {
-        menu.addAction(themed(QStringLiteral("media-playback-stop")), QStringLiteral("Detener"), this, [this, ids]() {
+        menu.addAction(themed(QStringLiteral("media-playback-stop")), QStringLiteral("Stop"), this, [this, ids]() {
             runLifecycle(ids, QStringLiteral("stop"));
         });
     }
-    menu.addAction(themed(QStringLiteral("view-refresh")), QStringLiteral("Reiniciar"), this, [this, ids]() {
+    menu.addAction(themed(QStringLiteral("view-refresh")), QStringLiteral("Restart"), this, [this, ids]() {
         runLifecycle(ids, QStringLiteral("restart"));
     });
     if (anyRunning) {
-        menu.addAction(themed(QStringLiteral("media-playback-pause")), QStringLiteral("Pausar"), this, [this, ids]() {
+        menu.addAction(themed(QStringLiteral("media-playback-pause")), QStringLiteral("Pause"), this, [this, ids]() {
             runLifecycle(ids, QStringLiteral("pause"));
         });
     }
     if (anyPaused) {
-        menu.addAction(themed(QStringLiteral("media-playback-start")), QStringLiteral("Reanudar"), this, [this, ids]() {
+        menu.addAction(themed(QStringLiteral("media-playback-start")), QStringLiteral("Unpause"), this, [this, ids]() {
             runLifecycle(ids, QStringLiteral("unpause"));
         });
     }
     if (anyActive) {
-        menu.addAction(themed(QStringLiteral("process-stop")), QStringLiteral("Forzar parada (kill)"), this, [this, ids]() {
+        menu.addAction(themed(QStringLiteral("process-stop")), QStringLiteral("Kill"), this, [this, ids]() {
             runLifecycle(ids, QStringLiteral("kill"));
         });
     }
     menu.addSeparator();
 
     const ContainerInfo first = cs.first();
-    menu.addAction(svgIcon(QStringLiteral("logs")), QStringLiteral("Ver logs"), this, [this, cs]() {
+    menu.addAction(svgIcon(QStringLiteral("logs")), QStringLiteral("View Logs"), this, [this, cs]() {
         if (m_logs) {
             for (const auto &c : cs) {
                 m_logs->openContainerLogs(m_engine, c.id, c.name);
@@ -908,21 +908,21 @@ void ContainersWidget::buildContainerMenu(QMenu &menu, const QStringList &ids)
     });
     if (cs.size() == 1) {
         if (first.isRunning()) {
-            menu.addAction(svgIcon(QStringLiteral("action-shell")), QStringLiteral("Abrir shell en el contenedor"), this, [this, first]() {
+            menu.addAction(svgIcon(QStringLiteral("action-shell")), QStringLiteral("Open Shell"), this, [this, first]() {
                 openShell(first);
             });
         }
-        menu.addAction(themed(QStringLiteral("document-properties")), QStringLiteral("Inspeccionar (JSON)"), this, [this, first]() {
+        menu.addAction(themed(QStringLiteral("document-properties")), QStringLiteral("Inspect (JSON)"), this, [this, first]() {
             inspectTarget(KindContainer, first.id, first.name);
         });
         const QStringList urls = publishedUrls(first.ports);
         if (first.isRunning() && !urls.isEmpty()) {
             if (urls.size() == 1) {
-                menu.addAction(themed(QStringLiteral("internet-web-browser")), QStringLiteral("Abrir en el navegador (%1)").arg(urls.first()), this, [urls]() {
+                menu.addAction(themed(QStringLiteral("internet-web-browser")), QStringLiteral("Open in Browser (%1)").arg(urls.first()), this, [urls]() {
                     QDesktopServices::openUrl(QUrl(urls.first()));
                 });
             } else {
-                QMenu *sub = menu.addMenu(themed(QStringLiteral("internet-web-browser")), QStringLiteral("Abrir en el navegador"));
+                QMenu *sub = menu.addMenu(themed(QStringLiteral("internet-web-browser")), QStringLiteral("Open in Browser"));
                 for (const QString &u : urls) {
                     sub->addAction(u, this, [u]() {
                         QDesktopServices::openUrl(QUrl(u));
@@ -932,14 +932,14 @@ void ContainersWidget::buildContainerMenu(QMenu &menu, const QStringList &ids)
         }
     }
     menu.addSeparator();
-    menu.addAction(themed(QStringLiteral("edit-copy")), QStringLiteral("Copiar ID"), this, [cs]() {
+    menu.addAction(themed(QStringLiteral("edit-copy")), QStringLiteral("Copy ID"), this, [cs]() {
         QStringList l;
         for (const auto &c : cs) {
             l << c.id;
         }
         QApplication::clipboard()->setText(l.join(QLatin1Char('\n')));
     });
-    menu.addAction(themed(QStringLiteral("edit-copy")), QStringLiteral("Copiar nombre"), this, [cs]() {
+    menu.addAction(themed(QStringLiteral("edit-copy")), QStringLiteral("Copy Name"), this, [cs]() {
         QStringList l;
         for (const auto &c : cs) {
             l << c.name;
@@ -947,7 +947,7 @@ void ContainersWidget::buildContainerMenu(QMenu &menu, const QStringList &ids)
         QApplication::clipboard()->setText(l.join(QLatin1Char('\n')));
     });
     menu.addSeparator();
-    menu.addAction(themed(QStringLiteral("edit-delete")), QStringLiteral("Eliminar…"), this, [this, ids]() {
+    menu.addAction(themed(QStringLiteral("edit-delete")), QStringLiteral("Remove…"), this, [this, ids]() {
         removeContainers(ids);
     });
 }
@@ -961,27 +961,27 @@ void ContainersWidget::buildProjectMenu(QMenu &menu, const QString &project)
         composeProject(project, QStringLiteral("down"));
     });
     menu.addSeparator();
-    menu.addAction(QStringLiteral("Iniciar servicios"), this, [this, project]() {
+    menu.addAction(QStringLiteral("Start Services"), this, [this, project]() {
         composeProject(project, QStringLiteral("start"));
     });
-    menu.addAction(QStringLiteral("Detener servicios"), this, [this, project]() {
+    menu.addAction(QStringLiteral("Stop Services"), this, [this, project]() {
         composeProject(project, QStringLiteral("stop"));
     });
-    menu.addAction(themed(QStringLiteral("view-refresh")), QStringLiteral("Reiniciar servicios"), this, [this, project]() {
+    menu.addAction(themed(QStringLiteral("view-refresh")), QStringLiteral("Restart Services"), this, [this, project]() {
         composeProject(project, QStringLiteral("restart"));
     });
     menu.addSeparator();
-    menu.addAction(themed(QStringLiteral("text-x-log"), QStringLiteral("view-list-text")), QStringLiteral("Logs del proyecto (compose logs -f)"), this, [this, project]() {
+    menu.addAction(themed(QStringLiteral("text-x-log"), QStringLiteral("view-list-text")), QStringLiteral("Project Logs (compose logs -f)"), this, [this, project]() {
         composeProject(project, QStringLiteral("logs"));
     });
     menu.addAction(QStringLiteral("Build"), this, [this, project]() {
         composeProject(project, QStringLiteral("build"));
     });
-    menu.addAction(QStringLiteral("Pull de imágenes"), this, [this, project]() {
+    menu.addAction(QStringLiteral("Pull Images"), this, [this, project]() {
         composeProject(project, QStringLiteral("pull"));
     });
     menu.addSeparator();
-    menu.addAction(themed(QStringLiteral("document-open")), QStringLiteral("Abrir archivo compose"), this, [this, project]() {
+    menu.addAction(themed(QStringLiteral("document-open")), QStringLiteral("Open Compose File"), this, [this, project]() {
         const ResolvedComposeProject resolved = resolveProjectCompose(project, true);
         if (resolved.valid() && QFileInfo(resolved.files.first()).isFile()) {
             if (m_mainWindow) {
@@ -989,13 +989,13 @@ void ContainersWidget::buildProjectMenu(QMenu &menu, const QString &project)
             }
             return;
         }
-        showStatus(QStringLiteral("No se encontró el archivo compose de este proyecto en disco."), true);
+        showStatus(QStringLiteral("Compose file for this project was not found on disk."), true);
     });
-    menu.addAction(themed(QStringLiteral("document-edit")), QStringLiteral("Asociar archivo compose…"), this, [this, project]() {
+    menu.addAction(themed(QStringLiteral("document-edit")), QStringLiteral("Link Compose File…"), this, [this, project]() {
         const ResolvedComposeProject cur = resolveProjectCompose(project, false);
         const QString chosen = promptComposeFile(project, cur.workDir);
         if (!chosen.isEmpty()) {
-            showStatus(QStringLiteral("Compose asociado para «%1»: %2").arg(project, chosen));
+            showStatus(QStringLiteral("Compose file linked for \"%1\": %2").arg(project, chosen));
         }
     });
 }
@@ -1009,32 +1009,32 @@ void ContainersWidget::buildImageMenu(QMenu &menu, const QList<QTreeWidgetItem *
     const QString first = refs.first();
     const bool tagged = items.first()->data(0, RoleKey).toString().contains(QLatin1Char('|'));
     if (items.size() == 1) {
-        menu.addAction(themed(QStringLiteral("media-playback-start")), QStringLiteral("Ejecutar…"), this, [this, first]() {
+        menu.addAction(themed(QStringLiteral("media-playback-start")), QStringLiteral("Run…"), this, [this, first]() {
             runImageDialog(first);
         });
         if (tagged) {
-            menu.addAction(themed(QStringLiteral("download")), QStringLiteral("Pull (actualizar)"), this, [this, first]() {
+            menu.addAction(themed(QStringLiteral("download")), QStringLiteral("Pull (Update)"), this, [this, first]() {
                 pull(first);
             });
-            menu.addAction(themed(QStringLiteral("tag")), QStringLiteral("Añadir etiqueta…"), this, [this, first]() {
+            menu.addAction(themed(QStringLiteral("tag")), QStringLiteral("Tag…"), this, [this, first]() {
                 tagImage(first);
             });
             menu.addAction(themed(QStringLiteral("go-up")), QStringLiteral("Push…"), this, [this, first]() {
                 pushImage(first);
             });
         }
-        menu.addAction(themed(QStringLiteral("document-properties")), QStringLiteral("Inspeccionar (JSON)"), this, [this, first]() {
+        menu.addAction(themed(QStringLiteral("document-properties")), QStringLiteral("Inspect (JSON)"), this, [this, first]() {
             inspectTarget(KindImage, first, first);
         });
-        menu.addAction(themed(QStringLiteral("edit-copy")), QStringLiteral("Copiar nombre"), this, [first]() {
+        menu.addAction(themed(QStringLiteral("edit-copy")), QStringLiteral("Copy Name"), this, [first]() {
             QApplication::clipboard()->setText(first);
         });
         menu.addSeparator();
     }
-    menu.addAction(themed(QStringLiteral("edit-delete")), QStringLiteral("Eliminar…"), this, [this, refs]() {
+    menu.addAction(themed(QStringLiteral("edit-delete")), QStringLiteral("Remove…"), this, [this, refs]() {
         removeImages(refs, false);
     });
-    menu.addAction(themed(QStringLiteral("edit-delete")), QStringLiteral("Eliminar (forzar)…"), this, [this, refs]() {
+    menu.addAction(themed(QStringLiteral("edit-delete")), QStringLiteral("Remove (Force)…"), this, [this, refs]() {
         removeImages(refs, true);
     });
 }
@@ -1042,23 +1042,23 @@ void ContainersWidget::buildImageMenu(QMenu &menu, const QList<QTreeWidgetItem *
 void ContainersWidget::buildSimpleMenu(QMenu &menu, Kind kind, const QStringList &ids, const QStringList &names)
 {
     if (kind == KindPod) {
-        menu.addAction(themed(QStringLiteral("media-playback-start")), QStringLiteral("Iniciar pod"), this, [this, ids]() {
+        menu.addAction(themed(QStringLiteral("media-playback-start")), QStringLiteral("Start Pod"), this, [this, ids]() {
             podAction(ids, QStringLiteral("start"));
         });
-        menu.addAction(themed(QStringLiteral("media-playback-stop")), QStringLiteral("Detener pod"), this, [this, ids]() {
+        menu.addAction(themed(QStringLiteral("media-playback-stop")), QStringLiteral("Stop Pod"), this, [this, ids]() {
             podAction(ids, QStringLiteral("stop"));
         });
-        menu.addAction(themed(QStringLiteral("view-refresh")), QStringLiteral("Reiniciar pod"), this, [this, ids]() {
+        menu.addAction(themed(QStringLiteral("view-refresh")), QStringLiteral("Restart Pod"), this, [this, ids]() {
             podAction(ids, QStringLiteral("restart"));
         });
         menu.addSeparator();
     }
     if (ids.size() == 1) {
-        menu.addAction(themed(QStringLiteral("document-properties")), QStringLiteral("Inspeccionar (JSON)"), this, [this, kind, ids, names]() {
+        menu.addAction(themed(QStringLiteral("document-properties")), QStringLiteral("Inspect (JSON)"), this, [this, kind, ids, names]() {
             inspectTarget(kind, ids.first(), names.first());
         });
     }
-    menu.addAction(themed(QStringLiteral("edit-copy")), QStringLiteral("Copiar nombre"), this, [names]() {
+    menu.addAction(themed(QStringLiteral("edit-copy")), QStringLiteral("Copy Name"), this, [names]() {
         QApplication::clipboard()->setText(names.join(QLatin1Char('\n')));
     });
     bool deletable = true;
@@ -1068,7 +1068,7 @@ void ContainersWidget::buildSimpleMenu(QMenu &menu, Kind kind, const QStringList
         }
     }
     menu.addSeparator();
-    QAction *del = menu.addAction(themed(QStringLiteral("edit-delete")), QStringLiteral("Eliminar…"), this, [this, kind, ids, names]() {
+    QAction *del = menu.addAction(themed(QStringLiteral("edit-delete")), QStringLiteral("Remove…"), this, [this, kind, ids, names]() {
         removeSimple(kind, ids, names);
     });
     del->setEnabled(deletable);
@@ -1077,27 +1077,27 @@ void ContainersWidget::buildSimpleMenu(QMenu &menu, Kind kind, const QStringList
 void ContainersWidget::buildSectionMenu(QMenu &menu, const QString &section)
 {
     if (section == QLatin1String("containers")) {
-        menu.addAction(themed(QStringLiteral("media-playback-start")), QStringLiteral("Ejecutar imagen…"), this, [this]() {
+        menu.addAction(themed(QStringLiteral("media-playback-start")), QStringLiteral("Run Image…"), this, [this]() {
             runImageDialog();
         });
-        menu.addAction(themed(QStringLiteral("edit-clear-history")), QStringLiteral("Eliminar contenedores detenidos…"), this, [this]() {
+        menu.addAction(themed(QStringLiteral("edit-clear-history")), QStringLiteral("Prune Stopped Containers…"), this, [this]() {
             prune(QStringLiteral("containers"));
         });
     } else if (section == QLatin1String("images")) {
-        menu.addAction(themed(QStringLiteral("download")), QStringLiteral("Descargar imagen…"), this, &ContainersWidget::pullImageDialog);
-        menu.addAction(themed(QStringLiteral("edit-clear-history")), QStringLiteral("Eliminar imágenes sin etiqueta…"), this, [this]() {
+        menu.addAction(themed(QStringLiteral("download")), QStringLiteral("Pull Image…"), this, &ContainersWidget::pullImageDialog);
+        menu.addAction(themed(QStringLiteral("edit-clear-history")), QStringLiteral("Prune Dangling Images…"), this, [this]() {
             prune(QStringLiteral("images"));
         });
     } else if (section == QLatin1String("volumes")) {
-        menu.addAction(themed(QStringLiteral("edit-clear-history")), QStringLiteral("Eliminar volúmenes sin usar…"), this, [this]() {
+        menu.addAction(themed(QStringLiteral("edit-clear-history")), QStringLiteral("Prune Unused Volumes…"), this, [this]() {
             prune(QStringLiteral("volumes"));
         });
     } else if (section == QLatin1String("networks")) {
-        menu.addAction(themed(QStringLiteral("edit-clear-history")), QStringLiteral("Eliminar redes sin usar…"), this, [this]() {
+        menu.addAction(themed(QStringLiteral("edit-clear-history")), QStringLiteral("Prune Unused Networks…"), this, [this]() {
             prune(QStringLiteral("networks"));
         });
     }
-    menu.addAction(themed(QStringLiteral("view-refresh")), QStringLiteral("Actualizar"), this, &ContainersWidget::refreshNow);
+    menu.addAction(themed(QStringLiteral("view-refresh")), QStringLiteral("Refresh"), this, &ContainersWidget::refreshNow);
 }
 
 // ---------------------------------------------------------------- actions
@@ -1108,14 +1108,14 @@ void ContainersWidget::runLifecycle(const QStringList &ids, const QString &verb)
         return;
     }
     static const QHash<QString, QString> gerund = {
-        {QStringLiteral("start"), QStringLiteral("Iniciando")},
-        {QStringLiteral("stop"), QStringLiteral("Deteniendo")},
-        {QStringLiteral("restart"), QStringLiteral("Reiniciando")},
-        {QStringLiteral("pause"), QStringLiteral("Pausando")},
-        {QStringLiteral("unpause"), QStringLiteral("Reanudando")},
-        {QStringLiteral("kill"), QStringLiteral("Enviando kill a")},
+        {QStringLiteral("start"), QStringLiteral("Starting")},
+        {QStringLiteral("stop"), QStringLiteral("Stopping")},
+        {QStringLiteral("restart"), QStringLiteral("Restarting")},
+        {QStringLiteral("pause"), QStringLiteral("Pausing")},
+        {QStringLiteral("unpause"), QStringLiteral("Unpausing")},
+        {QStringLiteral("kill"), QStringLiteral("Killing")},
     };
-    showStatus(QStringLiteral("%1 %2 contenedor(es)…").arg(gerund.value(verb, verb)).arg(ids.size()));
+    showStatus(QStringLiteral("%1 %2 container(s)…").arg(gerund.value(verb, verb)).arg(ids.size()));
     auto remaining = std::make_shared<int>(ids.size());
     auto errors = std::make_shared<QStringList>();
     for (const QString &id : ids) {
@@ -1127,7 +1127,7 @@ void ContainersWidget::runLifecycle(const QStringList &ids, const QString &verb)
                 }
                 if (--*remaining == 0) {
                     if (errors->isEmpty()) {
-                        showStatus(QStringLiteral("Hecho."));
+                        showStatus(QStringLiteral("Done."));
                     } else {
                         showStatus(errors->join(QStringLiteral("; ")), true);
                     }
@@ -1147,11 +1147,11 @@ void ContainersWidget::removeContainers(const QStringList &ids)
         names << (c.name.isEmpty() ? id.left(12) : c.name);
         anyRunning |= c.isRunning() || c.isPaused();
     }
-    QString text = QStringLiteral("¿Eliminar %1 contenedor(es)?\n\n%2").arg(ids.size()).arg(names.join(QStringLiteral("\n")));
+    QString text = QStringLiteral("Remove %1 container(s)?\n\n%2").arg(ids.size()).arg(names.join(QStringLiteral("\n")));
     if (anyRunning) {
-        text += QStringLiteral("\n\nLos que están en marcha se detendrán de forma forzada.");
+        text += QStringLiteral("\n\nRunning containers will be force-stopped.");
     }
-    if (QMessageBox::question(this, QStringLiteral("Eliminar contenedores"), text) != QMessageBox::Yes) {
+    if (QMessageBox::question(this, QStringLiteral("Remove Containers"), text) != QMessageBox::Yes) {
         return;
     }
     auto remaining = std::make_shared<int>(ids.size());
@@ -1164,7 +1164,7 @@ void ContainersWidget::removeContainers(const QStringList &ids)
                     errors->append(r.message());
                 }
                 if (--*remaining == 0) {
-                    errors->isEmpty() ? showStatus(QStringLiteral("Contenedor(es) eliminado(s).")) : showStatus(errors->join(QStringLiteral("; ")), true);
+                    errors->isEmpty() ? showStatus(QStringLiteral("Container(s) removed.")) : showStatus(errors->join(QStringLiteral("; ")), true);
                     scheduleRefresh();
                 }
             },
@@ -1174,11 +1174,11 @@ void ContainersWidget::removeContainers(const QStringList &ids)
 
 void ContainersWidget::removeImages(const QStringList &refs, bool force)
 {
-    const QString text = QStringLiteral("¿Eliminar %1 imagen(es)%2?\n\n%3")
+    const QString text = QStringLiteral("%1 %2 image(s)?\n\n%3")
+                             .arg(force ? QStringLiteral("Force remove") : QStringLiteral("Remove"))
                              .arg(refs.size())
-                             .arg(force ? QStringLiteral(" de forma forzada") : QString())
                              .arg(refs.join(QStringLiteral("\n")));
-    if (QMessageBox::question(this, QStringLiteral("Eliminar imágenes"), text) != QMessageBox::Yes) {
+    if (QMessageBox::question(this, QStringLiteral("Remove Images"), text) != QMessageBox::Yes) {
         return;
     }
     auto remaining = std::make_shared<int>(refs.size());
@@ -1191,7 +1191,7 @@ void ContainersWidget::removeImages(const QStringList &refs, bool force)
                     errors->append(r.message());
                 }
                 if (--*remaining == 0) {
-                    errors->isEmpty() ? showStatus(QStringLiteral("Imagen(es) eliminada(s).")) : showStatus(errors->join(QStringLiteral("; ")), true);
+                    errors->isEmpty() ? showStatus(QStringLiteral("Image(s) removed.")) : showStatus(errors->join(QStringLiteral("; ")), true);
                     scheduleRefresh();
                 }
             },
@@ -1201,8 +1201,8 @@ void ContainersWidget::removeImages(const QStringList &refs, bool force)
 
 void ContainersWidget::removeSimple(Kind kind, const QStringList &ids, const QStringList &names)
 {
-    const QString what = kind == KindVolume ? QStringLiteral("volumen(es)") : (kind == KindNetwork ? QStringLiteral("red(es)") : QStringLiteral("pod(s)"));
-    if (QMessageBox::question(this, QStringLiteral("Eliminar"), QStringLiteral("¿Eliminar %1 %2?\n\n%3").arg(ids.size()).arg(what, names.join(QStringLiteral("\n")))) != QMessageBox::Yes) {
+    const QString what = kind == KindVolume ? QStringLiteral("volume(s)") : (kind == KindNetwork ? QStringLiteral("network(s)") : QStringLiteral("pod(s)"));
+    if (QMessageBox::question(this, QStringLiteral("Remove"), QStringLiteral("Remove %1 %2?\n\n%3").arg(ids.size()).arg(what, names.join(QStringLiteral("\n")))) != QMessageBox::Yes) {
         return;
     }
     auto remaining = std::make_shared<int>(ids.size());
@@ -1223,7 +1223,7 @@ void ContainersWidget::removeSimple(Kind kind, const QStringList &ids, const QSt
                     errors->append(r.message());
                 }
                 if (--*remaining == 0) {
-                    errors->isEmpty() ? showStatus(QStringLiteral("Eliminado.")) : showStatus(errors->join(QStringLiteral("; ")), true);
+                    errors->isEmpty() ? showStatus(QStringLiteral("Removed.")) : showStatus(errors->join(QStringLiteral("; ")), true);
                     scheduleRefresh();
                 }
             },
@@ -1243,7 +1243,7 @@ void ContainersWidget::podAction(const QStringList &ids, const QString &verb)
                     errors->append(r.message());
                 }
                 if (--*remaining == 0) {
-                    errors->isEmpty() ? showStatus(QStringLiteral("Hecho.")) : showStatus(errors->join(QStringLiteral("; ")), true);
+                    errors->isEmpty() ? showStatus(QStringLiteral("Done.")) : showStatus(errors->join(QStringLiteral("; ")), true);
                     scheduleRefresh();
                 }
             },
@@ -1292,7 +1292,7 @@ void ContainersWidget::openJsonInEditor(const QString &title, const QByteArray &
     const QString file = dir + QLatin1Char('/') + sanitizeFileName(title) + QStringLiteral(".json");
     QFile f(file);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        showStatus(QStringLiteral("No se pudo escribir %1").arg(file), true);
+        showStatus(QStringLiteral("Failed to write %1").arg(file), true);
         return;
     }
     const QJsonDocument doc = QJsonDocument::fromJson(json);
@@ -1308,14 +1308,14 @@ void ContainersWidget::openShell(const ContainerInfo &c)
     const QString inner = QStringLiteral("command -v bash >/dev/null 2>&1 && exec bash || exec sh");
     const QString cmd = QStringLiteral("%1 exec -it %2 sh -c %3").arg(cli(), shellQuote(c.id), shellQuote(inner));
     if (!runInKateTerminal(m_mainWindow, cmd)) {
-        showStatus(QStringLiteral("No se encontró un terminal (activa el plugin Terminal de Kate o instala konsole)."), true);
+        showStatus(QStringLiteral("No terminal found (enable Kate's Terminal plugin or install konsole)."), true);
     }
 }
 
 void ContainersWidget::tagImage(const QString &ref)
 {
     bool ok = false;
-    const QString target = QInputDialog::getText(this, QStringLiteral("Añadir etiqueta"), QStringLiteral("Nuevo nombre para %1 (repo:tag):").arg(ref), QLineEdit::Normal, ref, &ok).trimmed();
+    const QString target = QInputDialog::getText(this, QStringLiteral("Tag Image"), QStringLiteral("New tag for %1 (repo:tag):").arg(ref), QLineEdit::Normal, ref, &ok).trimmed();
     if (!ok || target.isEmpty()) {
         return;
     }
@@ -1327,7 +1327,7 @@ void ContainersWidget::tagImage(const QString &ref)
     m_engine->post(
         ContainerEngine::compat(QStringLiteral("/images/%1/tag?repo=%2&tag=%3").arg(ContainerEngine::enc(ref), ContainerEngine::enc(repo), ContainerEngine::enc(tag))),
         [this](const ContainerEngine::Reply &r) {
-            r.ok() ? showStatus(QStringLiteral("Etiqueta añadida.")) : showStatus(r.message(), true);
+            r.ok() ? showStatus(QStringLiteral("Image tagged.")) : showStatus(r.message(), true);
             scheduleRefresh();
         },
         this);
@@ -1335,7 +1335,7 @@ void ContainersWidget::tagImage(const QString &ref)
 
 void ContainersWidget::pushImage(const QString &ref)
 {
-    if (QMessageBox::question(this, QStringLiteral("Push"), QStringLiteral("¿Subir %1 al registro?").arg(ref)) != QMessageBox::Yes) {
+    if (QMessageBox::question(this, QStringLiteral("Push"), QStringLiteral("Push %1 to the registry?").arg(ref)) != QMessageBox::Yes) {
         return;
     }
     if (m_logs) {
@@ -1356,7 +1356,7 @@ void ContainersWidget::pull(const QString &ref)
 void ContainersWidget::pullImageDialog()
 {
     bool ok = false;
-    const QString ref = QInputDialog::getText(this, QStringLiteral("Descargar imagen"), QStringLiteral("Imagen (p. ej. nginx:alpine o docker.io/library/redis:7):"), QLineEdit::Normal, QString(), &ok).trimmed();
+    const QString ref = QInputDialog::getText(this, QStringLiteral("Pull Image"), QStringLiteral("Image (e.g. nginx:alpine or docker.io/library/redis:7):"), QLineEdit::Normal, QString(), &ok).trimmed();
     if (ok && !ref.isEmpty()) {
         pull(ref);
     }
@@ -1365,12 +1365,12 @@ void ContainersWidget::pullImageDialog()
 void ContainersWidget::prune(const QString &what)
 {
     static const QHash<QString, QString> labels = {
-        {QStringLiteral("containers"), QStringLiteral("todos los contenedores detenidos")},
-        {QStringLiteral("images"), QStringLiteral("todas las imágenes sin etiqueta (dangling)")},
-        {QStringLiteral("volumes"), QStringLiteral("todos los volúmenes que no usa ningún contenedor")},
-        {QStringLiteral("networks"), QStringLiteral("todas las redes sin usar")},
+        {QStringLiteral("containers"), QStringLiteral("all stopped containers")},
+        {QStringLiteral("images"), QStringLiteral("all dangling images")},
+        {QStringLiteral("volumes"), QStringLiteral("all unused volumes")},
+        {QStringLiteral("networks"), QStringLiteral("all unused networks")},
     };
-    if (QMessageBox::question(this, QStringLiteral("Limpiar"), QStringLiteral("¿Eliminar %1?\n\nEsta acción no se puede deshacer.").arg(labels.value(what))) != QMessageBox::Yes) {
+    if (QMessageBox::question(this, QStringLiteral("Prune"), QStringLiteral("Remove %1?\n\nThis action cannot be undone.").arg(labels.value(what))) != QMessageBox::Yes) {
         return;
     }
     QString path = ContainerEngine::compat(QStringLiteral("/%1/prune").arg(what));
@@ -1385,7 +1385,7 @@ void ContainersWidget::prune(const QString &what)
                 return;
             }
             const qint64 reclaimed = static_cast<qint64>(r.json().object().value(QStringLiteral("SpaceReclaimed")).toDouble());
-            showStatus(reclaimed > 0 ? QStringLiteral("Limpieza completada: %1 liberados.").arg(humanSize(reclaimed)) : QStringLiteral("Limpieza completada."));
+            showStatus(reclaimed > 0 ? QStringLiteral("Prune completed: %1 reclaimed.").arg(humanSize(reclaimed)) : QStringLiteral("Prune completed."));
             scheduleRefresh();
         },
         this);
@@ -1399,8 +1399,8 @@ void ContainersWidget::composeRun(const QString &title, const QString &project, 
         return !QStandardPaths::findExecutable(p).isEmpty();
     });
     if (!cmd.valid()) {
-        showStatus(m_engine->endpoint().backend == Backend::Docker ? QStringLiteral("No se encontró «docker compose» ni «docker-compose».")
-                                                                    : QStringLiteral("No se encontró «podman-compose» (instálalo con: sudo dnf install podman-compose)."),
+        showStatus(m_engine->endpoint().backend == Backend::Docker ? QStringLiteral("Neither \"docker compose\" nor \"docker-compose\" was found.")
+                                                                    : QStringLiteral("\"podman-compose\" was not found (install it with: sudo dnf install podman-compose)."),
                    true);
         return;
     }
@@ -1417,9 +1417,9 @@ QString ContainersWidget::promptComposeFile(const QString &project, const QStrin
     const QString initialDir = (!startDir.isEmpty() && QFileInfo(startDir).isDir()) ? startDir : QDir::homePath();
     const QString chosen = QFileDialog::getOpenFileName(
         this,
-        QStringLiteral("Seleccionar archivo compose para «%1»").arg(project),
+        QStringLiteral("Select Compose File for \"%1\"").arg(project),
         initialDir,
-        QStringLiteral("Archivos Compose (*.yml *.yaml);;Todos los archivos (*)"));
+        QStringLiteral("Compose Files (*.yml *.yaml);;All Files (*)"));
     if (!chosen.isEmpty()) {
         const QString clean = QDir::cleanPath(chosen);
         ContainersSettings::setRememberedComposeFile(project, clean);
@@ -1477,7 +1477,7 @@ void ContainersWidget::composeProject(const QString &project, const QString &ver
 {
     const ResolvedComposeProject resolved = resolveProjectCompose(project, true);
     if (!resolved.valid()) {
-        showStatus(QStringLiteral("No se encontró el archivo compose del proyecto «%1».").arg(project), true);
+        showStatus(QStringLiteral("Compose file not found for project \"%1\".").arg(project), true);
         return;
     }
     QStringList args;
@@ -1489,7 +1489,7 @@ void ContainersWidget::composeProject(const QString &project, const QString &ver
         args = {verb};
     }
     if (verb == QLatin1String("down")
-        && QMessageBox::question(this, QStringLiteral("Compose Down"), QStringLiteral("¿Detener y eliminar los contenedores del proyecto «%1»?").arg(project)) != QMessageBox::Yes) {
+        && QMessageBox::question(this, QStringLiteral("Compose Down"), QStringLiteral("Stop and remove containers for project \"%1\"?").arg(project)) != QMessageBox::Yes) {
         return;
     }
     composeRun(QStringLiteral("%1 %2").arg(project, verb), project, resolved.workDir, resolved.files, args);
@@ -1498,7 +1498,7 @@ void ContainersWidget::composeProject(const QString &project, const QString &ver
 void ContainersWidget::composeFile(const QString &file, const QString &verb)
 {
     if (!m_connected) {
-        showStatus(QStringLiteral("El motor de contenedores no está conectado."), true);
+        showStatus(QStringLiteral("Container engine is not connected."), true);
         return;
     }
     QStringList args;
@@ -1517,11 +1517,11 @@ void ContainersWidget::buildDockerfile(const QString &file)
 {
     const QFileInfo fi(file);
     if (!fi.exists()) {
-        showStatus(QStringLiteral("Guarda el archivo antes de construir la imagen."), true);
+        showStatus(QStringLiteral("Save the file before building the image."), true);
         return;
     }
     bool ok = false;
-    const QString tag = QInputDialog::getText(this, QStringLiteral("Construir imagen"), QStringLiteral("Nombre de la imagen (repo:tag):"), QLineEdit::Normal, defaultTagForDir(fi.absolutePath()), &ok).trimmed();
+    const QString tag = QInputDialog::getText(this, QStringLiteral("Build Image"), QStringLiteral("Image name (repo:tag):"), QLineEdit::Normal, defaultTagForDir(fi.absolutePath()), &ok).trimmed();
     if (!ok || tag.isEmpty() || !m_logs) {
         return;
     }
@@ -1535,7 +1535,7 @@ void ContainersWidget::buildDockerfile(const QString &file)
 bool ContainersWidget::askRunOptions(RunOptions *opts, QString *name, const QString &presetImage)
 {
     QDialog dlg(this);
-    dlg.setWindowTitle(QStringLiteral("Ejecutar imagen"));
+    dlg.setWindowTitle(QStringLiteral("Run Image"));
     auto *form = new QFormLayout(&dlg);
 
     auto *image = new QComboBox(&dlg);
@@ -1549,30 +1549,30 @@ bool ContainersWidget::askRunOptions(RunOptions *opts, QString *name, const QStr
     refs.sort(Qt::CaseInsensitive);
     image->addItems(refs);
     image->setCurrentText(presetImage);
-    form->addRow(QStringLiteral("Imagen:"), image);
+    form->addRow(QStringLiteral("Image:"), image);
 
     auto *nameEdit = new QLineEdit(&dlg);
-    nameEdit->setPlaceholderText(QStringLiteral("(automático)"));
-    form->addRow(QStringLiteral("Nombre:"), nameEdit);
+    nameEdit->setPlaceholderText(QStringLiteral("(automatic)"));
+    form->addRow(QStringLiteral("Name:"), nameEdit);
 
     auto *ports = new QLineEdit(&dlg);
     ports->setPlaceholderText(QStringLiteral("8080:80, 5432:5432, 127.0.0.1:9000:9000/tcp"));
-    form->addRow(QStringLiteral("Puertos:"), ports);
+    form->addRow(QStringLiteral("Ports:"), ports);
 
     auto *env = new QPlainTextEdit(&dlg);
-    env->setPlaceholderText(QStringLiteral("CLAVE=valor (uno por línea)"));
+    env->setPlaceholderText(QStringLiteral("KEY=value (one per line)"));
     env->setMaximumHeight(90);
-    form->addRow(QStringLiteral("Entorno:"), env);
+    form->addRow(QStringLiteral("Environment:"), env);
 
     auto *cmd = new QLineEdit(&dlg);
-    cmd->setPlaceholderText(QStringLiteral("(el predeterminado de la imagen)"));
-    form->addRow(QStringLiteral("Comando:"), cmd);
+    cmd->setPlaceholderText(QStringLiteral("(image default)"));
+    form->addRow(QStringLiteral("Command:"), cmd);
 
-    auto *rm = new QCheckBox(QStringLiteral("Eliminar el contenedor al detenerse (--rm)"), &dlg);
+    auto *rm = new QCheckBox(QStringLiteral("Remove container when it stops (--rm)"), &dlg);
     form->addRow(QString(), rm);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Ejecutar"));
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Run"));
     connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     form->addRow(buttons);
@@ -1592,7 +1592,7 @@ bool ContainersWidget::askRunOptions(RunOptions *opts, QString *name, const QStr
 void ContainersWidget::runImageDialog(const QString &image)
 {
     if (!m_connected) {
-        showStatus(QStringLiteral("El motor de contenedores no está conectado."), true);
+        showStatus(QStringLiteral("Container engine is not connected."), true);
         return;
     }
     RunOptions opts;
@@ -1620,12 +1620,12 @@ void ContainersWidget::createAndStart(const RunOptions &opts, const QString &nam
         body,
         [this, opts, name, allowPull](const ContainerEngine::Reply &r) {
             if (r.status == 404 && allowPull && m_logs) {
-                showStatus(QStringLiteral("Imagen no encontrada localmente: descargando %1…").arg(opts.image));
+                showStatus(QStringLiteral("Image not found locally: pulling %1…").arg(opts.image));
                 m_logs->runProcess(QStringLiteral("pull ") + opts.image, cli(), {QStringLiteral("pull"), opts.image}, QString(), [this, opts, name](int code) {
                     if (code == 0) {
                         createAndStart(opts, name, false);
                     } else {
-                        showStatus(QStringLiteral("No se pudo descargar la imagen %1.").arg(opts.image), true);
+                        showStatus(QStringLiteral("Failed to pull image %1.").arg(opts.image), true);
                     }
                 });
                 return;
@@ -1638,7 +1638,7 @@ void ContainersWidget::createAndStart(const RunOptions &opts, const QString &nam
             m_engine->post(
                 ContainerEngine::compat(QStringLiteral("/containers/%1/start").arg(ContainerEngine::enc(id))),
                 [this, id](const ContainerEngine::Reply &sr) {
-                    sr.ok() ? showStatus(QStringLiteral("Contenedor %1 iniciado.").arg(id.left(12))) : showStatus(sr.message(), true);
+                    sr.ok() ? showStatus(QStringLiteral("Container %1 started.").arg(id.left(12))) : showStatus(sr.message(), true);
                     scheduleRefresh();
                 },
                 this);

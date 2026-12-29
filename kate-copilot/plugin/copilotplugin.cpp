@@ -114,47 +114,47 @@ KateCopilotView::KateCopilotView(KateCopilotPlugin *plugin, KTextEditor::MainWin
 
     // Register Kate actions / keyboard shortcuts
     auto *triggerAction = actionCollection()->addAction(QStringLiteral("copilot_trigger_completion"));
-    triggerAction->setText(QStringLiteral("Kate Copilot: Sugerir autocompletado (Ghost Text)"));
+    triggerAction->setText(QStringLiteral("Kate Copilot: Trigger Autocompletion (Ghost Text)"));
     actionCollection()->setDefaultShortcut(triggerAction, QKeySequence(Qt::ALT | Qt::Key_Backslash));
     connect(triggerAction, &QAction::triggered, this, &KateCopilotView::triggerCompletionNow);
 
     auto *acceptAction = actionCollection()->addAction(QStringLiteral("copilot_accept_completion"));
-    acceptAction->setText(QStringLiteral("Kate Copilot: Aceptar sugerencia"));
+    acceptAction->setText(QStringLiteral("Kate Copilot: Accept Suggestion"));
     connect(acceptAction, &QAction::triggered, this, &KateCopilotView::acceptCompletionAction);
 
     auto *nextAction = actionCollection()->addAction(QStringLiteral("copilot_next_suggestion"));
-    nextAction->setText(QStringLiteral("Kate Copilot: Siguiente sugerencia"));
+    nextAction->setText(QStringLiteral("Kate Copilot: Next Suggestion"));
     actionCollection()->setDefaultShortcut(nextAction, QKeySequence(Qt::ALT | Qt::Key_BracketRight));
     connect(nextAction, &QAction::triggered, this, &KateCopilotView::nextSuggestionAction);
 
     auto *prevAction = actionCollection()->addAction(QStringLiteral("copilot_prev_suggestion"));
-    prevAction->setText(QStringLiteral("Kate Copilot: Sugerencia anterior"));
+    prevAction->setText(QStringLiteral("Kate Copilot: Previous Suggestion"));
     actionCollection()->setDefaultShortcut(prevAction, QKeySequence(Qt::ALT | Qt::Key_BracketLeft));
     connect(prevAction, &QAction::triggered, this, &KateCopilotView::previousSuggestionAction);
 
     m_toggleGhostAction = actionCollection()->addAction(QStringLiteral("copilot_toggle_ghost"));
-    m_toggleGhostAction->setText(QStringLiteral("Kate Copilot: Autocompletado automático (Ghost Text)"));
+    m_toggleGhostAction->setText(QStringLiteral("Kate Copilot: Automatic Autocompletion (Ghost Text)"));
     m_toggleGhostAction->setCheckable(true);
     m_toggleGhostAction->setChecked(m_plugin->config().completionEnabled);
     connect(m_toggleGhostAction, &QAction::toggled, this, &KateCopilotView::toggleGhostCompletion);
 
     auto *askSelAction = actionCollection()->addAction(QStringLiteral("copilot_ask_selection"));
-    askSelAction->setText(QStringLiteral("Kate Copilot: Preguntar sobre la selección"));
+    askSelAction->setText(QStringLiteral("Kate Copilot: Ask About Selection"));
     actionCollection()->setDefaultShortcut(askSelAction, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C));
     connect(askSelAction, &QAction::triggered, this, &KateCopilotView::askCopilotAboutSelection);
 
     auto *inlineEditAction = actionCollection()->addAction(QStringLiteral("copilot_inline_edit"));
-    inlineEditAction->setText(QStringLiteral("Kate Copilot: Edición inline (Inline Edit)"));
+    inlineEditAction->setText(QStringLiteral("Kate Copilot: Inline Edit"));
     actionCollection()->setDefaultShortcut(inlineEditAction, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_I));
     connect(inlineEditAction, &QAction::triggered, this, &KateCopilotView::openInlineEdit);
 
     auto *fixDiagAction = actionCollection()->addAction(QStringLiteral("copilot_fix_diagnostic"));
-    fixDiagAction->setText(QStringLiteral("Kate Copilot: Fix with AI (corregir diagnóstico)"));
+    fixDiagAction->setText(QStringLiteral("Kate Copilot: Fix with AI (Fix Diagnostic)"));
     actionCollection()->setDefaultShortcut(fixDiagAction, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Period));
     connect(fixDiagAction, &QAction::triggered, this, &KateCopilotView::fixCurrentDiagnosticWithAI);
 
     auto *openChatAction = actionCollection()->addAction(QStringLiteral("copilot_open_chat"));
-    openChatAction->setText(QStringLiteral("Kate Copilot: Abrir panel de chat"));
+    openChatAction->setText(QStringLiteral("Kate Copilot: Open Chat Panel"));
     actionCollection()->setDefaultShortcut(openChatAction, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_K));
     connect(openChatAction, &QAction::triggered, this, &KateCopilotView::openChatPanel);
 
@@ -256,7 +256,7 @@ void KateCopilotView::setupStatusBarWidget()
     m_statusButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
     m_statusButton->setText(QStringLiteral("✦ AI"));
     m_statusButton->setFixedHeight(m_statusButton->sizeHint().height());
-    m_statusButton->setToolTip(QStringLiteral("Kate Copilot — clic para ver uso de IA y opciones"));
+    m_statusButton->setToolTip(QStringLiteral("Kate Copilot — click to view AI usage and options"));
     connect(m_statusButton, &QToolButton::clicked, this, &KateCopilotView::showStatusMenu);
 
     bool inserted = false;
@@ -369,7 +369,7 @@ void KateCopilotView::updateStatusBarDisplay(bool busy)
     QStringList tip;
     tip << QStringLiteral("<b>Kate Copilot — AI Usage</b>");
     tip << QStringLiteral("Ghost Text: %1 (%2 · %3)")
-               .arg(cfg.completionEnabled ? QStringLiteral("activo") : QStringLiteral("pausado"),
+               .arg(cfg.completionEnabled ? QStringLiteral("enabled") : QStringLiteral("paused"),
                     cfg.completionProvider,
                     cfg.completionModel);
     tip << QStringLiteral("Chat: %1 · %2").arg(cfg.chatProvider, cfg.chatModel);
@@ -377,9 +377,9 @@ void KateCopilotView::updateStatusBarDisplay(bool busy)
     if (quota.value(QStringLiteral("available")).toBool()) {
         const QString plan = quota.value(QStringLiteral("plan")).toString();
         if (!plan.isEmpty()) {
-            tip << QStringLiteral("<br/><b>Plan GitHub Copilot:</b> %1").arg(plan.toHtmlEscaped());
+            tip << QStringLiteral("<br/><b>GitHub Copilot Plan:</b> %1").arg(plan.toHtmlEscaped());
         } else {
-            tip << QStringLiteral("<br/><b>Cuota de GitHub Copilot:</b>");
+            tip << QStringLiteral("<br/><b>GitHub Copilot Quota:</b>");
         }
         const QJsonObject buckets = quota.value(QStringLiteral("buckets")).toObject();
         const QList<QPair<QString, QString>> names = {
@@ -393,21 +393,21 @@ void KateCopilotView::updateStatusBarDisplay(bool busy)
             }
             const QJsonObject b = buckets.value(pair.first).toObject();
             if (b.value(QStringLiteral("unlimited")).toBool()) {
-                tip << QStringLiteral("• %1: ilimitado").arg(pair.second);
+                tip << QStringLiteral("• %1: unlimited").arg(pair.second);
             } else {
                 const double usedPct = b.value(QStringLiteral("percent_used")).toDouble();
                 const double remPct = b.value(QStringLiteral("percent_remaining")).toDouble();
                 const QJsonValue usedVal = b.value(QStringLiteral("used"));
                 const QJsonValue entVal = b.value(QStringLiteral("entitlement"));
                 if (!usedVal.isNull() && !entVal.isNull()) {
-                    tip << QStringLiteral("• %1: %2% usado (%3/%4 · %5% restante)")
+                    tip << QStringLiteral("• %1: %2% used (%3/%4 · %5% remaining)")
                                .arg(pair.second)
                                .arg(QString::number(usedPct, 'f', 1))
                                .arg(usedVal.toInt())
                                .arg(entVal.toInt())
                                .arg(QString::number(remPct, 'f', 1));
                 } else {
-                    tip << QStringLiteral("• %1: %2% usado (%3% restante)")
+                    tip << QStringLiteral("• %1: %2% used (%3% remaining)")
                                .arg(pair.second)
                                .arg(QString::number(usedPct, 'f', 1))
                                .arg(QString::number(remPct, 'f', 1));
@@ -416,14 +416,14 @@ void KateCopilotView::updateStatusBarDisplay(bool busy)
         }
         const QString resetDate = quota.value(QStringLiteral("reset_date")).toString();
         if (!resetDate.isEmpty()) {
-            tip << QStringLiteral("Reinicio de cuota: %1").arg(resetDate.toHtmlEscaped());
+            tip << QStringLiteral("Quota resets: %1").arg(resetDate.toHtmlEscaped());
         }
     }
 
-    tip << QStringLiteral("<br/><b>Esta sesión:</b>");
-    tip << QStringLiteral("• Sugerencias: %1 aceptadas / %2 solicitadas").arg(compAcc).arg(compReq);
-    tip << QStringLiteral("• Mensajes de chat: %1 · ~%2 tokens").arg(chatReq).arg(fmtTokens(totalTok));
-    tip << QStringLiteral("<i>Clic para ver opciones o actualizar cuota</i>");
+    tip << QStringLiteral("<br/><b>This session:</b>");
+    tip << QStringLiteral("• Suggestions: %1 accepted / %2 requested").arg(compAcc).arg(compReq);
+    tip << QStringLiteral("• Chat messages: %1 · ~%2 tokens").arg(chatReq).arg(fmtTokens(totalTok));
+    tip << QStringLiteral("<i>Click for options or to refresh quota</i>");
 
     m_statusButton->setToolTip(tip.join(QStringLiteral("<br/>")));
 }
@@ -440,8 +440,8 @@ void KateCopilotView::showStatusMenu()
 
     if (quota.value(QStringLiteral("available")).toBool()) {
         const QString header = quota.value(QStringLiteral("unlimited")).toBool()
-            ? QStringLiteral("GitHub Copilot: Cuota ilimitada")
-            : QStringLiteral("GitHub Copilot: %1% usado (%2% restante)")
+            ? QStringLiteral("GitHub Copilot: Unlimited quota")
+            : QStringLiteral("GitHub Copilot: %1% used (%2% remaining)")
                   .arg(QString::number(quota.value(QStringLiteral("percent_used")).toDouble(), 'f', 1))
                   .arg(QString::number(quota.value(QStringLiteral("percent_remaining")).toDouble(), 'f', 1));
         QAction *hdrAct = menu.addAction(header);
@@ -449,7 +449,7 @@ void KateCopilotView::showStatusMenu()
     }
 
     QAction *sessAct = menu.addAction(
-        QStringLiteral("Sesión: %1/%2 ghost · %3 chats · ~%4 tok")
+        QStringLiteral("Session: %1/%2 ghost · %3 chats · ~%4 tok")
             .arg(session.value(QStringLiteral("completions_accepted")).toInt())
             .arg(session.value(QStringLiteral("completions_requested")).toInt())
             .arg(session.value(QStringLiteral("chat_requests")).toInt())
@@ -458,7 +458,7 @@ void KateCopilotView::showStatusMenu()
 
     menu.addSeparator();
 
-    QAction *refreshAct = menu.addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Actualizar cuota / uso ahora"));
+    QAction *refreshAct = menu.addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Refresh quota / usage now"));
     connect(refreshAct, &QAction::triggered, this, [this]() {
         updateStatusBarDisplay(true);
         if (m_plugin && m_plugin->client()) {
@@ -470,13 +470,13 @@ void KateCopilotView::showStatusMenu()
         menu.addAction(m_toggleGhostAction);
     }
 
-    QAction *inlineAct = menu.addAction(QIcon(QStringLiteral(":/icons/kate-copilot-inline.svg")), QStringLiteral("Edición inline (Ctrl+Alt+I)"));
+    QAction *inlineAct = menu.addAction(QIcon(QStringLiteral(":/icons/kate-copilot-inline.svg")), QStringLiteral("Inline Edit (Ctrl+Alt+I)"));
     connect(inlineAct, &QAction::triggered, this, &KateCopilotView::openInlineEdit);
 
-    QAction *chatAct = menu.addAction(QIcon(QStringLiteral(":/icons/kate-copilot-chat.svg")), QStringLiteral("Abrir panel de Chat"));
+    QAction *chatAct = menu.addAction(QIcon(QStringLiteral(":/icons/kate-copilot-chat.svg")), QStringLiteral("Open Chat Panel"));
     connect(chatAct, &QAction::triggered, this, &KateCopilotView::openChatPanel);
 
-    QAction *cfgAct = menu.addAction(QIcon::fromTheme(QStringLiteral("configure")), QStringLiteral("Configurar Kate Copilot…"));
+    QAction *cfgAct = menu.addAction(QIcon::fromTheme(QStringLiteral("configure")), QStringLiteral("Configure Kate Copilot…"));
     connect(cfgAct, &QAction::triggered, this, [this]() {
         if (m_mainWindow && m_plugin) {
             m_mainWindow->showPluginConfigPage(m_plugin, 0);
@@ -1134,11 +1134,11 @@ void KateCopilotView::fixDiagnosticWithAI(KTextEditor::View *view, const Diagnos
 
     QString instruction;
     if (!diag.message.isEmpty()) {
-        instruction = QStringLiteral("Corrige el siguiente diagnóstico en la línea %1 manteniendo la lógica y el estilo del código:\n%2")
+        instruction = QStringLiteral("Fix the following diagnostic on line %1 while preserving the code's logic and style:\n%2")
                           .arg(startLine + 1)
                           .arg(diag.message);
     } else {
-        instruction = QStringLiteral("Corrige cualquier error de tipos, sintaxis o linter en esta línea manteniendo la lógica y el estilo.");
+        instruction = QStringLiteral("Fix any type, syntax, or linter errors on this line while preserving the code's logic and style.");
     }
 
     clearGhostAndPending();
@@ -1166,8 +1166,8 @@ void KateCopilotView::explainDiagnosticInChat(KTextEditor::View *view, const Dia
     openChatPanel();
     if (m_chatWidget) {
         const QString prompt = diag.message.isEmpty()
-            ? QStringLiteral("Explica el error en esta línea y propón cómo corregirlo.")
-            : QStringLiteral("Explica este error en la línea %1 y muestra cómo corregirlo:\n%2")
+            ? QStringLiteral("Explain the error on this line and suggest how to fix it.")
+            : QStringLiteral("Explain this error on line %1 and show how to fix it:\n%2")
                   .arg(diag.line + 1)
                   .arg(diag.message);
         m_chatWidget->sendPromptWithSelection(prompt);
@@ -1225,7 +1225,7 @@ void KateCopilotView::enhanceDiagnosticsFixMenu(QMenu *menu)
 
     QAction *explainAiAct = menu->addAction(
         QIcon(QStringLiteral(":/icons/kate-copilot-chat.svg")),
-        QStringLiteral("✦ Explicar error en Chat"));
+        QStringLiteral("✦ Explain Error in Chat"));
     connect(explainAiAct, &QAction::triggered, this, [this, safeView, diag]() {
         QTimer::singleShot(0, this, [this, safeView, diag]() {
             if (safeView) {
@@ -1283,16 +1283,16 @@ void KateCopilotView::onContextMenuAboutToShow(KTextEditor::View *view, QMenu *m
 
     QAction *inlineAct = subMenu->addAction(
         QIcon(QStringLiteral(":/icons/kate-copilot-inline.svg")),
-        hasSel ? QStringLiteral("Edición inline sobre selección… (Ctrl+Alt+I)")
-               : QStringLiteral("Generar código inline aquí… (Ctrl+Alt+I)"));
+        hasSel ? QStringLiteral("Inline Edit Selection… (Ctrl+Alt+I)")
+               : QStringLiteral("Generate Inline Code Here… (Ctrl+Alt+I)"));
     connect(inlineAct, &QAction::triggered, this, &KateCopilotView::openInlineEdit);
 
     subMenu->addSeparator();
 
     QAction *askAct = subMenu->addAction(
         QIcon(QStringLiteral(":/icons/kate-copilot-chat.svg")),
-        hasSel ? QStringLiteral("Preguntar en el chat sobre la selección…")
-               : QStringLiteral("Preguntar en el chat sobre este archivo…"));
+        hasSel ? QStringLiteral("Ask in Chat About Selection…")
+               : QStringLiteral("Ask in Chat About This File…"));
     connect(askAct, &QAction::triggered, this, [this]() {
         openChatPanel();
         if (m_chatWidget) {
@@ -1302,21 +1302,21 @@ void KateCopilotView::onContextMenuAboutToShow(KTextEditor::View *view, QMenu *m
 
     QAction *explainAct = subMenu->addAction(
         QIcon::fromTheme(QStringLiteral("help-about")),
-        hasSel ? QStringLiteral("Explicar selección") : QStringLiteral("Explicar archivo"));
+        hasSel ? QStringLiteral("Explain Selection") : QStringLiteral("Explain File"));
     connect(explainAct, &QAction::triggered, this, [this]() {
         openChatPanel();
         if (m_chatWidget) {
-            m_chatWidget->sendPromptWithSelection(QStringLiteral("Explica qué hace este código paso a paso y señala posibles problemas."));
+            m_chatWidget->sendPromptWithSelection(QStringLiteral("Explain what this code does step by step and point out any potential issues."));
         }
     });
 
     QAction *fixAct = subMenu->addAction(
         QIcon::fromTheme(QStringLiteral("tools-wizard")),
-        hasSel ? QStringLiteral("Mejorar / Corregir selección") : QStringLiteral("Revisar y mejorar archivo"));
+        hasSel ? QStringLiteral("Improve / Fix Selection") : QStringLiteral("Review and Improve File"));
     connect(fixAct, &QAction::triggered, this, [this]() {
         openChatPanel();
         if (m_chatWidget) {
-            m_chatWidget->sendPromptWithSelection(QStringLiteral("Revisa este código, corrige cualquier bug y propón una versión más limpia."));
+            m_chatWidget->sendPromptWithSelection(QStringLiteral("Review this code, fix any bugs, and suggest a cleaner version."));
         }
     });
 
@@ -1339,44 +1339,36 @@ void KateCopilotView::applyModernSidebarIcons()
         if (label.contains(QStringLiteral("copilot"))) {
             return QStringLiteral(":/icons/kate-copilot.svg");
         }
-        if (label == QStringLiteral("git") || label.startsWith(QStringLiteral("git ")) || label.contains(QStringLiteral("versión"))
+        if (label == QStringLiteral("git") || label.startsWith(QStringLiteral("git "))
             || label.contains(QStringLiteral("version"))) {
             return QStringLiteral(":/icons/sidebar-git.svg");
         }
-        if (label.contains(QStringLiteral("project")) || label.contains(QStringLiteral("proyecto"))) {
+        if (label.contains(QStringLiteral("project"))) {
             return QStringLiteral(":/icons/sidebar-projects.svg");
         }
-        if (label.contains(QStringLiteral("document")) || label.contains(QStringLiteral("documento"))) {
+        if (label.contains(QStringLiteral("document"))) {
             return QStringLiteral(":/icons/sidebar-documents.svg");
         }
-        if (label.contains(QStringLiteral("diagnostic")) || label.contains(QStringLiteral("diagnóstico"))
-            || label.contains(QStringLiteral("diagnostico")) || label.contains(QStringLiteral("output"))
-            || label.contains(QStringLiteral("salida"))) {
+        if (label.contains(QStringLiteral("diagnostic")) || label.contains(QStringLiteral("output"))) {
             return QStringLiteral(":/icons/sidebar-diagnostics.svg");
         }
         if (label.contains(QStringLiteral("lsp")) || label.contains(QStringLiteral("snippet"))
-            || label.contains(QStringLiteral("fragmento")) || label.contains(QStringLiteral("external"))
-            || label.contains(QStringLiteral("externa")) || label.contains(QStringLiteral("action"))
-            || label.contains(QStringLiteral("acción"))) {
+            || label.contains(QStringLiteral("external")) || label.contains(QStringLiteral("action"))) {
             return QStringLiteral(":/icons/sidebar-lsp.svg");
         }
-        if (label.contains(QStringLiteral("search")) || label.contains(QStringLiteral("buscar"))) {
+        if (label.contains(QStringLiteral("search"))) {
             return QStringLiteral(":/icons/sidebar-search.svg");
         }
         if (label.contains(QStringLiteral("terminal")) || label.contains(QStringLiteral("konsole"))) {
             return QStringLiteral(":/icons/sidebar-terminal.svg");
         }
-        if (label.contains(QStringLiteral("build")) || label.contains(QStringLiteral("compilar"))
-            || label.contains(QStringLiteral("construir"))) {
+        if (label.contains(QStringLiteral("build"))) {
             return QStringLiteral(":/icons/sidebar-build.svg");
         }
-        if (label.contains(QStringLiteral("symbol")) || label.contains(QStringLiteral("símbolo"))
-            || label.contains(QStringLiteral("simbolo")) || label.contains(QStringLiteral("outline"))
-            || label.contains(QStringLiteral("esquema"))) {
+        if (label.contains(QStringLiteral("symbol")) || label.contains(QStringLiteral("outline"))) {
             return QStringLiteral(":/icons/sidebar-symbols.svg");
         }
-        if (label.contains(QStringLiteral("filesystem")) || label.contains(QStringLiteral("sistema de archivos"))
-            || label.contains(QStringLiteral("explorador"))) {
+        if (label.contains(QStringLiteral("filesystem")) || label.contains(QStringLiteral("explorer"))) {
             return QStringLiteral(":/icons/sidebar-files.svg");
         }
         return QString();
@@ -1542,7 +1534,7 @@ void KateCopilotView::enhanceTerminalPanel()
     addBtn->setToolButtonStyle(addBtn->icon().isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonIconOnly);
     addBtn->setAutoRaise(true);
     addBtn->setFocusPolicy(Qt::NoFocus);
-    addBtn->setToolTip(QStringLiteral("Nueva pestaña de terminal"));
+    addBtn->setToolTip(QStringLiteral("New terminal tab"));
     connect(addBtn, &QToolButton::clicked, this, [newTabAct, safeTabs]() {
         if (newTabAct) {
             newTabAct->trigger();
@@ -1558,7 +1550,7 @@ void KateCopilotView::enhanceTerminalPanel()
         splitVBtn->setIcon(QIcon::fromTheme(QStringLiteral("view-split-left-right")));
         splitVBtn->setAutoRaise(true);
         splitVBtn->setFocusPolicy(Qt::NoFocus);
-        splitVBtn->setToolTip(QStringLiteral("Dividir terminal verticalmente"));
+        splitVBtn->setToolTip(QStringLiteral("Split terminal vertically"));
         connect(splitVBtn, &QToolButton::clicked, this, [splitVertAct]() {
             if (splitVertAct) {
                 splitVertAct->trigger();
@@ -1572,7 +1564,7 @@ void KateCopilotView::enhanceTerminalPanel()
         splitHBtn->setIcon(QIcon::fromTheme(QStringLiteral("view-split-top-bottom")));
         splitHBtn->setAutoRaise(true);
         splitHBtn->setFocusPolicy(Qt::NoFocus);
-        splitHBtn->setToolTip(QStringLiteral("Dividir terminal horizontalmente"));
+        splitHBtn->setToolTip(QStringLiteral("Split terminal horizontally"));
         connect(splitHBtn, &QToolButton::clicked, this, [splitHorizAct]() {
             if (splitHorizAct) {
                 splitHorizAct->trigger();

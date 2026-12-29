@@ -41,8 +41,8 @@ class ContainersConfigPage : public KTextEditor::ConfigPage
 public:
     ContainersConfigPage(ContainersPlugin *plugin, QWidget *parent);
 
-    QString name() const override { return QStringLiteral("Contenedores"); }
-    QString fullName() const override { return QStringLiteral("Contenedores (Podman / Docker)"); }
+    QString name() const override { return QStringLiteral("Containers"); }
+    QString fullName() const override { return QStringLiteral("Containers (Podman / Docker)"); }
     QIcon icon() const override { return QIcon(QStringLiteral(":/icons/containers.svg")); }
 
 public Q_SLOTS:
@@ -116,8 +116,8 @@ public:
                                                      QStringLiteral("kate_containers_logs"),
                                                      KTextEditor::MainWindow::Bottom,
                                                      logsIcon,
-                                                     QStringLiteral("Logs de contenedores"));
-        m_toolView = m_mainWindow->createToolView(plugin, QStringLiteral("kate_containers"), KTextEditor::MainWindow::Left, icon, QStringLiteral("Contenedores"));
+                                                     QStringLiteral("Container Logs"));
+        m_toolView = m_mainWindow->createToolView(plugin, QStringLiteral("kate_containers"), KTextEditor::MainWindow::Left, icon, QStringLiteral("Containers"));
 
         if (m_logToolView) {
             m_logs = new LogPanel(m_logToolView);
@@ -152,7 +152,7 @@ public:
             return a;
         };
 
-        addAction(QStringLiteral("kate_containers_show"), QStringLiteral("Contenedores: Mostrar panel"), [this]() {
+        addAction(QStringLiteral("kate_containers_show"), QStringLiteral("Containers: Show Panel"), [this]() {
             if (m_toolView) {
                 m_mainWindow->showToolView(m_toolView);
             }
@@ -160,26 +160,26 @@ public:
                 m_widget->focusTree();
             }
         }, QKeySequence(Qt::ALT | Qt::SHIFT | Qt::Key_D));
-        addAction(QStringLiteral("kate_containers_refresh"), QStringLiteral("Contenedores: Actualizar"), [this]() {
+        addAction(QStringLiteral("kate_containers_refresh"), QStringLiteral("Containers: Refresh"), [this]() {
             if (m_widget) {
                 m_widget->refreshNow();
             }
         });
-        addAction(QStringLiteral("kate_containers_run"), QStringLiteral("Contenedores: Ejecutar imagen…"), [this]() {
+        addAction(QStringLiteral("kate_containers_run"), QStringLiteral("Containers: Run Image…"), [this]() {
             if (m_widget) {
                 m_widget->runImageDialog();
             }
         });
-        addAction(QStringLiteral("kate_containers_pull"), QStringLiteral("Contenedores: Descargar imagen…"), [this]() {
+        addAction(QStringLiteral("kate_containers_pull"), QStringLiteral("Containers: Pull Image…"), [this]() {
             if (m_widget) {
                 m_widget->pullImageDialog();
             }
         });
-        addAction(QStringLiteral("kate_containers_build"), QStringLiteral("Contenedores: Construir imagen del Dockerfile activo…"), [this]() {
+        addAction(QStringLiteral("kate_containers_build"), QStringLiteral("Containers: Build Image from Active Dockerfile…"), [this]() {
             buildActive();
         });
         for (const auto &verb : {QStringLiteral("up"), QStringLiteral("down"), QStringLiteral("restart"), QStringLiteral("logs"), QStringLiteral("build")}) {
-            addAction(QStringLiteral("kate_containers_compose_") + verb, QStringLiteral("Contenedores: Compose %1 (archivo activo)").arg(verb), [this, verb]() {
+            addAction(QStringLiteral("kate_containers_compose_") + verb, QStringLiteral("Containers: Compose %1 (Active File)").arg(verb), [this, verb]() {
                 composeActive(verb);
             });
         }
@@ -240,7 +240,7 @@ private:
         }
         const QString file = activeFile(view);
         if (file.isEmpty() || !isDockerfileName(QFileInfo(file).fileName())) {
-            m_widget->notify(QStringLiteral("El archivo activo no es un Dockerfile / Containerfile."), true);
+            m_widget->notify(QStringLiteral("The active file is not a Dockerfile / Containerfile."), true);
             return;
         }
         saveIfModified(view);
@@ -254,7 +254,7 @@ private:
         }
         const QString file = activeFile(view);
         if (file.isEmpty() || !isComposeFileName(QFileInfo(file).fileName())) {
-            m_widget->notify(QStringLiteral("El archivo activo no es un compose.yaml / docker-compose.yml."), true);
+            m_widget->notify(QStringLiteral("The active file is not a compose.yaml / docker-compose.yml."), true);
             return;
         }
         saveIfModified(view);
@@ -288,12 +288,12 @@ private:
         if (!isDocker && !isCompose) {
             return;
         }
-        auto *sub = new QMenu(QStringLiteral("Contenedores"), menu);
+        auto *sub = new QMenu(QStringLiteral("Containers"), menu);
         sub->setObjectName(QStringLiteral("kateContainersContextSubmenu"));
         sub->setIcon(QIcon(QStringLiteral(":/icons/containers.svg")));
         QPointer<KTextEditor::View> safe(view);
         if (isDocker) {
-            sub->addAction(QIcon::fromTheme(QStringLiteral("run-build")), QStringLiteral("Construir imagen…"), this, [this, safe]() {
+            sub->addAction(QIcon::fromTheme(QStringLiteral("run-build")), QStringLiteral("Build Image…"), this, [this, safe]() {
                 if (safe) {
                     buildActive(safe);
                 }
@@ -336,18 +336,18 @@ ContainersConfigPage::ContainersConfigPage(ContainersPlugin *plugin, QWidget *pa
 {
     auto *root = new QVBoxLayout(this);
 
-    auto *conn = new QGroupBox(QStringLiteral("Conexión con el motor"), this);
+    auto *conn = new QGroupBox(QStringLiteral("Engine Connection"), this);
     auto *cf = new QFormLayout(conn);
     m_backend = new QComboBox(conn);
-    m_backend->addItem(QStringLiteral("Automático (Podman, luego Docker)"), QStringLiteral("auto"));
+    m_backend->addItem(QStringLiteral("Auto (Podman, then Docker)"), QStringLiteral("auto"));
     m_backend->addItem(QStringLiteral("Podman"), QStringLiteral("podman"));
     m_backend->addItem(QStringLiteral("Docker"), QStringLiteral("docker"));
-    cf->addRow(QStringLiteral("Motor:"), m_backend);
+    cf->addRow(QStringLiteral("Engine:"), m_backend);
     m_socket = new QLineEdit(conn);
-    m_socket->setPlaceholderText(QStringLiteral("automático (p. ej. $XDG_RUNTIME_DIR/podman/podman.sock)"));
+    m_socket->setPlaceholderText(QStringLiteral("auto (e.g. $XDG_RUNTIME_DIR/podman/podman.sock)"));
     cf->addRow(QStringLiteral("Socket:"), m_socket);
     auto *testRow = new QHBoxLayout();
-    auto *testBtn = new QPushButton(QStringLiteral("Probar conexión"), conn);
+    auto *testBtn = new QPushButton(QStringLiteral("Test Connection"), conn);
     m_testResult = new QLabel(conn);
     m_testResult->setWordWrap(true);
     testRow->addWidget(testBtn);
@@ -355,20 +355,20 @@ ContainersConfigPage::ContainersConfigPage(ContainersPlugin *plugin, QWidget *pa
     cf->addRow(QString(), testRow);
     root->addWidget(conn);
 
-    auto *beh = new QGroupBox(QStringLiteral("Comportamiento"), this);
+    auto *beh = new QGroupBox(QStringLiteral("Behavior"), this);
     auto *bf = new QFormLayout(beh);
-    m_auto = new QCheckBox(QStringLiteral("Actualizar el árbol automáticamente con los eventos del motor"), beh);
+    m_auto = new QCheckBox(QStringLiteral("Automatically refresh tree on engine events"), beh);
     bf->addRow(QString(), m_auto);
     m_tail = new QSpinBox(beh);
     m_tail->setRange(0, 100000);
-    m_tail->setSpecialValueText(QStringLiteral("todo el historial"));
-    m_tail->setSuffix(QStringLiteral(" líneas"));
-    bf->addRow(QStringLiteral("Logs: líneas iniciales:"), m_tail);
+    m_tail->setSpecialValueText(QStringLiteral("all history"));
+    m_tail->setSuffix(QStringLiteral(" lines"));
+    bf->addRow(QStringLiteral("Logs: initial lines:"), m_tail);
     m_maxLines = new QSpinBox(beh);
     m_maxLines->setRange(1000, 500000);
     m_maxLines->setSingleStep(1000);
-    m_maxLines->setSuffix(QStringLiteral(" líneas"));
-    bf->addRow(QStringLiteral("Logs: máximo por pestaña:"), m_maxLines);
+    m_maxLines->setSuffix(QStringLiteral(" lines"));
+    bf->addRow(QStringLiteral("Logs: max per tab:"), m_maxLines);
     root->addWidget(beh);
     root->addStretch();
 
@@ -433,13 +433,13 @@ void ContainersConfigPage::testConnection()
     const EngineEndpoint ep = resolveEndpoint(backendFromId(s.backend), s.socketPath);
     if (!ep.available) {
         m_testResult->setStyleSheet(QStringLiteral("color: #ff7b72;"));
-        m_testResult->setText(QStringLiteral("✗ No existe el socket %1").arg(ep.socketPath));
+        m_testResult->setText(QStringLiteral("✗ Socket does not exist: %1").arg(ep.socketPath));
         return;
     }
     auto *engine = new ContainerEngine(this);
     engine->setEndpoint(ep);
     m_testResult->setStyleSheet(QString());
-    m_testResult->setText(QStringLiteral("Conectando…"));
+    m_testResult->setText(QStringLiteral("Connecting…"));
     engine->get(
         ContainerEngine::compat(QStringLiteral("/version")),
         [this, engine, ep](const ContainerEngine::Reply &r) {

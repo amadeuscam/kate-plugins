@@ -19,7 +19,7 @@ bool copyRecursively(const QString &srcPath, const QString &dstPath, QString *er
     QFileInfo srcInfo(srcPath);
     if (!srcInfo.exists() && !srcInfo.isSymLink()) {
         if (error) {
-            *error = QStringLiteral("No existe el origen: %1").arg(srcPath);
+            *error = QStringLiteral("Source does not exist: %1").arg(srcPath);
         }
         return false;
     }
@@ -28,7 +28,7 @@ bool copyRecursively(const QString &srcPath, const QString &dstPath, QString *er
         const QString target = srcInfo.symLinkTarget();
         if (!QFile::link(target, dstPath)) {
             if (error) {
-                *error = QStringLiteral("No se pudo crear el enlace simbólico: %1").arg(dstPath);
+                *error = QStringLiteral("Could not create symbolic link: %1").arg(dstPath);
             }
             return false;
         }
@@ -38,7 +38,7 @@ bool copyRecursively(const QString &srcPath, const QString &dstPath, QString *er
     if (srcInfo.isDir()) {
         if (!QDir().mkpath(dstPath)) {
             if (error) {
-                *error = QStringLiteral("No se pudo crear la carpeta: %1").arg(dstPath);
+                *error = QStringLiteral("Could not create folder: %1").arg(dstPath);
             }
             return false;
         }
@@ -56,7 +56,7 @@ bool copyRecursively(const QString &srcPath, const QString &dstPath, QString *er
 
     if (!QFile::copy(srcPath, dstPath)) {
         if (error) {
-            *error = QStringLiteral("No se pudo copiar '%1' a '%2'.").arg(srcInfo.fileName(), dstPath);
+            *error = QStringLiteral("Could not copy '%1' to '%2'.").arg(srcInfo.fileName(), dstPath);
         }
         return false;
     }
@@ -73,7 +73,7 @@ bool removeEntryPermanently(const QString &path, QString *error)
         QDir dir(path);
         if (!dir.removeRecursively()) {
             if (error) {
-                *error = QStringLiteral("No se pudo eliminar la carpeta: %1").arg(path);
+                *error = QStringLiteral("Could not delete folder: %1").arg(path);
             }
             return false;
         }
@@ -81,7 +81,7 @@ bool removeEntryPermanently(const QString &path, QString *error)
     }
     if (!QFile::remove(path)) {
         if (error) {
-            *error = QStringLiteral("No se pudo eliminar el archivo: %1").arg(path);
+            *error = QStringLiteral("Could not delete file: %1").arg(path);
         }
         return false;
     }
@@ -93,13 +93,13 @@ bool validateRelativeCreationPath(const QString &relativeName, QString *error)
     const QString trimmed = relativeName.trimmed();
     if (trimmed.isEmpty()) {
         if (error) {
-            *error = QStringLiteral("El nombre no puede estar vacío.");
+            *error = QStringLiteral("Name cannot be empty.");
         }
         return false;
     }
     if (QDir::isAbsolutePath(trimmed)) {
         if (error) {
-            *error = QStringLiteral("Usa una ruta relativa dentro de la carpeta seleccionada.");
+            *error = QStringLiteral("Use a relative path inside the selected folder.");
         }
         return false;
     }
@@ -107,7 +107,7 @@ bool validateRelativeCreationPath(const QString &relativeName, QString *error)
     for (const QString &part : parts) {
         if (part == QLatin1String(".") || part == QLatin1String("..")) {
             if (error) {
-                *error = QStringLiteral("El nombre contiene segmentos inválidos ('.' o '..').");
+                *error = QStringLiteral("Name contains invalid segments ('.' or '..').");
             }
             return false;
         }
@@ -178,20 +178,20 @@ QString createFile(const QString &baseDir, const QString &relativeName, QString 
     QFileInfo fi(fullPath);
     if (fi.exists() || fi.isSymLink()) {
         if (error) {
-            *error = QStringLiteral("Ya existe un elemento en: %1").arg(fullPath);
+            *error = QStringLiteral("An item already exists at: %1").arg(fullPath);
         }
         return QString();
     }
     if (!QDir().mkpath(fi.absolutePath())) {
         if (error) {
-            *error = QStringLiteral("No se pudieron crear las carpetas padre para: %1").arg(fullPath);
+            *error = QStringLiteral("Could not create parent folders for: %1").arg(fullPath);
         }
         return QString();
     }
     QFile f(fullPath);
     if (!f.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
         if (error) {
-            *error = QStringLiteral("No se pudo crear el archivo: %1").arg(f.errorString());
+            *error = QStringLiteral("Could not create file: %1").arg(f.errorString());
         }
         return QString();
     }
@@ -208,13 +208,13 @@ QString createFolder(const QString &baseDir, const QString &relativeName, QStrin
     QFileInfo fi(fullPath);
     if (fi.exists() || fi.isSymLink()) {
         if (error) {
-            *error = QStringLiteral("Ya existe un elemento en: %1").arg(fullPath);
+            *error = QStringLiteral("An item already exists at: %1").arg(fullPath);
         }
         return QString();
     }
     if (!QDir().mkpath(fullPath)) {
         if (error) {
-            *error = QStringLiteral("No se pudo crear la carpeta: %1").arg(fullPath);
+            *error = QStringLiteral("Could not create folder: %1").arg(fullPath);
         }
         return QString();
     }
@@ -226,14 +226,14 @@ QString renamePath(const QString &oldPath, const QString &newName, QString *erro
     const QString trimmed = newName.trimmed();
     if (trimmed.isEmpty() || trimmed.contains(QLatin1Char('/')) || trimmed == QLatin1String(".") || trimmed == QLatin1String("..")) {
         if (error) {
-            *error = QStringLiteral("Nombre inválido: '%1'.").arg(newName);
+            *error = QStringLiteral("Invalid name: '%1'.").arg(newName);
         }
         return QString();
     }
     QFileInfo oldInfo(oldPath);
     if (!oldInfo.exists() && !oldInfo.isSymLink()) {
         if (error) {
-            *error = QStringLiteral("No existe: %1").arg(oldPath);
+            *error = QStringLiteral("Does not exist: %1").arg(oldPath);
         }
         return QString();
     }
@@ -243,13 +243,13 @@ QString renamePath(const QString &oldPath, const QString &newName, QString *erro
     }
     if (QFileInfo::exists(newPath) || QFileInfo(newPath).isSymLink()) {
         if (error) {
-            *error = QStringLiteral("Ya existe un elemento llamado '%1'.").arg(trimmed);
+            *error = QStringLiteral("An item named '%1' already exists.").arg(trimmed);
         }
         return QString();
     }
     if (!QDir().rename(oldPath, newPath)) {
         if (error) {
-            *error = QStringLiteral("No se pudo renombrar '%1' a '%2'.").arg(oldInfo.fileName(), trimmed);
+            *error = QStringLiteral("Could not rename '%1' to '%2'.").arg(oldInfo.fileName(), trimmed);
         }
         return QString();
     }
@@ -261,20 +261,20 @@ QString copyEntry(const QString &srcPath, const QString &targetDir, QString *err
     QFileInfo srcInfo(srcPath);
     if (!srcInfo.exists() && !srcInfo.isSymLink()) {
         if (error) {
-            *error = QStringLiteral("No existe el origen: %1").arg(srcPath);
+            *error = QStringLiteral("Source does not exist: %1").arg(srcPath);
         }
         return QString();
     }
     QFileInfo targetInfo(targetDir);
     if (!targetInfo.exists() || !targetInfo.isDir()) {
         if (error) {
-            *error = QStringLiteral("La carpeta de destino no existe: %1").arg(targetDir);
+            *error = QStringLiteral("Target folder does not exist: %1").arg(targetDir);
         }
         return QString();
     }
     if (srcInfo.isDir() && !srcInfo.isSymLink() && isPathInsideOrEqual(targetDir, srcPath)) {
         if (error) {
-            *error = QStringLiteral("No se puede copiar una carpeta dentro de sí misma.");
+            *error = QStringLiteral("Cannot copy a folder into itself.");
         }
         return QString();
     }
@@ -292,14 +292,14 @@ QString moveEntry(const QString &srcPath, const QString &targetDir, QString *err
     QFileInfo srcInfo(srcPath);
     if (!srcInfo.exists() && !srcInfo.isSymLink()) {
         if (error) {
-            *error = QStringLiteral("No existe el origen: %1").arg(srcPath);
+            *error = QStringLiteral("Source does not exist: %1").arg(srcPath);
         }
         return QString();
     }
     QFileInfo targetInfo(targetDir);
     if (!targetInfo.exists() || !targetInfo.isDir()) {
         if (error) {
-            *error = QStringLiteral("La carpeta de destino no existe: %1").arg(targetDir);
+            *error = QStringLiteral("Target folder does not exist: %1").arg(targetDir);
         }
         return QString();
     }
@@ -309,7 +309,7 @@ QString moveEntry(const QString &srcPath, const QString &targetDir, QString *err
     }
     if (srcInfo.isDir() && !srcInfo.isSymLink() && isPathInsideOrEqual(targetDir, srcPath)) {
         if (error) {
-            *error = QStringLiteral("No se puede mover una carpeta dentro de sí misma.");
+            *error = QStringLiteral("Cannot move a folder into itself.");
         }
         return QString();
     }
@@ -317,7 +317,7 @@ QString moveEntry(const QString &srcPath, const QString &targetDir, QString *err
     const QString dstPath = QDir(targetDir).filePath(srcInfo.fileName());
     if (QFileInfo::exists(dstPath) || QFileInfo(dstPath).isSymLink()) {
         if (error) {
-            *error = QStringLiteral("Ya existe '%1' en la carpeta de destino.").arg(srcInfo.fileName());
+            *error = QStringLiteral("'%1' already exists in the target folder.").arg(srcInfo.fileName());
         }
         return QString();
     }
@@ -342,7 +342,7 @@ QString duplicateEntry(const QString &srcPath, QString *error)
     QFileInfo srcInfo(srcPath);
     if (!srcInfo.exists() && !srcInfo.isSymLink()) {
         if (error) {
-            *error = QStringLiteral("No existe: %1").arg(srcPath);
+            *error = QStringLiteral("Does not exist: %1").arg(srcPath);
         }
         return QString();
     }
@@ -361,7 +361,7 @@ bool trashEntries(const QStringList &paths, QString *error)
         }
         if (!QFile::moveToTrash(path)) {
             if (error) {
-                *error = QStringLiteral("No se pudo mover a la papelera: %1").arg(path);
+                *error = QStringLiteral("Could not move to Trash: %1").arg(path);
             }
             return false;
         }

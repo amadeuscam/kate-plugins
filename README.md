@@ -114,7 +114,7 @@ Fast, lightweight Markdown renderer built directly on Qt's `md4c` parser (`QText
 Lightweight native Git blame plugin for Kate 6:
 
 - Displays commit author, date/time, and commit summary inline at the end of the active cursor line for Git-tracked files.
-- Shows uncommitted/edited lines as **Sin confirmar** even before saving.
+- Shows uncommitted/edited lines as **Uncommitted** even before saving.
 - Hovering over the annotation opens a detailed card with the full commit hash, author email, timestamp, and initials avatar (100% local, zero external requests).
 
 ---
@@ -135,8 +135,8 @@ Displays compiler and linter diagnostics directly inline at the end of lines usi
 Native C++ / KF6 AI assistant plugin with a zero-dependency local Python backend supporting **GitHub Copilot (LSP + CLI)**, **Ollama / llama.cpp**, **OpenAI / compatible**, **Google Gemini**, and **Anthropic Claude**:
 
 - **Ghost Text Inline Completions**: automatic suggestions with floating multiline preview (`Tab` accept all, `Ctrl+→` accept word, `Alt+]`/`Alt+[` cycle candidates, `Esc` dismiss, `Alt+\` trigger), cleanly suppressing overlapping `kate-git-blame` and `kate-inline-diagnostics` hints on covered lines.
-- **Inline Edit (`Ctrl+Alt+I`)**: floating editor panel anchored to your selection or cursor (Wayland & X11 compatible) with quick chips (*Corregir*, *Refactorizar*, *Optimizar*, *Documentar*), live color-coded unified diff preview (`+`/`-`), and single-undo `Ctrl+Enter` apply.
-- **Selection-Aware Chat Panel**: rich Markdown rendering (headings, lists, tables, blockquotes, inline code chips, links) with **native `KSyntaxHighlighting` code cards** (including live streaming blocks, line count, `✓ Aplicar` diff approval, `Reemplazar`, `Insertar`, and `Copiar` feedback), **live synchronization with Kate's active editor color theme & monospace font**, live selection chip with **Pin** support, optional **Agente (editar)** mode for direct workspace edits via Copilot CLI, and editor right-click **Kate Copilot** submenu.
+- **Inline Edit (`Ctrl+Alt+I`)**: floating editor panel anchored to your selection or cursor (Wayland & X11 compatible) with quick chips (*Fix*, *Refactor*, *Optimize*, *Document*), live color-coded unified diff preview (`+`/`-`), and single-undo `Ctrl+Enter` apply.
+- **Selection-Aware Chat Panel**: rich Markdown rendering (headings, lists, tables, blockquotes, inline code chips, links) with **native `KSyntaxHighlighting` code cards** (including live streaming blocks, line count, `✓ Apply` diff approval, `Replace`, `Insert`, and `Copy` feedback), **live synchronization with Kate's active editor color theme & monospace font**, live selection chip with **Pin** support, optional **Agent (edit)** mode for direct workspace edits via Copilot CLI, and editor right-click **Kate Copilot** submenu.
 - **Kate UI Polish**: modern duotone Aurora SVG icons for Kate's sidebars (configurable) and always-visible `+` / vertical split / horizontal split buttons on Kate's Terminal tab bar.
 
 Full details: [`kate-copilot/README.md`](kate-copilot/README.md).
@@ -171,7 +171,7 @@ Fast project-wide comment tracker sidebar (`Alt+Shift+T`):
 
 - Scans asynchronously with `rg` (`ripgrep`), with an automatic pure-C++ fallback when `rg` is not installed.
 - Syncs with Kate's active project and refreshes automatically on file save.
-- Filter pills (`Todos`, `TODO`, `FIXME`, `BUG`, `HACK`, `NOTE`), live text filter, **Group by File / Group by Tag**, and click-to-jump directly to `file:line:column`.
+- Filter pills (`All`, `TODO`, `FIXME`, `BUG`, `HACK`, `NOTE`), live text filter, **Group by File / Group by Tag**, and click-to-jump directly to `file:line:column`.
 
 ---
 
@@ -205,7 +205,7 @@ VS Code-style **Podman & Docker** sidebar (`Alt+Shift+D`) and bottom live log pa
   - **Images**, **Volumes**, **Networks**, and **Pods** (Podman libpod API) with full lifecycle actions (Start, Stop, Restart, Pause, Unpause, Kill, Remove, Inspect JSON directly in Kate, Open published port in browser, **Open Shell** in Kate's embedded Terminal, and **Prune**).
 - **Bottom Live Log Panel:** closable tabs per container or CLI task (`compose up/down/logs/build/pull`, `build`, `pull`, `push`) with full ANSI color support (16 / 256 / truecolor), timestamps toggle, reconnect, auto-scroll follow, line wrap, and in-log search.
 - **Compose & Dockerfile Integration:** automatic discovery and per-project persistence of `compose.yaml` / `docker-compose.yml` files, plus right-click actions for `Dockerfile` / `Containerfile` (*Build image…*) and Compose projects (*Up / Down / Restart / Logs / Build*).
-- **Settings Page (*Settings → Configure Kate → Contenedores*):** backend selector (`Auto`, `Podman`, `Docker`), custom socket path, connection test, auto-refresh, and log scrollback controls.
+- **Settings Page (*Settings → Configure Kate → Containers*):** backend selector (`Auto`, `Podman`, `Docker`), custom socket path, connection test, auto-refresh, and log scrollback controls.
 
 Full details: [`kate-containers/README.md`](kate-containers/README.md).
 
@@ -401,15 +401,15 @@ cp -a icons/* ~/.local/share/icons/
 2. Go to **Settings → Configure Kate → Plugins** and check:
    - **Jupyter Notebook Preview**
    - **Markdown Preview**
-   - **Git Blame por linea** *(optional: uncheck Kate's built-in Git Blame to avoid duplicate inline hints)*
-   - **Diagnosticos en linea** *(recommended alongside **LSP Client**)*
+   - **Inline Git Blame** *(optional: uncheck Kate's built-in Git Blame to avoid duplicate inline hints)*
+   - **Inline LSP Diagnostics** *(recommended alongside **LSP Client**)*
    - **Kate Copilot**
-   - **File Explorer (VS Code)** *(Explorador de archivos (VS Code))*
-   - **Python Environment Selector** *(Selector de entorno Python)*
-   - **TODO Tree** *(Panel de TODO / FIXME / NOTE)*
-   - **Signature Help & Python Multi-Import** *(Parámetros de función (VS Code) y Multi-Import Python)*
-   - **Semantic Colors** *(Colores semánticos estilo VS Code)*
-   - **Contenedores (Podman / Docker)**
+   - **File Explorer (VS Code)**
+   - **Python Environment Selector**
+   - **TODO Tree**
+   - **Signature Help & Multi-Import**
+   - **Semantic Colors (VS Code Style)**
+   - **Containers (Podman / Docker)**
    - **VS Code personal keybindings** *(optional, disabled by default)*
 3. Activate your preferred theme:
    - **Editor syntax theme:** **Settings → Editor Color Theme → Aurora Obsidian / Aurora Daylight / Monokai Pro / Cobalt2**

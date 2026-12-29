@@ -153,7 +153,7 @@ PortSpec parsePortSpec(const QString &text)
     PortSpec spec;
     QString t = text.trimmed();
     if (t.isEmpty()) {
-        spec.error = QStringLiteral("puerto vacío");
+        spec.error = QStringLiteral("empty port");
         return spec;
     }
     const int slash = t.indexOf(QLatin1Char('/'));
@@ -161,7 +161,7 @@ PortSpec parsePortSpec(const QString &text)
         spec.proto = t.mid(slash + 1).toLower();
         t = t.left(slash);
         if (spec.proto != QLatin1String("tcp") && spec.proto != QLatin1String("udp") && spec.proto != QLatin1String("sctp")) {
-            spec.error = QStringLiteral("protocolo desconocido en \"%1\"").arg(text.trimmed());
+            spec.error = QStringLiteral("unknown protocol in \"%1\"").arg(text.trimmed());
             return spec;
         }
     }
@@ -180,24 +180,24 @@ PortSpec parsePortSpec(const QString &text)
     int container = 0;
     if (parts.size() == 1) {
         if (!validPort(parts[0], &container)) {
-            spec.error = QStringLiteral("puerto inválido \"%1\"").arg(text.trimmed());
+            spec.error = QStringLiteral("invalid port \"%1\"").arg(text.trimmed());
             return spec;
         }
     } else if (parts.size() == 2) {
         if ((!parts[0].isEmpty() && !validPort(parts[0], nullptr)) || !validPort(parts[1], &container)) {
-            spec.error = QStringLiteral("puerto inválido \"%1\"").arg(text.trimmed());
+            spec.error = QStringLiteral("invalid port \"%1\"").arg(text.trimmed());
             return spec;
         }
         spec.hostPort = parts[0];
     } else if (parts.size() == 3) {
         if ((!parts[1].isEmpty() && !validPort(parts[1], nullptr)) || !validPort(parts[2], &container)) {
-            spec.error = QStringLiteral("puerto inválido \"%1\"").arg(text.trimmed());
+            spec.error = QStringLiteral("invalid port \"%1\"").arg(text.trimmed());
             return spec;
         }
         spec.hostIp = parts[0];
         spec.hostPort = parts[1];
     } else {
-        spec.error = QStringLiteral("formato de puerto no soportado \"%1\"").arg(text.trimmed());
+        spec.error = QStringLiteral("unsupported port format \"%1\"").arg(text.trimmed());
         return spec;
     }
     spec.containerPort = container;
@@ -209,7 +209,7 @@ QJsonObject buildCreateBody(const RunOptions &opts, QString *error)
 {
     if (opts.image.trimmed().isEmpty()) {
         if (error) {
-            *error = QStringLiteral("Indica una imagen.");
+            *error = QStringLiteral("Specify an image.");
         }
         return {};
     }
@@ -224,7 +224,7 @@ QJsonObject buildCreateBody(const RunOptions &opts, QString *error)
         }
         if (!t.contains(QLatin1Char('=')) || t.startsWith(QLatin1Char('='))) {
             if (error) {
-                *error = QStringLiteral("Variable de entorno inválida \"%1\" (usa CLAVE=valor).").arg(t);
+                *error = QStringLiteral("Invalid environment variable \"%1\" (use KEY=value).").arg(t);
             }
             return {};
         }
@@ -243,7 +243,7 @@ QJsonObject buildCreateBody(const RunOptions &opts, QString *error)
         const PortSpec spec = parsePortSpec(p);
         if (!spec.valid) {
             if (error) {
-                *error = QStringLiteral("Puerto inválido: %1").arg(spec.error);
+                *error = QStringLiteral("Invalid port: %1").arg(spec.error);
             }
             return {};
         }

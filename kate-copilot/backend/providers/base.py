@@ -300,7 +300,7 @@ def _truncate_around_line(content: str, focus_line: int | None, max_chars: int =
     if len(content) <= max_chars:
         return content
     if focus_line is None or focus_line < 1:
-        return content[:16000] + "\n... [truncado] ...\n" + content[-6000:]
+        return content[:16000] + "\n... [truncated] ...\n" + content[-6000:]
 
     lines = content.splitlines(keepends=True)
     idx = max(0, min(len(lines) - 1, focus_line - 1))
@@ -339,12 +339,12 @@ def _truncate_around_line(content: str, focus_line: int | None, max_chars: int =
     if lo <= header_end_line:
         body = "".join(lines[:hi])
         if hi < len(lines):
-            body += f"\n... [truncado desde línea {hi + 1}] ..."
+            body += f"\n... [truncated from line {hi + 1}] ..."
         return body
 
     window_text = "".join(lines[lo:hi])
-    tail_note = f"\n... [truncado desde línea {hi + 1}] ..." if hi < len(lines) else ""
-    return f"{header_text}\n... [líneas {header_end_line + 1}-{lo} omitidas] ...\n{window_text}{tail_note}"
+    tail_note = f"\n... [truncated from line {hi + 1}] ..." if hi < len(lines) else ""
+    return f"{header_text}\n... [lines {header_end_line + 1}-{lo} omitted] ...\n{window_text}{tail_note}"
 
 
 def format_selection_focus_block(context: dict[str, Any]) -> str:
@@ -363,23 +363,23 @@ def format_selection_focus_block(context: dict[str, Any]) -> str:
     start_line = selection.get("start_line")
     end_line = selection.get("end_line")
     if start_line is not None and end_line is not None:
-        loc = f"línea {start_line}" if start_line == end_line else f"líneas {start_line}-{end_line}"
+        loc = f"line {start_line}" if start_line == end_line else f"lines {start_line}-{end_line}"
     elif start_line is not None:
-        loc = f"línea {start_line}"
+        loc = f"line {start_line}"
     else:
         loc = ""
 
-    header = "### Código seleccionado actualmente"
+    header = "### Currently selected code"
     if filename:
-        header += f" en `{filename}`"
+        header += f" in `{filename}`"
     if loc:
         header += f" ({loc})"
 
     return (
         f"{header}\n"
-        "> IMPORTANTE: El usuario tiene seleccionado específicamente este fragmento de código en Kate. "
-        "Centra tu respuesta principalmente en esta selección y usa el resto del archivo solo como contexto de apoyo "
-        "(salvo que el usuario pida explícitamente lo contrario).\n"
+        "> IMPORTANT: The user has specifically selected this code snippet in Kate. "
+        "Focus your response primarily on this selection and use the rest of the file only as supporting context "
+        "(unless the user explicitly asks otherwise).\n"
         f"```{lang}\n{selection['text']}\n```"
     )
 
@@ -396,7 +396,7 @@ def augment_messages_with_selection(messages: list[ChatMessage], context: dict[s
             orig = result[idx].content
             result[idx] = ChatMessage(
                 role="user",
-                content=f"{sel_block}\n\n### Solicitud del usuario\n{orig}",
+                content=f"{sel_block}\n\n### User request\n{orig}",
             )
             break
     return result
@@ -413,20 +413,20 @@ def format_context_block(context: dict[str, Any], include_selection: bool = True
 
     workspace = context.get("workspace_dir")
     if workspace:
-        sections.append(f"### Directorio de trabajo: `{workspace}`")
+        sections.append(f"### Workspace directory: `{workspace}`")
 
     active_file = context.get("active_file")
     if isinstance(active_file, dict) and active_file.get("content") is not None:
         name = active_file.get("filename") or active_file.get("path") or "untitled"
         lang = active_file.get("language") or ""
         line = active_file.get("cursor_line")
-        line_info = f" (cursor en línea {line})" if line is not None else ""
+        line_info = f" (cursor on line {line})" if line is not None else ""
         focus_line = selection.get("start_line") if has_selection else line
         content = _truncate_around_line(str(active_file.get("content", "")), focus_line, max_chars=24000)
         title = (
-            f"### Archivo activo (referencia de contexto): `{name}`{line_info}"
+            f"### Active file (context reference): `{name}`{line_info}"
             if has_selection
-            else f"### Archivo activo: `{name}`{line_info}"
+            else f"### Active file: `{name}`{line_info}"
         )
         sections.append(f"{title}\n```{lang}\n{content}\n```")
 
@@ -442,12 +442,12 @@ def format_context_block(context: dict[str, Any], include_selection: bool = True
             lang = item.get("language") or ""
             content = str(item.get("content", ""))
             if len(content) > 6000:
-                content = content[:6000] + "\n... [truncado]"
-            sections.append(f"### Archivo abierto: `{name}`\n```{lang}\n{content}\n```")
+                content = content[:6000] + "\n... [truncated]"
+            sections.append(f"### Open file: `{name}`\n```{lang}\n{content}\n```")
 
     if not sections:
         return ""
-    return "## Contexto del editor Kate\n\n" + "\n\n".join(sections)
+    return "## Kate Editor Context\n\n" + "\n\n".join(sections)
 
 
 def http_json(

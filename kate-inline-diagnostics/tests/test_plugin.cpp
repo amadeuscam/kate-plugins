@@ -53,27 +53,27 @@ private Q_SLOTS:
     void modelMapping()
     {
         QStandardItemModel model;
-        const QUrl url = QUrl::fromLocalFile(QStringLiteral("/tmp/ejemplo.rs"));
-        auto *file = new QStandardItem(QStringLiteral("ejemplo.rs"));
+        const QUrl url = QUrl::fromLocalFile(QStringLiteral("/tmp/example.rs"));
+        auto *file = new QStandardItem(QStringLiteral("example.rs"));
         file->setData(url, Qt::UserRole);
         model.appendRow(file);
-        auto *warning = addDiagnostic(file, 0, DiagnosticSeverity::Warning, QStringLiteral("un aviso"));
-        warning->appendRow(new QStandardItem(QStringLiteral("detalle del aviso")));
-        auto *error = addDiagnostic(file, 0, DiagnosticSeverity::Error, QStringLiteral("un error"));
-        error->appendRow(new QStandardItem(QStringLiteral("detalle del error")));
-        addDiagnostic(file, 1, DiagnosticSeverity::Information, QStringLiteral("informacion"));
-        auto *disabled = addDiagnostic(file, 2, DiagnosticSeverity::Error, QStringLiteral("suprimido"));
+        auto *warning = addDiagnostic(file, 0, DiagnosticSeverity::Warning, QStringLiteral("a warning"));
+        warning->appendRow(new QStandardItem(QStringLiteral("warning detail")));
+        auto *error = addDiagnostic(file, 0, DiagnosticSeverity::Error, QStringLiteral("an error"));
+        error->appendRow(new QStandardItem(QStringLiteral("error detail")));
+        addDiagnostic(file, 1, DiagnosticSeverity::Information, QStringLiteral("information"));
+        auto *disabled = addDiagnostic(file, 2, DiagnosticSeverity::Error, QStringLiteral("suppressed"));
         disabled->setEnabled(false);
 
         const auto diagnostics = readDiagnostics(&model, url);
         QCOMPARE(diagnostics.size(), 1);
         QCOMPARE(diagnostics[0].severity, 1);
-        QCOMPARE(diagnostics[0].message, QStringLiteral("un error"));
+        QCOMPARE(diagnostics[0].message, QStringLiteral("an error"));
         QCOMPARE(diagnostics[0].count, 2);
         QCOMPARE(diagnostics[0].details.size(), 2);
-        QCOMPARE(diagnostics[0].details[0].message, QStringLiteral("un error\ndetalle del error"));
-        QCOMPARE(diagnostics[0].details[1].message, QStringLiteral("un aviso\ndetalle del aviso"));
-        QVERIFY(readDiagnostics(&model, QUrl::fromLocalFile(QStringLiteral("/tmp/otro.rs"))).isEmpty());
+        QCOMPARE(diagnostics[0].details[0].message, QStringLiteral("an error\nerror detail"));
+        QCOMPARE(diagnostics[0].details[1].message, QStringLiteral("a warning\nwarning detail"));
+        QVERIFY(readDiagnostics(&model, QUrl::fromLocalFile(QStringLiteral("/tmp/other.rs"))).isEmpty());
     }
 
     void blameInteroperability_data()
@@ -105,12 +105,12 @@ private Q_SLOTS:
         QVERIFY(git({QStringLiteral("init"), QStringLiteral("-q")}));
         QFile file(dir.filePath(QStringLiteral("test.rs")));
         QVERIFY(file.open(QIODevice::WriteOnly));
-        QCOMPARE(file.write("una\ndos\n"), 8);
+        QCOMPARE(file.write("one\ntwo\n"), 8);
         file.close();
         QVERIFY(git({QStringLiteral("add"), QStringLiteral("test.rs")}));
-        QVERIFY(git({QStringLiteral("-c"), QStringLiteral("user.name=Autora Ejemplo"),
-                     QStringLiteral("-c"), QStringLiteral("user.email=autora@example.invalid"),
-                     QStringLiteral("commit"), QStringLiteral("-qm"), QStringLiteral("Cambio")}));
+        QVERIFY(git({QStringLiteral("-c"), QStringLiteral("user.name=Example Author"),
+                     QStringLiteral("-c"), QStringLiteral("user.email=author@example.invalid"),
+                     QStringLiteral("commit"), QStringLiteral("-qm"), QStringLiteral("Change")}));
 
         QObject owner;
         auto *doc = KTextEditor::Editor::instance()->createDocument(&owner);
@@ -126,7 +126,7 @@ private Q_SLOTS:
         auto *fileItem = new QStandardItem(QStringLiteral("test.rs"));
         fileItem->setData(doc->url(), Qt::UserRole);
         model.appendRow(fileItem);
-        addDiagnostic(fileItem, 0, DiagnosticSeverity::Error, QStringLiteral("Diagnostico de prueba"));
+        addDiagnostic(fileItem, 0, DiagnosticSeverity::Error, QStringLiteral("Test diagnostic"));
         QWidget diagnosticsView;
         QTreeView tree(&diagnosticsView);
         tree.setModel(&model);
@@ -196,7 +196,7 @@ private Q_SLOTS:
                  qPrintable(QStringLiteral("line end %1, blame col %2, diagnostic col %3, space %4")
                                 .arg(lineEnd.x()).arg(blameColumn).arg(diagnosticColumn).arg(space)));
         auto *details = view->findChild<QTextBrowser *>(QStringLiteral("diagnosticDetails"));
-        QVERIFY(details && details->toPlainText().contains(QStringLiteral("Diagnostico de prueba")));
+        QVERIFY(details && details->toPlainText().contains(QStringLiteral("Test diagnostic")));
         auto *blameCard = view->findChild<QFrame *>(QStringLiteral("blameDetailsCard"));
         QTRY_VERIFY_WITH_TIMEOUT(!blameCard->isVisible(), 1500);
         for (int x = hoverX - 4; x > lineEnd.x() && !blameCard->isVisible(); x -= 4) {
@@ -213,7 +213,7 @@ private Q_SLOTS:
 
         // Copilot ghost text (single-line and multiline) must cleanly suppress both blame and diagnostics
         // on the covered lines, close hover cards, and restore exact non-overlapping positions afterward.
-        addDiagnostic(fileItem, 1, DiagnosticSeverity::Warning, QStringLiteral("Aviso en linea 1"));
+        addDiagnostic(fileItem, 1, DiagnosticSeverity::Warning, QStringLiteral("Warning on line 1"));
         QTRY_COMPARE_WITH_TIMEOUT(notes->inlineNotes(1).size(), 1, 2000);
         view->setProperty("_kateInlineHoverOwner", QStringLiteral("copilot"));
         view->setProperty("_kateCopilotGhostInline", QVariantMap{
@@ -257,7 +257,7 @@ private Q_SLOTS:
         QVERIFY(dir.isValid());
         QFile file(dir.filePath(QStringLiteral("test.rs")));
         QVERIFY(file.open(QIODevice::WriteOnly));
-        QCOMPARE(file.write("una\ndos\n"), 8);
+        QCOMPARE(file.write("one\ntwo\n"), 8);
         file.close();
 
         QObject owner;
@@ -273,10 +273,10 @@ private Q_SLOTS:
         auto *fileItem = new QStandardItem(QStringLiteral("test.rs"));
         fileItem->setData(doc->url(), Qt::UserRole);
         model.appendRow(fileItem);
-        const QString longMessage = QStringLiteral("Error extenso ") + QStringLiteral("palabra ").repeated(600) + QStringLiteral("FINAL COMPLETO");
+        const QString longMessage = QStringLiteral("Long error ") + QStringLiteral("message ").repeated(600) + QStringLiteral("COMPLETE END");
         auto *initial = addDiagnostic(fileItem, 0, DiagnosticSeverity::Error, longMessage);
-        initial->appendRow(new QStandardItem(QStringLiteral("Detalle adicional <literal> & informacion")));
-        addDiagnostic(fileItem, 0, DiagnosticSeverity::Warning, QStringLiteral("Segundo aviso"));
+        initial->appendRow(new QStandardItem(QStringLiteral("Additional detail <literal> & information")));
+        addDiagnostic(fileItem, 0, DiagnosticSeverity::Warning, QStringLiteral("Second warning"));
         QSortFilterProxyModel proxy;
         proxy.setSourceModel(&model);
         QWidget diagnosticsView;
@@ -332,9 +332,9 @@ private Q_SLOTS:
         auto *details = card->findChild<QTextBrowser *>(QStringLiteral("diagnosticDetails"));
         QVERIFY(details);
         const QString detailText = details->toPlainText();
-        QVERIFY(detailText.contains(QStringLiteral("FINAL COMPLETO")));
-        QVERIFY(detailText.contains(QStringLiteral("Detalle adicional <literal> & informacion")));
-        QVERIFY(detailText.contains(QStringLiteral("Segundo aviso")));
+        QVERIFY(detailText.contains(QStringLiteral("COMPLETE END")));
+        QVERIFY(detailText.contains(QStringLiteral("Additional detail <literal> & information")));
+        QVERIFY(detailText.contains(QStringLiteral("Second warning")));
         QTRY_VERIFY(details->verticalScrollBar()->maximum() > 0);
         QTest::qWait(1800);
         QVERIFY(card->isVisible());
@@ -351,7 +351,7 @@ private Q_SLOTS:
         QTRY_VERIFY_WITH_TIMEOUT(!card->isVisible(), 1500);
 
         QVERIFY(openCard());
-        initial->setText(QStringLiteral("error actualizado"));
+        initial->setText(QStringLiteral("updated error"));
         QTRY_VERIFY_WITH_TIMEOUT(!card->isVisible(), 1500);
         QTest::mouseMove(awayTarget, awayTarget->mapFrom(view, away));
         QVERIFY(openCard());
@@ -360,10 +360,10 @@ private Q_SLOTS:
         QVERIFY(notes->inlineNotes(0).isEmpty());
         QVERIFY(notes->inlineNotes(1).isEmpty());
 
-        addDiagnostic(fileItem, 1, DiagnosticSeverity::Warning, QStringLiteral("aviso nuevo"));
+        addDiagnostic(fileItem, 1, DiagnosticSeverity::Warning, QStringLiteral("new warning"));
         QTRY_COMPARE_WITH_TIMEOUT(notes->inlineNotes(1).size(), 1, 2000);
         fileItem->removeRows(0, fileItem->rowCount());
-        addDiagnostic(fileItem, 1, DiagnosticSeverity::Error, QStringLiteral("error actualizado"));
+        addDiagnostic(fileItem, 1, DiagnosticSeverity::Error, QStringLiteral("updated error"));
         QTRY_COMPARE_WITH_TIMEOUT(notes->inlineNotes(1).size(), 1, 2000);
         QTRY_VERIFY_WITH_TIMEOUT(notes->inlineNotes(0).isEmpty(), 2000);
         model.clear();

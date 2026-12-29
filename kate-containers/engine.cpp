@@ -144,19 +144,19 @@ bool HttpResponseParser::parseHead(const QByteArray &head)
 {
     const QList<QByteArray> lines = head.split('\n');
     if (lines.isEmpty()) {
-        fail(QStringLiteral("Respuesta HTTP vacía"));
+        fail(QStringLiteral("Empty HTTP response"));
         return false;
     }
     const QByteArray statusLine = lines.first().trimmed();
     const QList<QByteArray> sp = statusLine.split(' ');
     if (sp.size() < 2 || !sp.first().startsWith("HTTP/")) {
-        fail(QStringLiteral("Línea de estado HTTP inválida: %1").arg(QString::fromLatin1(statusLine)));
+        fail(QStringLiteral("Invalid HTTP status line: %1").arg(QString::fromLatin1(statusLine)));
         return false;
     }
     bool ok = false;
     m_status = sp.at(1).toInt(&ok);
     if (!ok) {
-        fail(QStringLiteral("Código de estado HTTP inválido"));
+        fail(QStringLiteral("Invalid HTTP status code"));
         return false;
     }
     Headers headers;
@@ -182,7 +182,7 @@ bool HttpResponseParser::parseHead(const QByteArray &head)
     } else if (headers.contains("content-length")) {
         m_remaining = headers.value("content-length").toLongLong(&ok);
         if (!ok || m_remaining < 0) {
-            fail(QStringLiteral("Content-Length inválido"));
+            fail(QStringLiteral("Invalid Content-Length"));
             return false;
         }
         if (m_remaining == 0) {
@@ -244,7 +244,7 @@ void HttpResponseParser::feed(const QByteArray &data)
             bool ok = false;
             const qint64 size = line.trimmed().toLongLong(&ok, 16);
             if (!ok || size < 0) {
-                fail(QStringLiteral("Tamaño de chunk inválido"));
+                fail(QStringLiteral("Invalid chunk size"));
                 return;
             }
             if (size == 0) {
@@ -314,11 +314,11 @@ void HttpResponseParser::connectionClosed()
         complete(); // body fully received; trailing CRLF may be missing
         return;
     case State::Head:
-        fail(m_buffer.isEmpty() ? QStringLiteral("El motor cerró la conexión sin responder")
-                                : QStringLiteral("Respuesta HTTP incompleta"));
+        fail(m_buffer.isEmpty() ? QStringLiteral("Engine closed the connection without responding")
+                                : QStringLiteral("Incomplete HTTP response"));
         return;
     default:
-        fail(QStringLiteral("Conexión cerrada antes de completar la respuesta"));
+        fail(QStringLiteral("Connection closed before response completed"));
         return;
     }
 }
@@ -361,7 +361,7 @@ ApiRequest::ApiRequest(const QString &socketPath, const QByteArray &method, cons
         }
         m_parser.connectionClosed();
         if (!m_finished) {
-            finishOnce(m_parser.hasError() ? m_parser.errorString() : QStringLiteral("Conexión cerrada"));
+            finishOnce(m_parser.hasError() ? m_parser.errorString() : QStringLiteral("Connection closed"));
         }
     });
     connect(m_socket, &QLocalSocket::errorOccurred, this, [this](QLocalSocket::LocalSocketError err) {
@@ -376,7 +376,7 @@ ApiRequest::ApiRequest(const QString &socketPath, const QByteArray &method, cons
                 }
                 m_parser.connectionClosed();
                 if (!m_finished) {
-                    finishOnce(m_parser.hasError() ? m_parser.errorString() : QStringLiteral("Conexión cerrada"));
+                    finishOnce(m_parser.hasError() ? m_parser.errorString() : QStringLiteral("Connection closed"));
                 }
             });
             return;

@@ -32,8 +32,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_tokens": 0,
         "reasoning_effort": "",
         "system_prompt": (
-            "Eres Kate Copilot, un asistente experto de programación integrado en el editor Kate. "
-            "Responde de forma clara y concisa. Cuando sugieras código, usa bloques Markdown con el lenguaje."
+            "You are Kate Copilot, an expert programming assistant integrated into the Kate editor. "
+            "Respond clearly and concisely. When suggesting code, use Markdown code blocks with the language specified."
         ),
     },
     "providers": {

@@ -52,9 +52,9 @@ namespace
 QString promptRenameWithStemSelection(QWidget *parent, const QString &currentName)
 {
     QDialog dlg(parent);
-    dlg.setWindowTitle(QStringLiteral("Renombrar"));
+    dlg.setWindowTitle(QStringLiteral("Rename"));
     auto *layout = new QVBoxLayout(&dlg);
-    layout->addWidget(new QLabel(QStringLiteral("Nuevo nombre:"), &dlg));
+    layout->addWidget(new QLabel(QStringLiteral("New name:"), &dlg));
 
     auto *edit = new QLineEdit(currentName, &dlg);
     edit->setMinimumWidth(300);
@@ -110,7 +110,7 @@ ExplorerWidget::ExplorerWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
     m_rootBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     m_rootBtn->setIcon(QIcon::fromTheme(QStringLiteral("folder")));
     m_rootBtn->setText(QStringLiteral("Explorer"));
-    m_rootBtn->setToolTip(QStringLiteral("Clic para abrir otra carpeta raíz"));
+    m_rootBtn->setToolTip(QStringLiteral("Click to open another root folder"));
     QFont rootFont = m_rootBtn->font();
     rootFont.setBold(true);
     m_rootBtn->setFont(rootFont);
@@ -133,34 +133,34 @@ ExplorerWidget::ExplorerWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
         return btn;
     };
 
-    auto *newFileBtn = makeIconBtn(QStringLiteral("document-new"), QStringLiteral("+F"), QStringLiteral("Nuevo archivo (Ctrl+N)"));
+    auto *newFileBtn = makeIconBtn(QStringLiteral("document-new"), QStringLiteral("+F"), QStringLiteral("New file (Ctrl+N)"));
     connect(newFileBtn, &QToolButton::clicked, this, &ExplorerWidget::actionNewFile);
 
-    auto *newFolderBtn = makeIconBtn(QStringLiteral("folder-new"), QStringLiteral("+D"), QStringLiteral("Nueva carpeta (Ctrl+Shift+N)"));
+    auto *newFolderBtn = makeIconBtn(QStringLiteral("folder-new"), QStringLiteral("+D"), QStringLiteral("New folder (Ctrl+Shift+N)"));
     connect(newFolderBtn, &QToolButton::clicked, this, &ExplorerWidget::actionNewFolder);
 
-    auto *revealBtn = makeIconBtn(QStringLiteral("go-jump"), QStringLiteral("◎"), QStringLiteral("Revelar archivo activo en el árbol"));
+    auto *revealBtn = makeIconBtn(QStringLiteral("go-jump"), QStringLiteral("◎"), QStringLiteral("Reveal active file in tree"));
     connect(revealBtn, &QToolButton::clicked, this, &ExplorerWidget::revealActiveDocument);
 
-    auto *collapseBtn = makeIconBtn(QStringLiteral("collapse-all"), QStringLiteral("⊟"), QStringLiteral("Colapsar todas las carpetas"));
+    auto *collapseBtn = makeIconBtn(QStringLiteral("collapse-all"), QStringLiteral("⊟"), QStringLiteral("Collapse all folders"));
     connect(collapseBtn, &QToolButton::clicked, this, &ExplorerWidget::actionCollapseAll);
 
-    auto *refreshBtn = makeIconBtn(QStringLiteral("view-refresh"), QStringLiteral("↻"), QStringLiteral("Actualizar árbol y estado Git"));
+    auto *refreshBtn = makeIconBtn(QStringLiteral("view-refresh"), QStringLiteral("↻"), QStringLiteral("Refresh tree and Git status"));
     connect(refreshBtn, &QToolButton::clicked, this, &ExplorerWidget::actionRefresh);
 
-    m_hiddenBtn = makeIconBtn(QStringLiteral("view-hidden"), QStringLiteral(".*"), QStringLiteral("Mostrar/ocultar archivos ocultos"));
+    m_hiddenBtn = makeIconBtn(QStringLiteral("view-hidden"), QStringLiteral(".*"), QStringLiteral("Show/hide hidden files"));
     m_hiddenBtn->setCheckable(true);
     m_hiddenBtn->setChecked(m_showHidden);
     connect(m_hiddenBtn, &QToolButton::toggled, this, &ExplorerWidget::actionToggleHidden);
 
-    auto *settingsBtn = makeIconBtn(QStringLiteral("configure"), QStringLiteral("⚙"), QStringLiteral("Configurar colores y apariencia…"));
+    auto *settingsBtn = makeIconBtn(QStringLiteral("configure"), QStringLiteral("⚙"), QStringLiteral("Configure colors and appearance…"));
     connect(settingsBtn, &QToolButton::clicked, this, &ExplorerWidget::configureRequested);
 
     rootLayout->addLayout(headerRow);
 
     // Quick filter input
     m_filterEdit = new QLineEdit(this);
-    m_filterEdit->setPlaceholderText(QStringLiteral("Filtrar archivos…"));
+    m_filterEdit->setPlaceholderText(QStringLiteral("Filter files…"));
     m_filterEdit->setClearButtonEnabled(true);
     connect(m_filterEdit, &QLineEdit::textChanged, this, [this](const QString &text) {
         m_proxy->setFilterText(text);
@@ -495,7 +495,7 @@ void ExplorerWidget::setRootPath(const QString &path, bool userPinned)
 
     const QString folderName = QFileInfo(m_rootPath).fileName();
     m_rootBtn->setText(folderName.isEmpty() ? m_rootPath : folderName);
-    m_rootBtn->setToolTip(QStringLiteral("%1\n(Clic para cambiar carpeta raíz)").arg(m_rootPath));
+    m_rootBtn->setToolTip(QStringLiteral("%1\n(Click to change root folder)").arg(m_rootPath));
 
     if (!m_rootIsFallback) {
         QSettings settings(QStringLiteral("kate-plugins"), QStringLiteral("kate-file-explorer"));
@@ -545,7 +545,7 @@ void ExplorerWidget::focusTree()
 void ExplorerWidget::openFolderDialog()
 {
     const QString startDir = m_rootPath.isEmpty() ? QDir::homePath() : m_rootPath;
-    const QString chosen = QFileDialog::getExistingDirectory(this, QStringLiteral("Abrir carpeta en Explorer"), startDir);
+    const QString chosen = QFileDialog::getExistingDirectory(this, QStringLiteral("Open folder in Explorer"), startDir);
     if (!chosen.isEmpty()) {
         setRootPath(chosen, true);
     }
@@ -558,7 +558,7 @@ void ExplorerWidget::revealActiveDocument()
     }
     KTextEditor::View *view = m_mainWindow->activeView();
     if (!view || !view->document() || !view->document()->url().isLocalFile()) {
-        showStatusWarning(QStringLiteral("No hay un archivo local activo para revelar."));
+        showStatusWarning(QStringLiteral("No active local file to reveal."));
         return;
     }
     const QString filePath = FileOps::normalizeCleanPath(view->document()->url().toLocalFile());
@@ -777,46 +777,46 @@ void ExplorerWidget::onContextMenuRequested(const QPoint &pos)
 
     QMenu menu(this);
 
-    menu.addAction(QIcon::fromTheme(QStringLiteral("document-new")), QStringLiteral("Nuevo archivo…"), QKeySequence(Qt::CTRL | Qt::Key_N), this, &ExplorerWidget::actionNewFile);
-    menu.addAction(QIcon::fromTheme(QStringLiteral("folder-new")), QStringLiteral("Nueva carpeta…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N), this, &ExplorerWidget::actionNewFolder);
+    menu.addAction(QIcon::fromTheme(QStringLiteral("document-new")), QStringLiteral("New File…"), QKeySequence(Qt::CTRL | Qt::Key_N), this, &ExplorerWidget::actionNewFile);
+    menu.addAction(QIcon::fromTheme(QStringLiteral("folder-new")), QStringLiteral("New Folder…"), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_N), this, &ExplorerWidget::actionNewFolder);
 
     menu.addSeparator();
 
-    QAction *cutAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-cut")), QStringLiteral("Cortar"), QKeySequence::Cut, this, &ExplorerWidget::actionCut);
+    QAction *cutAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-cut")), QStringLiteral("Cut"), QKeySequence::Cut, this, &ExplorerWidget::actionCut);
     cutAct->setEnabled(hasSel);
 
-    QAction *copyAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copiar"), QKeySequence::Copy, this, &ExplorerWidget::actionCopy);
+    QAction *copyAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copy"), QKeySequence::Copy, this, &ExplorerWidget::actionCopy);
     copyAct->setEnabled(hasSel);
 
     QAction *pasteAct = menu.addAction(
         QIcon::fromTheme(QStringLiteral("edit-paste")),
-        clipIsCut ? QStringLiteral("Pegar (mover %1)").arg(clipPaths.size())
-                  : (canPaste ? QStringLiteral("Pegar (%1)").arg(clipPaths.size()) : QStringLiteral("Pegar")),
+        clipIsCut ? QStringLiteral("Paste (move %1)").arg(clipPaths.size())
+                  : (canPaste ? QStringLiteral("Paste (%1)").arg(clipPaths.size()) : QStringLiteral("Paste")),
         QKeySequence::Paste,
         this,
         &ExplorerWidget::actionPaste);
     pasteAct->setEnabled(canPaste);
 
-    QAction *dupAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-duplicate")), QStringLiteral("Duplicar"), QKeySequence(Qt::CTRL | Qt::Key_D), this, &ExplorerWidget::actionDuplicate);
+    QAction *dupAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-duplicate")), QStringLiteral("Duplicate"), QKeySequence(Qt::CTRL | Qt::Key_D), this, &ExplorerWidget::actionDuplicate);
     dupAct->setEnabled(hasSel);
 
     menu.addSeparator();
 
-    QAction *renAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-rename")), QStringLiteral("Renombrar…"), QKeySequence(Qt::Key_F2), this, &ExplorerWidget::actionRename);
+    QAction *renAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-rename")), QStringLiteral("Rename…"), QKeySequence(Qt::Key_F2), this, &ExplorerWidget::actionRename);
     renAct->setEnabled(singleSel);
 
-    QAction *trashAct = menu.addAction(QIcon::fromTheme(QStringLiteral("user-trash")), QStringLiteral("Mover a la papelera"), QKeySequence::Delete, this, &ExplorerWidget::actionMoveToTrash);
+    QAction *trashAct = menu.addAction(QIcon::fromTheme(QStringLiteral("user-trash")), QStringLiteral("Move to Trash"), QKeySequence::Delete, this, &ExplorerWidget::actionMoveToTrash);
     trashAct->setEnabled(hasSel);
 
-    QAction *delAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Eliminar permanentemente…"), QKeySequence(Qt::SHIFT | Qt::Key_Delete), this, &ExplorerWidget::actionDeletePermanently);
+    QAction *delAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete Permanently…"), QKeySequence(Qt::SHIFT | Qt::Key_Delete), this, &ExplorerWidget::actionDeletePermanently);
     delAct->setEnabled(hasSel);
 
     menu.addSeparator();
 
-    QAction *copyPathAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy-path")), QStringLiteral("Copiar ruta"), this, &ExplorerWidget::actionCopyPath);
+    QAction *copyPathAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy-path")), QStringLiteral("Copy Path"), this, &ExplorerWidget::actionCopyPath);
     copyPathAct->setEnabled(hasSel || !m_rootPath.isEmpty());
 
-    QAction *copyRelAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copiar ruta relativa"), this, &ExplorerWidget::actionCopyRelativePath);
+    QAction *copyRelAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copy Relative Path"), this, &ExplorerWidget::actionCopyRelativePath);
     copyRelAct->setEnabled(hasSel);
 
     menu.addSeparator();
@@ -833,28 +833,28 @@ void ExplorerWidget::onContextMenuRequested(const QPoint &pos)
         contextTargetDir = primaryInfo.isDir() ? sel.first() : FileOps::normalizeCleanPath(primaryInfo.absolutePath());
     }
 
-    menu.addAction(QIcon::fromTheme(QStringLiteral("system-file-manager")), QStringLiteral("Abrir en Dolphin"), this, &ExplorerWidget::actionRevealInFileManager);
-    menu.addAction(QIcon::fromTheme(QStringLiteral("utilities-terminal")), QStringLiteral("Abrir terminal aquí"), this, [this, contextTargetDir]() {
+    menu.addAction(QIcon::fromTheme(QStringLiteral("system-file-manager")), QStringLiteral("Reveal in Dolphin"), this, &ExplorerWidget::actionRevealInFileManager);
+    menu.addAction(QIcon::fromTheme(QStringLiteral("utilities-terminal")), QStringLiteral("Open Terminal Here"), this, [this, contextTargetDir]() {
         openTerminalInDirectory(contextTargetDir);
     });
 
     if (singleSel && primaryInfo.isDir()) {
         menu.addSeparator();
         const QString dirPath = sel.first();
-        menu.addAction(QIcon::fromTheme(QStringLiteral("folder-root")), QStringLiteral("Establecer como carpeta raíz"), this, [this, dirPath]() {
+        menu.addAction(QIcon::fromTheme(QStringLiteral("folder-root")), QStringLiteral("Set as Root Folder"), this, [this, dirPath]() {
             setRootPath(dirPath, true);
         });
     } else if (!hasSel) {
         menu.addSeparator();
-        menu.addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Sincronizar con proyecto activo"), this, [this]() {
+        menu.addAction(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Sync with Active Project"), this, [this]() {
             m_rootUserPinned = false;
             m_rootIsFallback = true;
             onKateProjectChanged();
             syncRootWithActiveDocument(true);
         });
-        menu.addAction(QIcon::fromTheme(QStringLiteral("go-up")), QStringLiteral("Subir un nivel"), this, &ExplorerWidget::actionGoUp);
-        menu.addAction(QIcon::fromTheme(QStringLiteral("folder-open")), QStringLiteral("Cambiar carpeta raíz…"), this, &ExplorerWidget::openFolderDialog);
-        menu.addAction(QIcon::fromTheme(QStringLiteral("configure")), QStringLiteral("Configurar colores y apariencia…"), this, [this]() {
+        menu.addAction(QIcon::fromTheme(QStringLiteral("go-up")), QStringLiteral("Go Up One Level"), this, &ExplorerWidget::actionGoUp);
+        menu.addAction(QIcon::fromTheme(QStringLiteral("folder-open")), QStringLiteral("Change Root Folder…"), this, &ExplorerWidget::openFolderDialog);
+        menu.addAction(QIcon::fromTheme(QStringLiteral("configure")), QStringLiteral("Configure Colors and Appearance…"), this, [this]() {
             Q_EMIT configureRequested();
         });
     }
@@ -871,8 +871,8 @@ void ExplorerWidget::actionNewFile()
     bool ok = false;
     const QString rel = QInputDialog::getText(
         this,
-        QStringLiteral("Nuevo archivo"),
-        QStringLiteral("Nombre (admite subrutas como src/utils/nuevo.py)\nen %1:").arg(targetDir),
+        QStringLiteral("New File"),
+        QStringLiteral("Name (supports subpaths like src/utils/new.py)\nin %1:").arg(targetDir),
         QLineEdit::Normal,
         QString(),
         &ok);
@@ -903,8 +903,8 @@ void ExplorerWidget::actionNewFolder()
     bool ok = false;
     const QString rel = QInputDialog::getText(
         this,
-        QStringLiteral("Nueva carpeta"),
-        QStringLiteral("Nombre (admite subrutas como src/components)\nen %1:").arg(targetDir),
+        QStringLiteral("New Folder"),
+        QStringLiteral("Name (supports subpaths like src/components)\nin %1:").arg(targetDir),
         QLineEdit::Normal,
         QString(),
         &ok);
@@ -1051,9 +1051,9 @@ void ExplorerWidget::actionMoveToTrash()
         return;
     }
     const QString prompt = (paths.size() == 1)
-        ? QStringLiteral("¿Mover '%1' a la papelera?").arg(QFileInfo(paths.first()).fileName())
-        : QStringLiteral("¿Mover %1 elementos a la papelera?").arg(paths.size());
-    if (QMessageBox::question(this, QStringLiteral("Mover a la papelera"), prompt) != QMessageBox::Yes) {
+        ? QStringLiteral("Move '%1' to Trash?").arg(QFileInfo(paths.first()).fileName())
+        : QStringLiteral("Move %1 items to Trash?").arg(paths.size());
+    if (QMessageBox::question(this, QStringLiteral("Move to Trash"), prompt) != QMessageBox::Yes) {
         return;
     }
     QString err;
@@ -1071,9 +1071,9 @@ void ExplorerWidget::actionDeletePermanently()
         return;
     }
     const QString prompt = (paths.size() == 1)
-        ? QStringLiteral("¿Eliminar PERMANENTEMENTE '%1'? Esta acción no se puede deshacer.").arg(QFileInfo(paths.first()).fileName())
-        : QStringLiteral("¿Eliminar PERMANENTEMENTE %1 elementos? Esta acción no se puede deshacer.").arg(paths.size());
-    if (QMessageBox::warning(this, QStringLiteral("Eliminar permanentemente"), prompt, QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+        ? QStringLiteral("PERMANENTLY delete '%1'? This action cannot be undone.").arg(QFileInfo(paths.first()).fileName())
+        : QStringLiteral("PERMANENTLY delete %1 items? This action cannot be undone.").arg(paths.size());
+    if (QMessageBox::warning(this, QStringLiteral("Delete Permanently"), prompt, QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
         != QMessageBox::Yes) {
         return;
     }
@@ -1258,7 +1258,7 @@ void ExplorerWidget::openTerminalInDirectory(const QString &dir)
             return;
         }
     }
-    showStatusWarning(QStringLiteral("No se encontró un emulador de terminal (konsole)."));
+    showStatusWarning(QStringLiteral("No terminal emulator found (konsole)."));
 }
 
 void ExplorerWidget::actionRefresh()

@@ -45,7 +45,7 @@ InlineEditWidget::InlineEditWidget(CopilotClient *client, QWidget *parent)
     auto *header = new QHBoxLayout();
     header->setSpacing(6);
 
-    m_titleLabel = new QLabel(QStringLiteral("✦ Edición inline"), this);
+    m_titleLabel = new QLabel(QStringLiteral("✦ Inline Edit"), this);
     QFont titleFont = m_titleLabel->font();
     titleFont.setBold(true);
     m_titleLabel->setFont(titleFont);
@@ -58,7 +58,7 @@ InlineEditWidget::InlineEditWidget(CopilotClient *client, QWidget *parent)
     m_closeBtn = new QToolButton(this);
     m_closeBtn->setIcon(QIcon::fromTheme(QStringLiteral("window-close")));
     m_closeBtn->setAutoRaise(true);
-    m_closeBtn->setToolTip(QStringLiteral("Cerrar (Esc)"));
+    m_closeBtn->setToolTip(QStringLiteral("Close (Esc)"));
     connect(m_closeBtn, &QToolButton::clicked, this, [this]() {
         closePanel(true);
     });
@@ -70,13 +70,13 @@ InlineEditWidget::InlineEditWidget(CopilotClient *client, QWidget *parent)
     inputRow->setSpacing(6);
 
     m_instructionEdit = new QLineEdit(this);
-    m_instructionEdit->setPlaceholderText(QStringLiteral("Describe el cambio… (Enter para generar, Esc para cerrar)"));
+    m_instructionEdit->setPlaceholderText(QStringLiteral("Describe the change… (Enter to generate, Esc to close)"));
     m_instructionEdit->setClearButtonEnabled(true);
     connect(m_instructionEdit, &QLineEdit::returnPressed, this, &InlineEditWidget::onSubmitOrStop);
     m_instructionEdit->installEventFilter(this);
     inputRow->addWidget(m_instructionEdit, 1);
 
-    m_runBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-send")), QStringLiteral("Generar"), this);
+    m_runBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("document-send")), QStringLiteral("Generate"), this);
     connect(m_runBtn, &QPushButton::clicked, this, &InlineEditWidget::onSubmitOrStop);
     inputRow->addWidget(m_runBtn);
     root->addLayout(inputRow);
@@ -88,10 +88,10 @@ InlineEditWidget::InlineEditWidget(CopilotClient *client, QWidget *parent)
     chipsLayout->setSpacing(4);
 
     const QList<QPair<QString, QString>> presets = {
-        {QStringLiteral("Corregir"), QStringLiteral("Corrige cualquier error o bug manteniendo la lógica y el estilo.")},
-        {QStringLiteral("Refactorizar"), QStringLiteral("Refactoriza este código para que sea más claro, limpio y mantenible.")},
-        {QStringLiteral("Optimizar"), QStringLiteral("Optimiza el rendimiento y legibilidad de este código sin cambiar su comportamiento.")},
-        {QStringLiteral("Documentar"), QStringLiteral("Añade comentarios o docstrings concisos y claros a este código.")},
+        {QStringLiteral("Fix"), QStringLiteral("Fix any errors or bugs while preserving the logic and coding style.")},
+        {QStringLiteral("Refactor"), QStringLiteral("Refactor this code to be clearer, cleaner, and more maintainable.")},
+        {QStringLiteral("Optimize"), QStringLiteral("Optimize the performance and readability of this code without changing its behavior.")},
+        {QStringLiteral("Document"), QStringLiteral("Add clear and concise comments or docstrings to this code.")},
     };
     for (const auto &preset : presets) {
         auto *chip = new QToolButton(m_chipsRow);
@@ -147,21 +147,21 @@ InlineEditWidget::InlineEditWidget(CopilotClient *client, QWidget *parent)
     actionLayout->addWidget(m_diffStatsLabel);
     actionLayout->addStretch();
 
-    m_discardBtn = new QPushButton(QStringLiteral("Descartar"), m_actionRow);
+    m_discardBtn = new QPushButton(QStringLiteral("Discard"), m_actionRow);
     connect(m_discardBtn, &QPushButton::clicked, this, [this]() {
         closePanel(true);
     });
     actionLayout->addWidget(m_discardBtn);
 
-    m_copyBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copiar"), m_actionRow);
+    m_copyBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copy"), m_actionRow);
     connect(m_copyBtn, &QPushButton::clicked, this, &InlineEditWidget::onCopyClicked);
     actionLayout->addWidget(m_copyBtn);
 
-    m_retryBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Reintentar"), m_actionRow);
+    m_retryBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("view-refresh")), QStringLiteral("Retry"), m_actionRow);
     connect(m_retryBtn, &QPushButton::clicked, this, &InlineEditWidget::onRetryClicked);
     actionLayout->addWidget(m_retryBtn);
 
-    m_acceptBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-ok-apply")), QStringLiteral("Aceptar (Ctrl+Enter)"), m_actionRow);
+    m_acceptBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("dialog-ok-apply")), QStringLiteral("Accept (Ctrl+Enter)"), m_actionRow);
     m_acceptBtn->setDefault(false);
     connect(m_acceptBtn, &QPushButton::clicked, this, &InlineEditWidget::onAcceptClicked);
     actionLayout->addWidget(m_acceptBtn);
@@ -332,12 +332,12 @@ void InlineEditWidget::openForView(KTextEditor::View *view, const QString &works
         const int lineCount = m_endLine - m_startLine + 1;
         const QString rangeStr = (m_startLine == m_endLine)
             ? QStringLiteral("L%1").arg(m_startLine)
-            : QStringLiteral("L%1–L%2 (%3 líneas)").arg(m_startLine).arg(m_endLine).arg(lineCount);
-        m_titleLabel->setText(QStringLiteral("✦ Edición inline · %1 · %2").arg(docName, rangeStr));
-        m_instructionEdit->setPlaceholderText(QStringLiteral("¿Cómo quieres modificar esta selección? (Enter para generar, Esc para cerrar)"));
+            : QStringLiteral("L%1–L%2 (%3 lines)").arg(m_startLine).arg(m_endLine).arg(lineCount);
+        m_titleLabel->setText(QStringLiteral("✦ Inline Edit · %1 · %2").arg(docName, rangeStr));
+        m_instructionEdit->setPlaceholderText(QStringLiteral("How would you like to modify this selection? (Enter to generate, Esc to close)"));
     } else {
-        m_titleLabel->setText(QStringLiteral("✦ Generar código inline · %1 · L%2").arg(docName).arg(m_startLine));
-        m_instructionEdit->setPlaceholderText(QStringLiteral("¿Qué código quieres generar aquí? (Enter para generar, Esc para cerrar)"));
+        m_titleLabel->setText(QStringLiteral("✦ Generate Inline Code · %1 · L%2").arg(docName).arg(m_startLine));
+        m_instructionEdit->setPlaceholderText(QStringLiteral("What code would you like to generate here? (Enter to generate, Esc to close)"));
     }
 
     if (m_client) {
@@ -439,11 +439,11 @@ void InlineEditWidget::setStreamingState(bool streaming)
 {
     m_streaming = streaming;
     if (streaming) {
-        m_runBtn->setText(QStringLiteral("Detener"));
+        m_runBtn->setText(QStringLiteral("Stop"));
         m_runBtn->setIcon(QIcon::fromTheme(QStringLiteral("process-stop")));
         m_acceptBtn->setEnabled(false);
     } else {
-        m_runBtn->setText(QStringLiteral("Generar"));
+        m_runBtn->setText(QStringLiteral("Generate"));
         m_runBtn->setIcon(QIcon::fromTheme(QStringLiteral("document-send")));
         m_acceptBtn->setEnabled(m_hasResult);
     }
@@ -457,7 +457,7 @@ void InlineEditWidget::onSubmitOrStop()
     if (m_streaming) {
         m_client->cancelInlineEditStream();
         setStreamingState(false);
-        m_statusLabel->setText(QStringLiteral("Generación detenida."));
+        m_statusLabel->setText(QStringLiteral("Generation stopped."));
         m_statusLabel->show();
         reposition();
         return;
@@ -502,10 +502,10 @@ void InlineEditWidget::onSubmitOrStop()
     setStreamingState(true);
 
     m_statusLabel->setStyleSheet(QStringLiteral("font-size: 11px; color: #3daee9;"));
-    m_statusLabel->setText(QStringLiteral("⟳ Generando cambio inline…"));
+    m_statusLabel->setText(QStringLiteral("⟳ Generating inline edit…"));
     m_statusLabel->show();
     m_diffView->show();
-    m_diffView->setHtml(QStringLiteral("<i style=\"color:gray;\">Esperando respuesta del modelo…</i>"));
+    m_diffView->setHtml(QStringLiteral("<i style=\"color:gray;\">Waiting for model response…</i>"));
     m_actionRow->hide();
     reposition();
 
@@ -535,7 +535,7 @@ void InlineEditWidget::onEditFinished(const QString &cleanedCode)
 
     if (m_proposedCode.isEmpty() && !m_hasSelection) {
         m_statusLabel->setStyleSheet(QStringLiteral("font-size: 11px; color: #e67e22;"));
-        m_statusLabel->setText(QStringLiteral("El modelo no devolvió código para insertar."));
+        m_statusLabel->setText(QStringLiteral("The model did not return any code to insert."));
         m_statusLabel->show();
         m_actionRow->hide();
         reposition();
@@ -666,17 +666,19 @@ void InlineEditWidget::updateDiffPreview(bool finalResult)
     const QString remColor = ep.errorFg.name();
     if (finalResult) {
         if (m_hasSelection && candidate == m_originalText) {
-            m_diffStatsLabel->setText(QStringLiteral("Sin cambios respecto a la selección original"));
+            m_diffStatsLabel->setText(QStringLiteral("No changes compared to the original selection"));
         } else if (m_hasSelection) {
             m_diffStatsLabel->setText(QStringLiteral(
                                           "<span style=\"color:%1; font-weight:600;\">+%2</span> / "
-                                          "<span style=\"color:%3; font-weight:600;\">-%4</span> líneas")
+                                          "<span style=\"color:%3; font-weight:600;\">-%4</span> lines")
                                           .arg(addColor)
                                           .arg(added)
                                           .arg(remColor)
                                           .arg(removed));
         } else {
-            m_diffStatsLabel->setText(QStringLiteral("<span style=\"color:%1; font-weight:600;\">+%2 líneas a insertar</span>").arg(addColor).arg(added));
+            m_diffStatsLabel->setText(added == 1
+                                          ? QStringLiteral("<span style=\"color:%1; font-weight:600;\">+1 line to insert</span>").arg(addColor)
+                                          : QStringLiteral("<span style=\"color:%1; font-weight:600;\">+%2 lines to insert</span>").arg(addColor).arg(added));
         }
         reposition();
     }

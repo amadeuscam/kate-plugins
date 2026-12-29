@@ -1,19 +1,18 @@
-# Git Blame por linea para Kate
+# Inline Git Blame for Kate
 
-Complemento nativo para Kate 6. Muestra autor, fecha, hora y titulo del commit al
-final de la linea donde esta el cursor en archivos locales versionados con Git.
-Al pasar el raton sobre la anotacion muestra una tarjeta con el hash completo,
-el correo del autor y la fecha y hora del commit. La tarjeta permanece visible
-mientras el puntero este sobre la anotacion o la tarjeta. El avatar usa las
-iniciales del autor, sin enviar datos a servicios externos; se muestra el icono
-de Git cuando esta disponible en el tema de iconos. Las lineas
-modificadas aparecen como «Sin confirmar», incluso antes de guardar. El
-resultado se actualiza al editar o guardar.
+Native plugin for Kate 6. Displays the commit author, date, time, and summary
+at the end of the line where the cursor is located for local Git-tracked files.
+Hovering over the annotation shows a card with the full commit hash, author
+email, and commit timestamp. The card remains visible while the pointer stays
+over the annotation or the card. The avatar uses the author's initials without
+sending data to external services, and displays the Git icon when available in
+the active icon theme. Modified lines appear as "Uncommitted", even before
+saving. Results update automatically when editing or saving.
 
-## Compilar
+## Build
 
-Se necesitan CMake, un compilador C++, Qt 6 y los paquetes de desarrollo
-KTextEditor y KCoreAddons de KDE Frameworks 6.
+Requires CMake, a C++ compiler, Qt 6, and the KDE Frameworks 6 KTextEditor and
+KCoreAddons development packages.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
@@ -22,10 +21,10 @@ ctest --test-dir build --output-on-failure
 sudo cmake --install build
 ```
 
-Reinicia Kate y activa **Git Blame por linea** en Preferencias > Configurar
-Kate > Complementos. Desactiva el complemento Git Blame incluido con Kate
-si no quieres anotaciones duplicadas.
+Restart Kate and enable **Inline Git Blame** under Settings > Configure Kate >
+Plugins. Disable Kate's built-in Git Blame plugin if you do not want duplicate
+annotations.
 
-El complemento funciona con archivos locales seguidos por Git. En archivos
-ajenos a un repositorio o aun no seguidos no aparecen anotaciones. Los errores
-de Git se escriben en la salida de Kate.
+This plugin works with local files tracked by Git. No annotations are shown for
+files outside a repository or not yet tracked. Git errors are logged to Kate's
+output.

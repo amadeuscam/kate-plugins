@@ -42,7 +42,7 @@ public:
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(16, 14, 16, 14);
         layout->setSpacing(8);
-        m_heading = new QLabel(QStringLiteral("DIAGNOSTICOS"), this);
+        m_heading = new QLabel(QStringLiteral("DIAGNOSTICS"), this);
         QFont headingFont = m_heading->font();
         headingFont.setBold(true);
         m_heading->setFont(headingFont);
@@ -79,7 +79,7 @@ public:
         for (const auto &detail : diagnostic.details) {
             const auto style = detail.severity == 1 ? KSyntaxHighlighting::Theme::Error : KSyntaxHighlighting::Theme::Warning;
             const QColor severityColor = QColor::fromRgba(theme.textColor(style));
-            const QString title = detail.severity == 1 ? QStringLiteral("Error") : QStringLiteral("Aviso");
+            const QString title = detail.severity == 1 ? QStringLiteral("Error") : QStringLiteral("Warning");
             QString message = detail.message.toHtmlEscaped();
             message.replace(QLatin1Char('\n'), QStringLiteral("<br>"));
             html += QStringLiteral("<p><b><span style=\"color:%1\">%2</span></b><br>%3</p>")
@@ -301,7 +301,7 @@ private:
 
     QString noteText(const InlineDiagnostic &diagnostic) const
     {
-        const QString prefix = diagnostic.severity == 1 ? QStringLiteral("Error: ") : QStringLiteral("Aviso: ");
+        const QString prefix = diagnostic.severity == 1 ? QStringLiteral("Error: ") : QStringLiteral("Warning: ");
         const QString suffix = diagnostic.count > 1 ? QStringLiteral(" (+%1)").arg(diagnostic.count - 1) : QString();
         return prefix + diagnostic.message + suffix;
     }
@@ -349,11 +349,11 @@ public:
             model = proxy->sourceModel();
         }
         if (!model) {
-            const QString message = QStringLiteral("Diagnosticos en linea: no se pudo acceder al modelo de diagnosticos de Kate.");
+            const QString message = QStringLiteral("Inline LSP Diagnostics: could not access Kate's diagnostics model.");
             qWarning().noquote() << message;
             window->showMessage({{QStringLiteral("text"), message},
                                  {QStringLiteral("type"), QStringLiteral("Warning")},
-                                 {QStringLiteral("category"), QStringLiteral("Diagnosticos en linea")}});
+                                 {QStringLiteral("category"), QStringLiteral("Inline LSP Diagnostics")}});
             return;
         }
         qCDebug(inlineDiagnosticsLog) << "Connected to Kate diagnostics model";
