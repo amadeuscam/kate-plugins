@@ -1,7 +1,7 @@
 # Kate 6 Plugins & Themes Pack (`kate-plugins`)
 
 > **Turn KDE Kate into a fast, native IDE — without Electron or QtWebEngine.**
-> A modular collection of **C++ / Qt 6 / KDE Frameworks 6** plugins, themes, window color schemes, and icons: an interactive **Jupyter Notebook (`.ipynb`) editor & Python runner**, **live Markdown preview**, **inline Git Blame**, **inline LSP diagnostics**, **AI Copilot** (Ghost Text, Chat, Agent mode, and Inline Edit), **Podman & Docker Containers manager**, **LSP Semantic Colors**, **VS Code-style File Explorer**, **Python Environment Selector**, **TODO Tree**, **Signature Help**, optional **VS Code keybindings**, and the **Aurora Obsidian / Aurora Daylight** visual suite.
+> A modular collection of **C++ / Qt 6 / KDE Frameworks 6** plugins, themes, window color schemes, and icons: an interactive **Jupyter Notebook (`.ipynb`) editor & Python runner**, **live Markdown preview**, **inline Git Blame**, **inline LSP diagnostics**, **AI Copilot** (Ghost Text, Chat, Agent mode, and Inline Edit), **Podman & Docker Containers manager**, **Custom Cursor** (VS Code-style color & blink animations), **LSP Semantic Colors**, **VS Code-style File Explorer**, **Python Environment Selector**, **TODO Tree**, **Signature Help**, optional **VS Code keybindings**, and the **Aurora Obsidian / Aurora Daylight** visual suite.
 
 Install everything with one command (user-local, no `sudo`), or pick only the components you want with `./install.sh --only <name>`.
 
@@ -40,8 +40,9 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 - [9. Signature Help & Python Multi-Import (`kate-signature-help`)](#9-signature-help--python-multi-import-kate-signature-help)
 - [10. Semantic & Structural Code Colors (`kate-semantic-colors`)](#10-semantic--structural-code-colors-kate-semantic-colors)
 - [11. Podman & Docker Containers Manager (`kate-containers`)](#11-podman--docker-containers-manager-kate-containers)
-- [12. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)](#12-color-themes-window-schemes--aurora-icons-themes-color-schemes-icons)
-- [13. VS Code Keybindings (`kate-vscode-keybindings`)](#13-vs-code-keybindings-kate-vscode-keybindings)
+- [12. Custom Cursor — VS Code-Style Color & Blink (`kate-cursor`)](#12-custom-cursor--vs-code-style-color--blink-kate-cursor)
+- [13. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)](#13-color-themes-window-schemes--aurora-icons-themes-color-schemes-icons)
+- [14. VS Code Keybindings (`kate-vscode-keybindings`)](#14-vs-code-keybindings-kate-vscode-keybindings)
 - [Requirements](#requirements)
 - [Quick Install (Everything)](#quick-install-everything)
 - [Installing Plugins or Themes Separately](#installing-plugins-or-themes-separately)
@@ -67,6 +68,7 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 | `kate-signature-help` | `KTextEditor::Plugin` | VS Code-style floating Parameter Hints card (active parameter highlight + parsed docstring) and automatic Python multi-import completion (`from mod import a, \|`) | Qt 6 (`Network`), KF6 (`XmlGui`) |
 | `kate-semantic-colors` | `KTextEditor::Plugin` | VS Code-style semantic & structural code highlighting powered by LSP `semanticTokens/full` (via `kate-lsp-bridge` / `kate_tyruff.py`) + fast structural fallback and theme-adaptive palette | Qt 6 (`Network`), KF6 (`XmlGui`) |
 | `kate-containers` | `KTextEditor::Plugin` | VS Code-style **Podman & Docker** sidebar (`Alt+Shift+D`) and live ANSI log panel via Unix REST API socket: Containers, Images, Volumes, Networks, Pods, Compose actions, Dockerfile build, and integrated terminal shell | Qt 6 (`Network`), KF6 (`XmlGui`), Podman or Docker |
+| `kate-cursor` | `KTextEditor::Plugin` | VS Code-style customizable text cursor (caret): custom color & presets, blink styles (`Smooth`, `Blink`, `Phase`, `Expand`, `Solid`), speed, thickness, `Line`/`Block`/`Underline` shapes, smooth glide, optional glow, multi-cursor support, and live preview in Settings | Qt 6, KF6 (`SyntaxHighlighting`, `XmlGui`) |
 | `themes/` (`AuroraObsidian`, `AuroraDaylight`, `MonokaiPro`, `Cobalt2`) | `KSyntaxHighlighting` Themes | Dark & light syntax color themes for Kate | None (JSON `.theme`) |
 | `color-schemes/` (`AuroraObsidian`, `AuroraDaylight`) | KDE/Kate Window Color Schemes | Full Kate UI chrome themes (sidebars, tabs, trees, toolbars) matching Aurora Obsidian & Aurora Daylight | None (`.colors`) |
 | `icons/` (`AuroraIcons`, `AuroraIconsLight`) | XDG Icon Themes | Modern duotone Aurora icon packs for Kate & KDE (inherits Breeze) | None (SVG) |
@@ -211,7 +213,19 @@ Full details: [`kate-containers/README.md`](kate-containers/README.md).
 
 ---
 
-## 12. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)
+## 12. Custom Cursor — VS Code-Style Color & Blink (`kate-cursor`)
+
+Replaces Kate's fixed monochrome text cursor with a smooth, customizable VS Code-style caret:
+
+- **Custom Color & Presets:** pick any color via `QColorDialog` or 8 curated presets (*Amber Gold*, *Ayu Orange*, *VS Code Cyan*, *Emerald*, *Coral Red*, *Neon Violet*, *Hot Pink*, *Pure White*), or trigger **Custom Cursor: Choose Color…** anytime from Kate's Command Bar.
+- **VS Code-Style Blink Animations:** `Smooth` (60 FPS sine fade), `Blink` (classic on/off), `Phase` (soft dip), `Expand` (vertical center pulse), and `Solid`, with adjustable cycle speed (`300–2200 ms`) and a typing-hold grace period so the caret stays solid while actively typing.
+- **Shapes & Visual Polish:** `Line` (`1–6 px`), `Block` (translucent filled box, also used automatically in Overwrite mode), and `Underline`, plus optional **Smooth caret animation**, **Soft glow**, **Rounded ends**, full multi-cursor support, and a **live animated preview** inside *Settings → Configure Kate → Custom Cursor*.
+
+Full details: [`kate-cursor/README.md`](kate-cursor/README.md).
+
+---
+
+## 13. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)
 
 Complete dark & light visual suite for Kate:
 
@@ -222,7 +236,7 @@ Complete dark & light visual suite for Kate:
 
 ---
 
-## 13. VS Code Keybindings (`kate-vscode-keybindings`)
+## 14. VS Code Keybindings (`kate-vscode-keybindings`)
 
 Optional plugin that brings the usual **VS Code editor shortcuts** to Kate without touching shared KTextEditor/Konsole configuration. It is **disabled by default** and **not part of the default `./install.sh`**; install it explicitly with `./install.sh --only kate-vscode-keybindings`.
 
@@ -410,6 +424,7 @@ cp -a icons/* ~/.local/share/icons/
    - **Signature Help & Multi-Import**
    - **Semantic Colors (VS Code Style)**
    - **Containers (Podman / Docker)**
+   - **Custom Cursor (VS Code Style)**
    - **VS Code personal keybindings** *(optional, disabled by default)*
 3. Activate your preferred theme:
    - **Editor syntax theme:** **Settings → Editor Color Theme → Aurora Obsidian / Aurora Daylight / Monokai Pro / Cobalt2**

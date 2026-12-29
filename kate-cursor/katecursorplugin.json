@@ -1,0 +1,15 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Lucian"
+            }
+        ],
+        "Category": "Editor",
+        "Description": "Customize Kate's text cursor color, width, shape, glow, and VS Code-style blink animation (Blink, Smooth, Phase, Expand, Solid) with multi-cursor support",
+        "Icon": "edit-select-text",
+        "License": "MIT",
+        "Name": "Custom Cursor (VS Code Style)",
+        "Version": "1.0"
+    }
+}
