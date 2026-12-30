@@ -18,6 +18,13 @@ class MainWindow;
 class CompletionItemDelegate : public QStyledItemDelegate {
     Q_OBJECT
 public:
+    struct ParsedEntry {
+        QString symbol;
+        QString args;
+        QString detail;
+        bool isKindPill = false;
+    };
+
     explicit CompletionItemDelegate(QObject *parent = nullptr);
 
     void setPaletteColors(const QColor &fg, const QColor &panelBg, const QColor &border, const QColor &accent, bool isDark);
@@ -25,10 +32,19 @@ public:
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override;
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
 
+    static ParsedEntry parseDisplayText(const QString &rawText);
     static QString cleanDetail(const QString &symbolName, const QString &rawDetail, bool *isKindPillOut = nullptr);
     static QColor kindPillColor(const QString &kindTag);
 
 private:
+    int paintDetailBadge(QPainter *painter,
+                         const QRect &rowRect,
+                         const QFont &baseFont,
+                         const QString &detail,
+                         bool isPill,
+                         bool selected,
+                         int maxWidth) const;
+
     QColor m_fg = QColor(QStringLiteral("#eff0f1"));
     QColor m_panelBg = QColor(QStringLiteral("#232629"));
     QColor m_border = QColor(QStringLiteral("#3b4045"));

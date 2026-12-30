@@ -1,11 +1,20 @@
 #include "completionstyler.h"
 #include "signatureparser.h"
 
+#include <KTextEditor/Document>
+#include <KTextEditor/Editor>
+#include <KTextEditor/View>
+
+#include <QFrame>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPluginLoader>
+#include <QStackedWidget>
+#include <QTextBrowser>
+#include <QTreeView>
 #include <QtTest>
+#include <memory>
 
 class TestSignatureHelp : public QObject
 {
@@ -165,6 +174,53 @@ private Q_SLOTS:
                      &isPill),
                  QStringLiteral("(text: str) -> list[float]"));
         QVERIFY(!isPill);
+
+        // Merged Column-1 text produced by KateCompletionModel (Name + Arguments)
+        const auto p1 = CompletionItemDelegate::parseDisplayText(QStringLiteral("langchain [<module 'langchain'>]"));
+        QCOMPARE(p1.symbol, QStringLiteral("langchain"));
+        QCOMPARE(p1.args, QString());
+        QCOMPARE(p1.detail, QStringLiteral("module"));
+        QVERIFY(p1.isKindPill);
+
+        const auto p2 = CompletionItemDelegate::parseDisplayText(QStringLiteral("invoke(input, config=None) [(input: str) -> list[str]]"));
+        QCOMPARE(p2.symbol, QStringLiteral("invoke"));
+        QCOMPARE(p2.args, QStringLiteral("(input, config=None)"));
+        QCOMPARE(p2.detail, QStringLiteral("(input: str) -> list[str]"));
+        QVERIFY(!p2.isKindPill);
+
+        const auto p3 = CompletionItemDelegate::parseDisplayText(QStringLiteral("langchain_community"));
+        QCOMPARE(p3.symbol, QStringLiteral("langchain_community"));
+        QCOMPARE(p3.detail, QString());
+        QVERIFY(!p3.isKindPill);
+    }
+
+    void testCompletionStylerHooksRealView()
+    {
+        auto *ed = KTextEditor::Editor::instance();
+        QVERIFY(ed != nullptr);
+        std::unique_ptr<KTextEditor::Document> doc(ed->createDocument(nullptr));
+        std::unique_ptr<KTextEditor::View> view(doc->createView(nullptr));
+        QVERIFY(view != nullptr);
+
+        CompletionStyler styler(nullptr);
+        styler.scanExistingWidgets();
+
+        QTreeView *compTree = nullptr;
+        QFrame *docTip = nullptr;
+        for (QObject *child : view->children()) {
+            if (child && qstrcmp(child->metaObject()->className(), "KateCompletionWidget") == 0) {
+                compTree = child->findChild<QTreeView *>();
+            } else if (auto *f = qobject_cast<QFrame *>(child)) {
+                if (f->findChild<QStackedWidget *>() && f->findChild<QTextBrowser *>()) {
+                    docTip = f;
+                }
+            }
+        }
+        QVERIFY2(compTree != nullptr, "Expected KateCompletionWidget QTreeView on real KTextEditor::View");
+        QVERIFY2(qobject_cast<CompletionItemDelegate *>(compTree->itemDelegate()) != nullptr,
+                 "CompletionStyler must install CompletionItemDelegate on KateCompletionWidget's QTreeView");
+        QVERIFY2(docTip != nullptr, "Expected DocTip QFrame on real KTextEditor::View");
+        QVERIFY2(!docTip->styleSheet().isEmpty(), "CompletionStyler must style Kate's DocTip frame");
     }
 
     void testPluginBinaryLoads()

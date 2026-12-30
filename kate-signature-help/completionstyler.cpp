@@ -5,11 +5,14 @@
 #include <QApplication>
 #include <QEvent>
 #include <QFontMetrics>
+#include <QFrame>
 #include <QHeaderView>
 #include <QIcon>
 #include <QPainter>
 #include <QRegularExpression>
 #include <QSet>
+#include <QStackedWidget>
+#include <QTextBrowser>
 #include <QTimer>
 #include <QTreeView>
 #include <algorithm>
@@ -39,7 +42,23 @@ bool isDocTipWidget(const QObject *obj)
         return false;
     }
     const char *cls = obj->metaObject()->className();
-    return cls && (qstrcmp(cls, "DocTip") == 0 || obj->inherits("DocTip"));
+    if (cls && (qstrcmp(cls, "DocTip") == 0 || obj->inherits("DocTip"))) {
+        return true;
+    }
+    // In KF6 KTextEditor, DocTip inherits QFrame without Q_OBJECT, so its meta-class is "QFrame".
+    // Identify it structurally: a QFrame child of KTextEditor::ViewPrivate holding a QStackedWidget + QTextBrowser.
+    if (isCompletionWidget(obj)) {
+        return false;
+    }
+    const auto *frame = qobject_cast<const QFrame *>(obj);
+    if (!frame) {
+        return false;
+    }
+    const QWidget *parent = frame->parentWidget();
+    if (!parent || !parent->inherits("KTextEditor::View")) {
+        return false;
+    }
+    return frame->findChild<QStackedWidget *>() != nullptr && frame->findChild<QTextBrowser *>() != nullptr;
 }
 
 bool isKnownKindTag(const QString &s)
@@ -92,6 +111,56 @@ void CompletionItemDelegate::setPaletteColors(const QColor &fg,
     m_isDark = isDark;
 }
 
+CompletionItemDelegate::ParsedEntry CompletionItemDelegate::parseDisplayText(const QString &rawText)
+{
+    ParsedEntry out;
+    const QString trimmed = rawText.trimmed();
+    if (trimmed.isEmpty()) {
+        return out;
+    }
+
+    QString head = trimmed;
+    QString bracketed;
+
+    // KateCompletionModel merges CodeCompletionModel::Arguments into Column 1, so LSP details
+    // like "langchain [<module 'langchain'>]" or "fn(x) [(x: int) -> list[str]]" arrive in Column 1.
+    // Extract a balanced trailing "[...]" separated by whitespace.
+    if (trimmed.endsWith(QLatin1Char(']'))) {
+        int depth = 0;
+        int openIdx = -1;
+        for (int i = trimmed.size() - 1; i >= 0; --i) {
+            const QChar ch = trimmed.at(i);
+            if (ch == QLatin1Char(']')) {
+                ++depth;
+            } else if (ch == QLatin1Char('[')) {
+                --depth;
+                if (depth == 0) {
+                    openIdx = i;
+                    break;
+                }
+            }
+        }
+        if (openIdx > 0 && trimmed.at(openIdx - 1).isSpace()) {
+            head = trimmed.left(openIdx).trimmed();
+            bracketed = trimmed.mid(openIdx);
+        }
+    }
+
+    // Separate optional "(args)" suffix from symbol name
+    const int parenIdx = head.indexOf(QLatin1Char('('));
+    if (parenIdx > 0 && head.endsWith(QLatin1Char(')'))) {
+        out.symbol = head.left(parenIdx).trimmed();
+        out.args = head.mid(parenIdx).trimmed();
+    } else {
+        out.symbol = head;
+    }
+
+    if (!bracketed.isEmpty()) {
+        out.detail = cleanDetail(out.symbol, bracketed, &out.isKindPill);
+    }
+    return out;
+}
+
 QString CompletionItemDelegate::cleanDetail(const QString &symbolName, const QString &rawDetail, bool *isKindPillOut)
 {
     if (isKindPillOut) {
@@ -138,8 +207,10 @@ QString CompletionItemDelegate::cleanDetail(const QString &symbolName, const QSt
         return QStringLiteral("class · %1").arg(clsName);
     }
 
-    // "<built-in function ...>" / "<function ...>" / "<method ...>"
-    if (s.startsWith(QStringLiteral("<built-in function "), Qt::CaseInsensitive) && s.endsWith(QLatin1Char('>'))) {
+    // "<built-in function ...>" / "<builtin_function_or_method ...>" / "<function ...>" / "<method ...>"
+    if ((s.startsWith(QStringLiteral("<built-in function "), Qt::CaseInsensitive)
+         || s.startsWith(QStringLiteral("<builtin_function_or_method "), Qt::CaseInsensitive))
+        && s.endsWith(QLatin1Char('>'))) {
         if (isKindPillOut) {
             *isKindPillOut = true;
         }
@@ -189,18 +260,86 @@ QColor CompletionItemDelegate::kindPillColor(const QString &kindTag)
     return QColor(QStringLiteral("#94a3b8"));
 }
 
+int CompletionItemDelegate::paintDetailBadge(QPainter *painter,
+                                             const QRect &rowRect,
+                                             const QFont &baseFont,
+                                             const QString &detail,
+                                             bool isPill,
+                                             bool selected,
+                                             int maxWidth) const
+{
+    if (detail.isEmpty() || maxWidth < 18) {
+        return 0;
+    }
+
+    QFont f = baseFont;
+    f.setBold(false);
+    if (f.pointSizeF() > 2.0) {
+        f.setPointSizeF(std::max(7.8, f.pointSizeF() * (isPill ? 0.80 : 0.86)));
+    }
+    const QFontMetrics fm(f);
+
+    if (isPill) {
+        const QColor base = kindPillColor(detail);
+        const int pw = std::min(maxWidth, fm.horizontalAdvance(detail) + 14);
+        const int ph = std::min(rowRect.height() - 6, fm.height() + 4);
+        if (pw < 16 || ph < 12) {
+            return 0;
+        }
+        const QRectF pr(rowRect.right() - pw - 8, rowRect.top() + (rowRect.height() - ph) * 0.5, pw, ph);
+        QColor pillBg = base;
+        pillBg.setAlpha(m_isDark ? (selected ? 54 : 32) : (selected ? 40 : 24));
+        QColor pillBorder = base;
+        pillBorder.setAlpha(m_isDark ? 105 : 85);
+        painter->setBrush(pillBg);
+        painter->setPen(QPen(pillBorder, 1.0));
+        painter->drawRoundedRect(pr, 4.0, 4.0);
+
+        painter->setFont(f);
+        painter->setPen(m_isDark ? base.lighter(138) : base.darker(145));
+        painter->drawText(pr, Qt::AlignCenter, fm.elidedText(detail, Qt::ElideRight, static_cast<int>(pr.width()) - 6));
+        return pw + 14;
+    }
+
+    const int dw = std::min(maxWidth, fm.horizontalAdvance(detail) + 4);
+    const QRect tr(rowRect.right() - dw - 8, rowRect.top(), dw, rowRect.height());
+    painter->setFont(f);
+    QColor detailFg = m_fg;
+    detailFg.setAlpha(selected ? 205 : 145);
+    painter->setPen(detailFg);
+    painter->drawText(tr, Qt::AlignRight | Qt::AlignVCenter, fm.elidedText(detail, Qt::ElideRight, tr.width()));
+    return dw + 14;
+}
+
 QSize CompletionItemDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const
 {
     const QFontMetrics fm(option.font);
     const int rowH = std::max(fm.height() + 7, 25);
 
+    if (index.column() == 1) {
+        const ParsedEntry parsed = parseDisplayText(index.data(Qt::DisplayRole).toString());
+        int w = 6 + 16 + 7 + fm.horizontalAdvance(parsed.symbol) + 12;
+        if (!parsed.args.isEmpty()) {
+            w += std::min(160, fm.horizontalAdvance(parsed.args) + 4);
+        }
+        if (!parsed.detail.isEmpty()) {
+            QFont df = option.font;
+            if (df.pointSizeF() > 2.0) {
+                df.setPointSizeF(std::max(7.8, df.pointSizeF() * (parsed.isKindPill ? 0.80 : 0.86)));
+            }
+            const QFontMetrics dfm(df);
+            w += 18 + std::min(220, dfm.horizontalAdvance(parsed.detail) + (parsed.isKindPill ? 24 : 14));
+        }
+        return QSize(std::min(460, w), rowH);
+    }
+
     if (index.column() == 2) {
-        const QString name = index.siblingAtColumn(1).data(Qt::DisplayRole).toString();
+        const ParsedEntry col1 = parseDisplayText(index.siblingAtColumn(1).data(Qt::DisplayRole).toString());
         const QString raw = index.data(Qt::DisplayRole).toString();
         bool isPill = false;
-        const QString cleaned = cleanDetail(name, raw, &isPill);
+        const QString cleaned = cleanDetail(col1.symbol, raw, &isPill);
         if (cleaned.isEmpty()) {
-            return QSize(8, rowH);
+            return QSize(4, rowH);
         }
         QFont detailFont = option.font;
         detailFont.setBold(false);
@@ -208,12 +347,12 @@ QSize CompletionItemDelegate::sizeHint(const QStyleOptionViewItem &option, const
             detailFont.setPointSizeF(std::max(8.0, detailFont.pointSizeF() * 0.86));
         }
         const QFontMetrics dfm(detailFont);
-        const int w = std::min(280, dfm.horizontalAdvance(cleaned) + (isPill ? 28 : 22));
+        const int w = std::min(260, dfm.horizontalAdvance(cleaned) + (isPill ? 28 : 22));
         return QSize(w, rowH);
     }
 
     QSize base = QStyledItemDelegate::sizeHint(option, index);
-    return QSize(base.width() + (index.column() == 1 ? 12 : 4), rowH);
+    return QSize(base.width() + 4, rowH);
 }
 
 void CompletionItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
@@ -235,7 +374,7 @@ void CompletionItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem
         QColor sel = m_accent;
         sel.setAlpha(m_isDark ? 56 : 42);
         painter->fillRect(r, sel);
-        if (index.column() == 0 || (index.column() == 1 && r.left() <= 8)) {
+        if (r.left() <= 2 && r.width() >= 2) {
             painter->fillRect(QRect(r.left(), r.top() + 2, 2, r.height() - 4), m_accent);
         }
     } else if (hovered) {
@@ -267,9 +406,9 @@ void CompletionItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem
         return;
     }
 
-    // 3. Column 1 (Icon + Symbol Name)
+    // 3. Column 1 (Icon + Symbol Name + optional muted Args + right-aligned Cleaned Detail / Kind Pill)
     if (col == 1) {
-        int x = r.left() + 6;
+        int x = r.left() + 8;
         const QVariant dec = index.data(Qt::DecorationRole);
         if (dec.canConvert<QIcon>()) {
             const QIcon ic = dec.value<QIcon>();
@@ -281,64 +420,54 @@ void CompletionItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem
             }
         }
 
-        const QString text = index.data(Qt::DisplayRole).toString();
+        const ParsedEntry parsed = parseDisplayText(index.data(Qt::DisplayRole).toString());
+
+        int reservedRight = 8;
+        if (!parsed.detail.isEmpty()) {
+            const int maxBadgeW = std::max(0, std::min(220, (r.right() - x) / 2));
+            reservedRight = std::max(reservedRight, paintDetailBadge(painter, r, option.font, parsed.detail, parsed.isKindPill, selected, maxBadgeW));
+        }
+
         QFont f = option.font;
         f.setBold(selected);
         painter->setFont(f);
         painter->setPen(selected ? (m_isDark ? QColor(Qt::white) : m_fg) : m_fg);
 
         const QFontMetrics fm(f);
-        const int avail = std::max(10, r.right() - x - 6);
-        painter->drawText(QRect(x, r.top(), avail, r.height()),
-                          Qt::AlignLeft | Qt::AlignVCenter,
-                          fm.elidedText(text, Qt::ElideRight, avail));
+        const int avail = std::max(10, r.right() - x - reservedRight);
+        const QString shownSym = fm.elidedText(parsed.symbol, Qt::ElideRight, avail);
+        painter->drawText(QRect(x, r.top(), avail, r.height()), Qt::AlignLeft | Qt::AlignVCenter, shownSym);
+
+        if (!parsed.args.isEmpty()) {
+            const int symW = fm.horizontalAdvance(shownSym);
+            const int argsLeft = x + symW + 2;
+            const int argsAvail = r.right() - argsLeft - reservedRight;
+            if (argsAvail > 18) {
+                QFont af = option.font;
+                af.setBold(false);
+                painter->setFont(af);
+                QColor argsCol = m_fg;
+                argsCol.setAlpha(selected ? 185 : 130);
+                painter->setPen(argsCol);
+                const QFontMetrics afm(af);
+                painter->drawText(QRect(argsLeft, r.top(), argsAvail, r.height()),
+                                  Qt::AlignLeft | Qt::AlignVCenter,
+                                  afm.elidedText(parsed.args, Qt::ElideRight, argsAvail));
+            }
+        }
+
         painter->restore();
         return;
     }
 
-    // 4. Column 2 (Cleaned right-aligned Detail / Kind Pill)
+    // 4. Column 2 (Optional Postfix — cleaned right-aligned Detail / Kind Pill)
     if (col == 2) {
-        const QString name = index.siblingAtColumn(1).data(Qt::DisplayRole).toString();
+        const ParsedEntry col1 = parseDisplayText(index.siblingAtColumn(1).data(Qt::DisplayRole).toString());
         const QString rawDetail = index.data(Qt::DisplayRole).toString();
         bool isPill = false;
-        const QString detail = cleanDetail(name, rawDetail, &isPill);
-
+        const QString detail = cleanDetail(col1.symbol, rawDetail, &isPill);
         if (!detail.isEmpty()) {
-            QFont f = option.font;
-            f.setBold(false);
-            if (f.pointSizeF() > 2.0) {
-                f.setPointSizeF(std::max(7.8, f.pointSizeF() * (isPill ? 0.80 : 0.86)));
-            }
-            const QFontMetrics fm(f);
-
-            if (isPill) {
-                const QColor base = kindPillColor(detail);
-                const int pw = std::min(r.width() - 12, fm.horizontalAdvance(detail) + 12);
-                const int ph = std::min(r.height() - 6, fm.height() + 4);
-                if (pw >= 16 && ph >= 12) {
-                    const QRectF pr(r.right() - pw - 8, r.top() + (r.height() - ph) * 0.5, pw, ph);
-                    QColor pillBg = base;
-                    pillBg.setAlpha(m_isDark ? (selected ? 52 : 30) : (selected ? 40 : 24));
-                    QColor pillBorder = base;
-                    pillBorder.setAlpha(m_isDark ? 95 : 85);
-                    painter->setBrush(pillBg);
-                    painter->setPen(QPen(pillBorder, 1.0));
-                    painter->drawRoundedRect(pr, 4.0, 4.0);
-
-                    painter->setFont(f);
-                    painter->setPen(m_isDark ? base.lighter(135) : base.darker(145));
-                    painter->drawText(pr, Qt::AlignCenter, fm.elidedText(detail, Qt::ElideRight, static_cast<int>(pr.width()) - 6));
-                }
-            } else {
-                painter->setFont(f);
-                QColor detailFg = m_fg;
-                detailFg.setAlpha(selected ? 205 : 145);
-                painter->setPen(detailFg);
-                const QRect tr = r.adjusted(10, 0, -10, 0);
-                if (tr.width() > 12) {
-                    painter->drawText(tr, Qt::AlignRight | Qt::AlignVCenter, fm.elidedText(detail, Qt::ElideRight, tr.width()));
-                }
-            }
+            paintDetailBadge(painter, r, option.font, detail, isPill, selected, std::max(0, r.width() - 12));
         }
         painter->restore();
         return;
@@ -487,7 +616,18 @@ void CompletionStyler::styleCompletionWidget(QWidget *cw)
         auto &entry = m_styledWidgets[cw];
         if (entry.tree) {
             entry.tree->setAlternatingRowColors(false);
+            if (entry.customDelegate && entry.tree->itemDelegate() != entry.customDelegate) {
+                entry.tree->setItemDelegate(entry.customDelegate);
+            }
             entry.tree->viewport()->update();
+        }
+        if (QWidget *parentView = cw->parentWidget()) {
+            const auto frames = parentView->findChildren<QFrame *>(QString(), Qt::FindDirectChildrenOnly);
+            for (QFrame *f : frames) {
+                if (isDocTipWidget(f)) {
+                    styleDocTip(f);
+                }
+            }
         }
         return;
     }
@@ -511,6 +651,15 @@ void CompletionStyler::styleCompletionWidget(QWidget *cw)
     tv->setMouseTracking(true);
     tv->setItemDelegate(del);
     m_styledWidgets.insert(cw, st);
+
+    if (QWidget *parentView = cw->parentWidget()) {
+        const auto frames = parentView->findChildren<QFrame *>(QString(), Qt::FindDirectChildrenOnly);
+        for (QFrame *f : frames) {
+            if (isDocTipWidget(f)) {
+                styleDocTip(f);
+            }
+        }
+    }
 
     connect(cw, &QObject::destroyed, this, [this, cw]() {
         m_styledWidgets.remove(cw);
