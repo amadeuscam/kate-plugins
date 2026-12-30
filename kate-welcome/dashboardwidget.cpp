@@ -227,6 +227,7 @@ WelcomeDashboardWidget::~WelcomeDashboardWidget()
 void WelcomeDashboardWidget::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
+    updateResponsiveLayout();
     refreshAll();
 }
 
@@ -236,6 +237,32 @@ void WelcomeDashboardWidget::changeEvent(QEvent *event)
     if (!m_applyingTheme && event
         && (event->type() == QEvent::ApplicationPaletteChange || event->type() == QEvent::FontChange)) {
         QTimer::singleShot(0, this, &WelcomeDashboardWidget::applyNativeTheme);
+    }
+}
+
+void WelcomeDashboardWidget::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    updateResponsiveLayout();
+}
+
+void WelcomeDashboardWidget::updateResponsiveLayout()
+{
+    if (!m_quickGrid || m_quickButtons.isEmpty()) {
+        return;
+    }
+    const int availW = m_scrollArea ? m_scrollArea->viewport()->width() : width();
+    const bool wantCompact = (availW > 0 && availW < 920);
+    if (wantCompact == m_compactQuick && m_quickGrid->count() == m_quickButtons.size()) {
+        return;
+    }
+    m_compactQuick = wantCompact;
+    while (QLayoutItem *it = m_quickGrid->takeAt(0)) {
+        delete it;
+    }
+    const int cols = wantCompact ? 3 : 6;
+    for (int i = 0; i < m_quickButtons.size(); ++i) {
+        m_quickGrid->addWidget(m_quickButtons.at(i), i / cols, i % cols);
     }
 }
 
@@ -254,14 +281,15 @@ void WelcomeDashboardWidget::setupUi()
     auto *scrollHost = new QWidget(m_scrollArea);
     scrollHost->setObjectName(QStringLiteral("WelcomeScrollHost"));
     auto *hostLayout = new QVBoxLayout(scrollHost);
-    hostLayout->setContentsMargins(28, 22, 28, 24);
+    hostLayout->setContentsMargins(18, 16, 18, 20);
     hostLayout->setSpacing(0);
 
     m_content = new QWidget(scrollHost);
     m_content->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    m_content->setMinimumWidth(0);
     auto *mainCol = new QVBoxLayout(m_content);
     mainCol->setContentsMargins(0, 0, 0, 0);
-    mainCol->setSpacing(14);
+    mainCol->setSpacing(12);
 
     // ── 1. Hero Header + Privacy Badge + Local Environment Status Pills ──────
     auto *heroRow = new QHBoxLayout();
@@ -350,9 +378,10 @@ void WelcomeDashboardWidget::setupUi()
     m_toastLbl->setVisible(false);
     mainCol->addWidget(m_toastLbl);
 
-    // ── 2. Quick Start Action Strip ──────────────────────────────────────────
-    auto *quickRow = new QHBoxLayout();
-    quickRow->setSpacing(8);
+    // ── 2. Quick Start Action Strip (responsive 1x6 wide / 2x3 compact) ──────
+    m_quickGrid = new QGridLayout();
+    m_quickGrid->setHorizontalSpacing(8);
+    m_quickGrid->setVerticalSpacing(6);
     auto makeQuickBtn = [this](const QString &icon, const QString &fallback, const QString &text, const QString &tip) {
         auto *b = new QToolButton(m_content);
         b->setObjectName(QStringLiteral("WelcomeQuickBtn"));
@@ -361,41 +390,40 @@ void WelcomeDashboardWidget::setupUi()
             ic = QIcon::fromTheme(fallback);
         }
         b->setIcon(ic);
-        b->setIconSize(QSize(16, 16));
+        b->setIconSize(QSize(15, 15));
         b->setText(text);
         b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         b->setToolTip(tip);
         b->setCursor(Qt::PointingHandCursor);
         b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        b->setMinimumHeight(34);
+        b->setMinimumHeight(32);
         return b;
     };
 
     auto *btnNew = makeQuickBtn(QStringLiteral("document-new"), QStringLiteral("list-add"), QStringLiteral("New File"), QStringLiteral("Create a new empty file"));
     connect(btnNew, &QToolButton::clicked, this, &WelcomeDashboardWidget::newFileRequested);
-    quickRow->addWidget(btnNew);
 
     auto *btnNb = makeQuickBtn(QStringLiteral("text-x-python"), QStringLiteral("document-new"), QStringLiteral("New Notebook"), QStringLiteral("Create a new Jupyter Notebook (.ipynb)"));
     connect(btnNb, &QToolButton::clicked, this, &WelcomeDashboardWidget::newNotebookRequested);
-    quickRow->addWidget(btnNb);
 
     auto *btnOpenFile = makeQuickBtn(QStringLiteral("document-open"), QStringLiteral("folder-open"), QStringLiteral("Open File…"), QStringLiteral("Open an existing file"));
     connect(btnOpenFile, &QToolButton::clicked, this, &WelcomeDashboardWidget::openFileRequested);
-    quickRow->addWidget(btnOpenFile);
 
     auto *btnOpenFolder = makeQuickBtn(QStringLiteral("folder-open"), QStringLiteral("folder"), QStringLiteral("Open Folder…"), QStringLiteral("Open a project folder in File Explorer & GitStudio"));
     connect(btnOpenFolder, &QToolButton::clicked, this, &WelcomeDashboardWidget::openFolderDialogRequested);
-    quickRow->addWidget(btnOpenFolder);
 
     auto *btnClone = makeQuickBtn(QStringLiteral("vcs-branch"), QStringLiteral("download"), QStringLiteral("Clone Repo…"), QStringLiteral("Clone a Git repository locally and open it"));
     connect(btnClone, &QToolButton::clicked, this, &WelcomeDashboardWidget::openCloneRepoDialog);
-    quickRow->addWidget(btnClone);
 
     auto *btnSessions = makeQuickBtn(QStringLiteral("document-open-recent"), QStringLiteral("view-list-details"), QStringLiteral("Sessions…"), QStringLiteral("Manage Kate sessions"));
     connect(btnSessions, &QToolButton::clicked, this, &WelcomeDashboardWidget::manageSessionsRequested);
-    quickRow->addWidget(btnSessions);
 
-    mainCol->addLayout(quickRow);
+    m_quickButtons = {btnNew, btnNb, btnOpenFile, btnOpenFolder, btnClone, btnSessions};
+    for (int i = 0; i < m_quickButtons.size(); ++i) {
+        m_quickGrid->addWidget(m_quickButtons.at(i), 0, i);
+    }
+
+    mainCol->addLayout(m_quickGrid);
 
     // ── 3. Main 2-Column Responsive Dashboard Grid ───────────────────────────
     auto *grid = new QHBoxLayout();
@@ -976,11 +1004,11 @@ void WelcomeDashboardWidget::updateEnvPills()
     if (m_copilotPill) {
         if (m_envStatus.copilotOnline) {
             QString model = m_envStatus.copilotModel;
-            if (model.size() > 22) {
-                model = model.left(20) + QStringLiteral("…");
+            if (model.size() > 16) {
+                model = model.left(15) + QStringLiteral("…");
             }
-            m_copilotPill->setText(model.isEmpty() ? QStringLiteral("● Copilot · Ready")
-                                                   : QStringLiteral("● Copilot · %1").arg(model));
+            m_copilotPill->setText(model.isEmpty() ? QStringLiteral("● Copilot")
+                                                   : QStringLiteral("● %1").arg(model));
             m_copilotPill->setProperty("online", true);
             m_copilotPill->setToolTip(QStringLiteral("Kate Copilot backend online (%1 / %2) — click to open")
                                           .arg(m_envStatus.copilotProvider, m_envStatus.copilotModel));
@@ -996,7 +1024,7 @@ void WelcomeDashboardWidget::updateEnvPills()
     if (m_containersPill) {
         if (m_envStatus.containersAvailable) {
             const QString eng = m_envStatus.containerEngine.isEmpty() ? QStringLiteral("Containers") : m_envStatus.containerEngine;
-            m_containersPill->setText(QStringLiteral("● %1 · %2 running").arg(eng).arg(m_envStatus.runningContainers));
+            m_containersPill->setText(QStringLiteral("● %1 (%2)").arg(eng).arg(m_envStatus.runningContainers));
             m_containersPill->setProperty("online", m_envStatus.runningContainers > 0);
             m_containersPill->setToolTip(QStringLiteral("Local %1 socket detected (%2 running) — click to open Containers")
                                              .arg(eng)

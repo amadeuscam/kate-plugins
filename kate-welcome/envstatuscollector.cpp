@@ -58,7 +58,7 @@ ProjectGitBadge EnvStatusCollector::probeGitBadge(const QString &dirPath)
              QStringLiteral("status"),
              QStringLiteral("--porcelain=v2"),
              QStringLiteral("--branch"),
-             QStringLiteral("--untracked-files=normal")});
+             QStringLiteral("--untracked-files=all")});
     if (!p.waitForStarted(1500) || !p.waitForFinished(3500) || p.exitCode() != 0) {
         return badge;
     }

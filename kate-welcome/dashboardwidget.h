@@ -49,8 +49,10 @@ Q_SIGNALS:
 protected:
     void showEvent(QShowEvent *event) override;
     void changeEvent(QEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
+    void updateResponsiveLayout();
     void setupUi();
     void rebuildProjectsList();
     void rebuildRecentFilesList();
@@ -77,6 +79,11 @@ private:
     QWidget *m_envStrip = nullptr;
     QToolButton *m_copilotPill = nullptr;
     QToolButton *m_containersPill = nullptr;
+
+    // Quick start responsive grid
+    class QGridLayout *m_quickGrid = nullptr;
+    QList<QToolButton *> m_quickButtons;
+    bool m_compactQuick = false;
 
     // Top projects
     QLabel *m_projectsCountLbl = nullptr;
