@@ -21,6 +21,7 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
@@ -37,6 +38,7 @@
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <memory>
 
@@ -212,14 +214,46 @@ QColor statusBadgeColor(const QString &status)
     return QColor(QStringLiteral("#fbbf24"));
 }
 
-// Custom delegate painting a VS Code GitLens / Git Graph lane column + ref badges + commit summary/meta
+QIcon makeCommitEyeIcon(const QColor &color)
+{
+    QIcon ic;
+    QPixmap pm(32, 32);
+    pm.setDevicePixelRatio(2.0);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QPainterPath eye;
+    eye.moveTo(1.5, 8.0);
+    eye.cubicTo(4.2, 3.6, 11.8, 3.6, 14.5, 8.0);
+    eye.cubicTo(11.8, 12.4, 4.2, 12.4, 1.5, 8.0);
+    p.setPen(QPen(color, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(eye);
+    p.setPen(Qt::NoPen);
+    p.setBrush(color);
+    p.drawEllipse(QPointF(8.0, 8.0), 2.2, 2.2);
+    ic.addPixmap(pm);
+    return ic;
+}
+
+// Custom delegate painting a VS Code GitLens / Git Graph lane column + ref badges + commit summary/meta + Eye button
 class CommitGraphDelegate : public QStyledItemDelegate {
 public:
-    CommitGraphDelegate(const QList<GitCommit> *commits, const QList<GitGraphRow> *graphRows, QObject *parent = nullptr)
+    CommitGraphDelegate(const QList<GitCommit> *commits,
+                        const QList<GitGraphRow> *graphRows,
+                        std::function<void(int)> openDiffCb,
+                        QObject *parent = nullptr)
         : QStyledItemDelegate(parent)
         , m_commits(commits)
         , m_graphRows(graphRows)
+        , m_openDiffCb(std::move(openDiffCb))
     {
+    }
+
+    static QRect eyeButtonRect(const QRect &rowRect)
+    {
+        constexpr int btnSz = 22;
+        return QRect(rowRect.right() - btnSz - 6, rowRect.top() + 3, btnSz, btnSz);
     }
 
     void setThemeColors(const QColor &fg, const QColor &bg, const QColor &accent, bool isDark)
@@ -313,7 +347,10 @@ public:
         }
 
         const int textLeft = r.left() + graphWidth + 2;
+        const bool showEye = option.state.testFlag(QStyle::State_Selected) || option.state.testFlag(QStyle::State_MouseOver);
+        const QRect eyeR = eyeButtonRect(r);
         const int textRight = r.right() - 8;
+        const int topTextRight = showEye ? (eyeR.left() - 6) : textRight;
         const int topHalfH = r.height() / 2;
 
         int curX = textLeft;
@@ -363,10 +400,22 @@ public:
         painter->setFont(sumFont);
         painter->setPen(m_fg);
         const QFontMetrics sumFm(sumFont);
-        const int sumAvail = std::max(20, textRight - curX);
+        const int sumAvail = std::max(20, topTextRight - curX);
         painter->drawText(QRect(curX, r.top() + 3, sumAvail, topHalfH),
                           Qt::AlignLeft | Qt::AlignVCenter,
                           sumFm.elidedText(c.summary, Qt::ElideRight, sumAvail));
+
+        // Actionable Eye icon button on hovered/selected commit row to open full diff in editor tab
+        if (showEye) {
+            QColor btnBg = m_accent;
+            btnBg.setAlpha(option.state.testFlag(QStyle::State_Selected) ? 48 : 30);
+            QColor btnBorder = m_accent;
+            btnBorder.setAlpha(120);
+            painter->setBrush(btnBg);
+            painter->setPen(QPen(btnBorder, 1.0));
+            painter->drawRoundedRect(eyeR, 4.0, 4.0);
+            makeCommitEyeIcon(m_fg).paint(painter, eyeR.adjusted(3, 3, -3, -3));
+        }
 
         QFont metaFont = option.font;
         if (metaFont.pointSizeF() > 2.0) {
@@ -405,9 +454,23 @@ public:
         painter->restore();
     }
 
+    bool editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option, const QModelIndex &index) override
+    {
+        if (event && event->type() == QEvent::MouseButtonRelease && m_openDiffCb) {
+            auto *me = static_cast<QMouseEvent *>(event);
+            if (me->button() == Qt::LeftButton && eyeButtonRect(option.rect).contains(me->pos())) {
+                const int rowIdx = index.data(CommitIndex).toInt();
+                m_openDiffCb(rowIdx);
+                return true;
+            }
+        }
+        return QStyledItemDelegate::editorEvent(event, model, option, index);
+    }
+
 private:
     const QList<GitCommit> *m_commits = nullptr;
     const QList<GitGraphRow> *m_graphRows = nullptr;
+    std::function<void(int)> m_openDiffCb;
     QColor m_fg = QColor(QStringLiteral("#dbe4f0"));
     QColor m_bg = QColor(QStringLiteral("#0f1419"));
     QColor m_accent = QColor(QStringLiteral("#4fc1ff"));
@@ -716,16 +779,32 @@ void GitLensWidget::setupUi()
     m_commitsList = new QListWidget(commitSplit);
     m_commitsList->setObjectName(QStringLiteral("GitCommitsList"));
     m_commitsList->setUniformItemSizes(true);
+    m_commitsList->setMouseTracking(true);
     m_commitsList->setFrameShape(QFrame::NoFrame);
-    m_commitsList->setItemDelegate(new CommitGraphDelegate(&m_commits, &m_graphRows, m_commitsList));
+    m_commitsList->setItemDelegate(new CommitGraphDelegate(
+        &m_commits,
+        &m_graphRows,
+        [this](int rowIdx) {
+            if (rowIdx >= 0 && rowIdx < m_commits.size()) {
+                openCommitDiffInTab(m_commits.at(rowIdx).hash);
+            }
+        },
+        m_commitsList));
     m_commitsList->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_commitsList, &QListWidget::currentRowChanged, this, &GitLensWidget::onCommitSelected);
+    connect(m_commitsList, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
+        if (!item) {
+            return;
+        }
+        const int idx = item->data(CommitIndex).toInt();
+        if (idx >= 0 && idx < m_commits.size()) {
+            openCommitDiffInTab(m_commits.at(idx).hash);
+        }
+    });
     connect(m_commitsList, &QWidget::customContextMenuRequested, this, &GitLensWidget::showCommitContextMenu);
 
-    auto *inspectorSplit = new QSplitter(Qt::Vertical, commitSplit);
-
-    // Commit Changed Files container with compact toolbar (count, filter, Full Diff, Collapse All, Tree/List)
-    auto *commitFilesBox = new QWidget(inspectorSplit);
+    // Commit Changed Files container (bottom half of Commits tab; clicking a file or the Eye button opens full diff tab in editor)
+    auto *commitFilesBox = new QWidget(commitSplit);
     auto *commitFilesLay = new QVBoxLayout(commitFilesBox);
     commitFilesLay->setContentsMargins(0, 0, 0, 0);
     commitFilesLay->setSpacing(2);
@@ -748,16 +827,13 @@ void GitLensWidget::setupUi()
 
     m_commitFilesFullDiffBtn = new QToolButton(commitFilesBox);
     m_commitFilesFullDiffBtn->setAutoRaise(true);
-    m_commitFilesFullDiffBtn->setIcon(QIcon::fromTheme(QStringLiteral("vcs-diff")));
-    m_commitFilesFullDiffBtn->setText(QStringLiteral("All"));
-    m_commitFilesFullDiffBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    m_commitFilesFullDiffBtn->setToolTip(QStringLiteral("Show full commit diff (all files)"));
+    m_commitFilesFullDiffBtn->setIcon(makeCommitEyeIcon(m_fgCol));
+    m_commitFilesFullDiffBtn->setToolTip(QStringLiteral("Open full commit diff in editor tab"));
+    m_commitFilesFullDiffBtn->setCursor(Qt::PointingHandCursor);
     m_commitFilesFullDiffBtn->setVisible(false);
     connect(m_commitFilesFullDiffBtn, &QToolButton::clicked, this, [this]() {
         if (!m_currentCommitDetails.commit.hash.isEmpty()) {
-            m_commitFilesFullDiffBtn->setVisible(false);
-            m_commitFilesTree->clearSelection();
-            m_commitDiff->setCommitDetails(m_currentCommitDetails);
+            openCommitDiffInTab(m_currentCommitDetails.commit.hash);
         }
     });
     cfBar->addWidget(m_commitFilesFullDiffBtn);
@@ -862,16 +938,8 @@ void GitLensWidget::setupUi()
         menu.exec(m_commitFilesTree->viewport()->mapToGlobal(pos));
     });
 
-    m_commitDiff = new GitDiffWidget(true, inspectorSplit);
-    connect(m_commitDiff, &GitDiffWidget::openInFullTabRequested, this, &GitLensWidget::openDiffTabRequested);
-
-    inspectorSplit->addWidget(commitFilesBox);
-    inspectorSplit->addWidget(m_commitDiff);
-    inspectorSplit->setStretchFactor(0, 1);
-    inspectorSplit->setStretchFactor(1, 2);
-
     commitSplit->addWidget(m_commitsList);
-    commitSplit->addWidget(inspectorSplit);
+    commitSplit->addWidget(commitFilesBox);
     commitSplit->setStretchFactor(0, 3);
     commitSplit->setStretchFactor(1, 2);
     commitsLayout->addWidget(commitSplit, 1);
@@ -1558,7 +1626,9 @@ void GitLensWidget::populateCommitsList()
         }
         m_commitsEmptyLbl->setVisible(true);
         m_commitFilesTree->clear();
-        m_commitDiff->clearDiff(m_commitsEmptyLbl->text());
+        if (m_commitFilesFullDiffBtn) {
+            m_commitFilesFullDiffBtn->setVisible(false);
+        }
     } else {
         m_commitsEmptyLbl->setVisible(false);
         // Auto-select the latest commit so the inspector & diff are immediately useful
@@ -1794,10 +1864,41 @@ void GitLensWidget::onCommitSelected(int row)
     if (row < 0 || row >= m_commits.size()) {
         return;
     }
-    inspectCommit(m_commits.at(row).hash);
+    inspectCommit(m_commits.at(row).hash, {}, false);
 }
 
-void GitLensWidget::inspectCommit(const QString &hash, const QString &focusedRelPath)
+void GitLensWidget::openCommitDiffInTab(const QString &hash, const QString &focusedRelPath)
+{
+    if (m_repoRoot.isEmpty() || hash.isEmpty()) {
+        return;
+    }
+    const QString root = m_repoRoot;
+    QPointer<GitLensWidget> self(this);
+    (void)QtConcurrent::run(&m_pool, [self, root, hash, focusedRelPath]() {
+        const GitCommitDetails details = GitEngine::loadCommitDetails(root, hash, focusedRelPath);
+        if (!self || !details.valid) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            self,
+            [self, details, focusedRelPath]() {
+                if (!self) {
+                    return;
+                }
+                const QString title = focusedRelPath.isEmpty()
+                    ? QStringLiteral("%1 — %2").arg(details.commit.shortHash, details.commit.summary)
+                    : QStringLiteral("%1 @ %2").arg(QFileInfo(focusedRelPath).fileName(), details.commit.shortHash);
+                const QString subtitle = QStringLiteral("%1 · %2 · %3 %4")
+                                             .arg(details.commit.author, details.commit.dateTime)
+                                             .arg(details.files.size())
+                                             .arg(details.files.size() == 1 ? QStringLiteral("file") : QStringLiteral("files"));
+                Q_EMIT self->openDiffTabRequested(title, subtitle, details.diffText, details.commit.hash);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void GitLensWidget::inspectCommit(const QString &hash, const QString &focusedRelPath, bool openInMainTab)
 {
     if (m_repoRoot.isEmpty() || hash.isEmpty()) {
         return;
@@ -1807,25 +1908,32 @@ void GitLensWidget::inspectCommit(const QString &hash, const QString &focusedRel
     const QString root = m_repoRoot;
     QPointer<GitLensWidget> self(this);
 
-    m_commitDiff->clearDiff(QStringLiteral("Loading commit %1…").arg(hash.left(8)));
-
-    (void)QtConcurrent::run(&m_pool, [self, gen, root, hash, focusedRelPath]() {
+    (void)QtConcurrent::run(&m_pool, [self, gen, root, hash, focusedRelPath, openInMainTab]() {
         const GitCommitDetails details = GitEngine::loadCommitDetails(root, hash, focusedRelPath);
         if (!self) {
             return;
         }
         QMetaObject::invokeMethod(
             self,
-            [self, gen, details, focusedRelPath]() {
+            [self, gen, details, focusedRelPath, openInMainTab]() {
                 if (!self || gen != self->m_detailGen) {
                     return;
                 }
                 self->m_currentCommitDetails = details;
                 self->populateCommitFilesTree();
                 if (self->m_commitFilesFullDiffBtn) {
-                    self->m_commitFilesFullDiffBtn->setVisible(!focusedRelPath.isEmpty() && details.files.size() > 1);
+                    self->m_commitFilesFullDiffBtn->setVisible(details.valid && !details.commit.hash.isEmpty());
                 }
-                self->m_commitDiff->setCommitDetails(details, focusedRelPath);
+                if (openInMainTab && details.valid) {
+                    const QString title = focusedRelPath.isEmpty()
+                        ? QStringLiteral("%1 — %2").arg(details.commit.shortHash, details.commit.summary)
+                        : QStringLiteral("%1 @ %2").arg(QFileInfo(focusedRelPath).fileName(), details.commit.shortHash);
+                    const QString subtitle = QStringLiteral("%1 · %2 · %3 %4")
+                                                 .arg(details.commit.author, details.commit.dateTime)
+                                                 .arg(details.files.size())
+                                                 .arg(details.files.size() == 1 ? QStringLiteral("file") : QStringLiteral("files"));
+                    Q_EMIT self->openDiffTabRequested(title, subtitle, details.diffText, details.commit.hash);
+                }
             },
             Qt::QueuedConnection);
     });
@@ -1892,29 +2000,7 @@ void GitLensWidget::onCommitFileSelected(QTreeWidgetItem *item)
     if (rel.isEmpty()) {
         return;
     }
-    if (m_commitFilesFullDiffBtn) {
-        m_commitFilesFullDiffBtn->setVisible(m_currentCommitDetails.files.size() > 1);
-    }
-    const quint64 gen = ++m_detailGen;
-    const QString root = m_repoRoot;
-    const QString hash = m_currentCommitDetails.commit.hash;
-    QPointer<GitLensWidget> self(this);
-
-    (void)QtConcurrent::run(&m_pool, [self, gen, root, hash, rel]() {
-        const GitCommitDetails details = GitEngine::loadCommitDetails(root, hash, rel);
-        if (!self) {
-            return;
-        }
-        QMetaObject::invokeMethod(
-            self,
-            [self, gen, details, rel]() {
-                if (!self || gen != self->m_detailGen) {
-                    return;
-                }
-                self->m_commitDiff->setCommitDetails(details, rel);
-            },
-            Qt::QueuedConnection);
-    });
+    openCommitDiffInTab(m_currentCommitDetails.commit.hash, rel);
 }
 
 void GitLensWidget::onHistoryCommitSelected(int row)
@@ -2512,12 +2598,13 @@ void GitLensWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
     if (m_historyDelegate) {
         m_historyDelegate->setThemeColors(m_fgCol, m_bgCol, m_accentCol, m_isDark);
     }
+    if (m_commitFilesFullDiffBtn) {
+        m_commitFilesFullDiffBtn->setIcon(makeCommitEyeIcon(m_fgCol));
+    }
     if (theme.isValid()) {
-        m_commitDiff->applyTheme(theme);
         m_historyDiff->applyTheme(theme);
         m_statusDiff->applyTheme(theme);
     } else {
-        m_commitDiff->refreshChromeAndFont();
         m_historyDiff->refreshChromeAndFont();
         m_statusDiff->refreshChromeAndFont();
     }

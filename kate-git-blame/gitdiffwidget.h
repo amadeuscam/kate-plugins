@@ -13,6 +13,7 @@
 class DiffCanvasWidget;
 class QLabel;
 class QScrollArea;
+class QScrollBar;
 class QToolButton;
 
 class GitDiffWidget : public QWidget {
@@ -48,6 +49,7 @@ private:
     friend class DiffCanvasWidget;
 
     void rebuildVisualRows();
+    void updateSplitHScrollBar();
     void toggleFileCollapsed(const QString &filePath);
     void toggleCollapseAllFiles();
     void updateCollapseAllButton();
@@ -74,6 +76,8 @@ private:
     bool m_hasOldLines = true;
     int m_oldNumW = 36;
     int m_newNumW = 36;
+    int m_splitScrollX = 0;
+    int m_maxSplitCodePx = 0;
 
     QWidget *m_header = nullptr;
     QLabel *m_fileIconLbl = nullptr;
@@ -91,6 +95,7 @@ private:
     QToolButton *m_copyShaBtn = nullptr;
     QToolButton *m_openTabBtn = nullptr;
     QScrollArea *m_scrollArea = nullptr;
+    QScrollBar *m_splitHScrollBar = nullptr;
     DiffCanvasWidget *m_canvas = nullptr;
 
     KSyntaxHighlighting::Theme m_theme;

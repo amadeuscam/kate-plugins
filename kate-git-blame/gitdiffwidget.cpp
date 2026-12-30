@@ -308,7 +308,7 @@ public:
     {
         const int vpW = m_owner->m_scrollArea ? m_owner->m_scrollArea->viewport()->width() : 640;
         const int vpH = m_owner->m_scrollArea ? m_owner->m_scrollArea->viewport()->height() : 320;
-        const int targetW = m_owner->isSplitMode() ? std::max(vpW, 680) : std::max(vpW, m_maxContentWidth);
+        const int targetW = m_owner->isSplitMode() ? std::max(vpW, 320) : std::max(vpW, m_maxContentWidth);
         const int targetH = std::max(vpH, m_totalHeight + 24);
         resize(targetW, targetH);
         setMinimumSize(targetW, targetH);
@@ -583,10 +583,12 @@ private:
                        int yTop,
                        int rowHeight,
                        qreal baselineOffset,
-                       int clipRight) const
+                       int clipRight,
+                       int scrollOffsetX = 0) const
     {
         p.save();
         p.setClipRect(QRect(xStart, yTop, std::max(0, clipRight - xStart), rowHeight));
+        const qreal drawOriginX = static_cast<qreal>(xStart - scrollOffsetX);
 
         // 1. Word-level (intra-line) diff highlights underneath the text
         if (!wordSpans.isEmpty()) {
@@ -601,7 +603,7 @@ private:
                     continue;
                 }
                 const int len = std::min<int>(sp.length, static_cast<int>(text.size()) - sp.start);
-                const qreal sx = xStart + fm.horizontalAdvance(text.left(sp.start));
+                const qreal sx = drawOriginX + fm.horizontalAdvance(text.left(sp.start));
                 const qreal sw = std::max<qreal>(3.0, fm.horizontalAdvance(text.mid(sp.start, len)));
                 p.drawRoundedRect(QRectF(sx - 0.5, yTop + 1.5, sw + 1.0, rowHeight - 3.0), 2.5, 2.5);
             }
@@ -612,10 +614,10 @@ private:
         if (synSpans.isEmpty()) {
             p.setFont(codeFont);
             p.setPen(m_owner->m_codeFgCol);
-            p.drawText(QPointF(xStart, baseY), text);
+            p.drawText(QPointF(drawOriginX, baseY), text);
         } else {
             int pos = 0;
-            qreal curX = xStart;
+            qreal curX = drawOriginX;
             auto drawChunk = [&](int start, int len, const QColor &col, bool bold, bool italic) {
                 if (len <= 0 || start >= text.size()) {
                     return;
@@ -846,7 +848,8 @@ private:
                       rowY,
                       rowH,
                       baselineOffset,
-                      halfX + halfW - 4);
+                      halfX + halfW - 4,
+                      m_owner->m_splitScrollX);
     }
 
     void paintSplitLine(QPainter &p,
@@ -1056,6 +1059,17 @@ GitDiffWidget::GitDiffWidget(bool compactMode, QWidget *parent)
     m_scrollArea->setWidget(m_canvas);
     root->addWidget(m_scrollArea, 1);
 
+    // Synchronized per-pane horizontal scrollbar for Side-by-Side Split mode
+    m_splitHScrollBar = new QScrollBar(Qt::Horizontal, this);
+    m_splitHScrollBar->setVisible(false);
+    connect(m_splitHScrollBar, &QScrollBar::valueChanged, this, [this](int val) {
+        m_splitScrollX = std::max(0, val);
+        if (m_canvas) {
+            m_canvas->update();
+        }
+    });
+    root->addWidget(m_splitHScrollBar);
+
     if (m_theme.isValid()) {
         applyTheme(m_theme);
     } else {
@@ -1090,6 +1104,10 @@ void GitDiffWidget::setDiffContent(const QString &title,
 
     m_files = GitDiffParser::parse(diffText);
     m_collapsedFiles.clear();
+    m_splitScrollX = 0;
+    if (m_splitHScrollBar) {
+        m_splitHScrollBar->setValue(0);
+    }
     m_totalIns = 0;
     m_totalDel = 0;
     for (const DiffFile &f : m_files) {
@@ -1255,6 +1273,7 @@ void GitDiffWidget::rebuildVisualRows()
 
     int y = 4;
     int maxWidthPx = 640;
+    m_maxSplitCodePx = 0;
 
     if (m_files.isEmpty()) {
         DiffCanvasWidget::VisualRow msg;
@@ -1354,7 +1373,8 @@ void GitDiffWidget::rebuildVisualRows()
                         }
                     }
                     vr.left.text = expandTabs(vr.left.text, &vr.left.wordHighlights, &vr.leftSyntax);
-                    const int lineW = 140 + qCeil(fm.horizontalAdvance(vr.left.text));
+                    const int gutterTotal = (m_hasOldLines ? m_oldNumW : 0) + m_newNumW + 32;
+                    const int lineW = gutterTotal + qCeil(fm.horizontalAdvance(vr.left.text)) + 24;
                     maxWidthPx = std::max(maxWidthPx, lineW);
                     rows.append(std::move(vr));
                     y += codeRowH;
@@ -1381,9 +1401,11 @@ void GitDiffWidget::rebuildVisualRows()
                     }
                     if (vr.hasLeft) {
                         vr.left.text = expandTabs(vr.left.text, &vr.left.wordHighlights, &vr.leftSyntax);
+                        m_maxSplitCodePx = std::max(m_maxSplitCodePx, qCeil(fm.horizontalAdvance(vr.left.text)));
                     }
                     if (vr.hasRight) {
                         vr.right.text = expandTabs(vr.right.text, &vr.right.wordHighlights, &vr.rightSyntax);
+                        m_maxSplitCodePx = std::max(m_maxSplitCodePx, qCeil(fm.horizontalAdvance(vr.right.text)));
                     }
                     rows.append(std::move(vr));
                     y += codeRowH;
@@ -1398,6 +1420,30 @@ void GitDiffWidget::rebuildVisualRows()
     m_canvas->setRows(std::move(rows), y, maxWidthPx);
     updateHunkCounter();
     updateCollapseAllButton();
+    updateSplitHScrollBar();
+}
+
+void GitDiffWidget::updateSplitHScrollBar()
+{
+    if (!m_splitHScrollBar || !m_scrollArea) {
+        return;
+    }
+    if (!m_splitMode || m_files.isEmpty()) {
+        m_splitScrollX = 0;
+        m_splitHScrollBar->setVisible(false);
+        return;
+    }
+    const int vpW = std::max(200, m_scrollArea->viewport()->width());
+    const int halfCodeW = std::max(80, vpW / 2 - 66); // numW(42) + signW(16) + margins(8)
+    const int maxScroll = std::max(0, m_maxSplitCodePx + 24 - halfCodeW);
+    m_splitHScrollBar->setRange(0, maxScroll);
+    m_splitHScrollBar->setPageStep(halfCodeW);
+    m_splitHScrollBar->setSingleStep(28);
+    m_splitHScrollBar->setVisible(maxScroll > 0);
+    if (m_splitScrollX > maxScroll) {
+        m_splitScrollX = maxScroll;
+        m_splitHScrollBar->setValue(maxScroll);
+    }
 }
 
 void GitDiffWidget::toggleFileCollapsed(const QString &filePath)
@@ -1602,6 +1648,7 @@ bool GitDiffWidget::eventFilter(QObject *watched, QEvent *event)
     if (watched == m_scrollArea->viewport()) {
         if (event->type() == QEvent::Resize && m_canvas) {
             m_canvas->updateGeometryForViewport();
+            updateSplitHScrollBar();
         } else if (event->type() == QEvent::Wheel) {
             auto *we = static_cast<QWheelEvent *>(event);
             if (we->modifiers() & Qt::ControlModifier) {
@@ -1611,6 +1658,16 @@ bool GitDiffWidget::eventFilter(QObject *watched, QEvent *event)
                     rebuildVisualRows();
                 }
                 return true;
+            }
+            if (m_splitMode && m_splitHScrollBar && m_splitHScrollBar->isVisible()) {
+                int dx = we->angleDelta().x();
+                if (dx == 0 && (we->modifiers() & Qt::ShiftModifier)) {
+                    dx = we->angleDelta().y();
+                }
+                if (dx != 0) {
+                    m_splitHScrollBar->setValue(m_splitHScrollBar->value() - dx / 2);
+                    return true;
+                }
             }
         }
     }

@@ -40,7 +40,8 @@ public:
     void applyTheme(const KSyntaxHighlighting::Theme &theme);
 
     // Programmatic focus helpers (called from BlameCard & actions)
-    void inspectCommit(const QString &hash, const QString &focusedRelPath = {});
+    void inspectCommit(const QString &hash, const QString &focusedRelPath = {}, bool openInMainTab = true);
+    void openCommitDiffInTab(const QString &hash, const QString &focusedRelPath = {});
     void compareCommitWithWorking(const QString &hash, const QString &relPath);
     void showFileHistoryTab(bool lineHistoryMode = false);
 
@@ -163,7 +164,6 @@ private:
     bool m_commitFilesTreeMode = true;
     bool m_commitFilesAllExpanded = true;
     QTreeWidget *m_commitFilesTree = nullptr;
-    GitDiffWidget *m_commitDiff = nullptr;
 
     // Tab 2: Changes (Working Tree)
     QFrame *m_commitInputFrame = nullptr;
