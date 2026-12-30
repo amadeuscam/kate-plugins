@@ -32,6 +32,7 @@ private Q_SLOTS:
         s.blinkStyle = CursorBlinkStyle::Phase;
         s.shape = CursorShape::Underline;
         s.widthPx = 4;
+        s.heightPercent = 85;
         s.blinkIntervalMs = 850;
         s.smoothGlide = true;
         s.glowEnabled = true;
@@ -173,6 +174,16 @@ private Q_SLOTS:
         QCoreApplication::processEvents();
         img.fill(Qt::transparent);
         overlay->render(&img);
+
+        // Custom height percentage should scale cursor height proportionally
+        s.heightPercent = 70;
+        overlay->applySettings(s);
+        const int shortH = overlay->primaryCursorRect().height();
+        s.heightPercent = 130;
+        overlay->applySettings(s);
+        const int tallH = overlay->primaryCursorRect().height();
+        QVERIFY2(shortH < r.height() && tallH > r.height(),
+                 qPrintable(QStringLiteral("Expected shortH (%1) < default (%2) < tallH (%3)").arg(shortH).arg(r.height()).arg(tallH)));
     }
 
     void testPluginLoadAndConfigPage()

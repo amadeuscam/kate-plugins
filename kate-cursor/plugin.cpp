@@ -103,13 +103,14 @@ protected:
 
         const qreal charW = fm.horizontalAdvance(QLatin1Char('"'));
         const QColor baseColor = m_settings.color.isValid() ? m_settings.color : QColor(QStringLiteral("#f0b429"));
+        const qreal heightFactor = static_cast<qreal>(qBound(50, m_settings.heightPercent, 150)) / 100.0;
         QRectF caretRect;
         qreal radius = 0.0;
 
         switch (m_settings.shape) {
         case CursorShape::Line: {
             const qreal w = static_cast<qreal>(qBound(1, m_settings.widthPx, 6));
-            const qreal h = std::max<qreal>(2.0, lineH * frame.heightScale);
+            const qreal h = std::max<qreal>(2.0, lineH * heightFactor * frame.heightScale);
             const qreal top = lineY + (lineH - h) * 0.5;
             caretRect = QRectF(caretX - (w - 1.0) * 0.5, top, w, h);
             radius = (m_settings.roundedCaps && w >= 2.0) ? std::min<qreal>(w * 0.45, 2.0) : 0.0;
@@ -118,12 +119,12 @@ protected:
         case CursorShape::Underline: {
             const qreal h = static_cast<qreal>(qBound(1, m_settings.widthPx, 6));
             const qreal w = std::max<qreal>(4.0, charW * frame.heightScale);
-            caretRect = QRectF(caretX + (charW - w) * 0.5, lineY + lineH - h, w, h);
+            caretRect = QRectF(caretX + (charW - w) * 0.5, lineY + (lineH * (1.0 + heightFactor)) * 0.5 - h, w, h);
             radius = (m_settings.roundedCaps && h >= 2.0) ? std::min<qreal>(h * 0.45, 1.5) : 0.0;
             break;
         }
         case CursorShape::Block: {
-            const qreal h = std::max<qreal>(2.0, lineH * frame.heightScale);
+            const qreal h = std::max<qreal>(2.0, lineH * heightFactor * frame.heightScale);
             caretRect = QRectF(caretX, lineY + (lineH - h) * 0.5, charW, h);
             radius = m_settings.roundedCaps ? 2.0 : 0.0;
             break;
@@ -215,6 +216,8 @@ private:
     QComboBox *m_blinkCombo = nullptr;
     QComboBox *m_shapeCombo = nullptr;
     QSpinBox *m_spinWidth = nullptr;
+    QSlider *m_heightSlider = nullptr;
+    QLabel *m_heightLabel = nullptr;
     QSlider *m_speedSlider = nullptr;
     QLabel *m_speedLabel = nullptr;
     QCheckBox *m_chkGlide = nullptr;
@@ -476,6 +479,22 @@ CursorConfigPage::CursorConfigPage(CursorPlugin *plugin, QWidget *parent)
     connect(m_spinWidth, QOverload<int>::of(&QSpinBox::valueChanged), this, &CursorConfigPage::notifyChanged);
     form->addRow(QStringLiteral("Thickness:"), m_spinWidth);
 
+    auto *heightRow = new QHBoxLayout();
+    m_heightSlider = new QSlider(Qt::Horizontal, box);
+    m_heightSlider->setRange(50, 150);
+    m_heightSlider->setSingleStep(5);
+    m_heightSlider->setPageStep(10);
+    m_heightSlider->setToolTip(QStringLiteral("Vertical cursor height relative to line height (50%–150%)"));
+    m_heightLabel = new QLabel(box);
+    m_heightLabel->setMinimumWidth(74);
+    connect(m_heightSlider, &QSlider::valueChanged, this, [this](int pct) {
+        m_heightLabel->setText(QStringLiteral("%1 %").arg(pct));
+        notifyChanged();
+    });
+    heightRow->addWidget(m_heightSlider, 1);
+    heightRow->addWidget(m_heightLabel);
+    form->addRow(QStringLiteral("Height:"), heightRow);
+
     m_chkGlide = new QCheckBox(QStringLiteral("Smooth caret animation (slide smoothly when moving)"), box);
     connect(m_chkGlide, &QCheckBox::toggled, this, &CursorConfigPage::notifyChanged);
     form->addRow(QString(), m_chkGlide);
@@ -518,6 +537,8 @@ void CursorConfigPage::loadToUi(const CursorSettings &s)
     m_blinkCombo->setCurrentIndex(static_cast<int>(s.blinkStyle));
     m_shapeCombo->setCurrentIndex(static_cast<int>(s.shape));
     m_spinWidth->setValue(s.widthPx);
+    m_heightSlider->setValue(s.heightPercent);
+    m_heightLabel->setText(QStringLiteral("%1 %").arg(s.heightPercent));
     m_speedSlider->setValue(s.blinkIntervalMs);
     m_speedLabel->setText(QStringLiteral("%1 ms").arg(s.blinkIntervalMs));
     m_chkGlide->setChecked(s.smoothGlide);
@@ -536,6 +557,7 @@ CursorSettings CursorConfigPage::collectFromUi() const
     s.blinkStyle = static_cast<CursorBlinkStyle>(m_blinkCombo->currentData().toInt());
     s.shape = static_cast<CursorShape>(m_shapeCombo->currentData().toInt());
     s.widthPx = m_spinWidth->value();
+    s.heightPercent = m_heightSlider->value();
     s.blinkIntervalMs = m_speedSlider->value();
     s.smoothGlide = m_chkGlide->isChecked();
     s.glowEnabled = m_chkGlow->isChecked();

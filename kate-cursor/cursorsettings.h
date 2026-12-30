@@ -23,6 +23,7 @@ struct CursorSettings {
     CursorBlinkStyle blinkStyle = CursorBlinkStyle::Smooth;
     CursorShape shape = CursorShape::Line;
     int widthPx = 2;              // 1..6 px (bar width or underline thickness)
+    int heightPercent = 100;      // 50..150 % of line height
     int blinkIntervalMs = 1060;   // Full blink cycle in ms (300..2500)
     bool smoothGlide = false;     // Smooth caret slide between cursor positions
     bool glowEnabled = false;     // Soft halo around the cursor

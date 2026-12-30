@@ -110,6 +110,7 @@ CursorSettings CursorSettings::load()
     s.blinkStyle = blinkStyleFromId(cfg.value(QStringLiteral("cursor/blinkStyle"), blinkStyleToId(s.blinkStyle)).toString());
     s.shape = shapeFromId(cfg.value(QStringLiteral("cursor/shape"), shapeToId(s.shape)).toString());
     s.widthPx = qBound(1, cfg.value(QStringLiteral("cursor/widthPx"), s.widthPx).toInt(), 6);
+    s.heightPercent = qBound(50, cfg.value(QStringLiteral("cursor/heightPercent"), s.heightPercent).toInt(), 150);
     s.blinkIntervalMs = qBound(300, cfg.value(QStringLiteral("cursor/blinkIntervalMs"), s.blinkIntervalMs).toInt(), 2500);
     s.smoothGlide = cfg.value(QStringLiteral("cursor/smoothGlide"), s.smoothGlide).toBool();
     s.glowEnabled = cfg.value(QStringLiteral("cursor/glowEnabled"), s.glowEnabled).toBool();
@@ -126,6 +127,7 @@ void CursorSettings::save() const
     cfg.setValue(QStringLiteral("cursor/blinkStyle"), blinkStyleToId(blinkStyle));
     cfg.setValue(QStringLiteral("cursor/shape"), shapeToId(shape));
     cfg.setValue(QStringLiteral("cursor/widthPx"), qBound(1, widthPx, 6));
+    cfg.setValue(QStringLiteral("cursor/heightPercent"), qBound(50, heightPercent, 150));
     cfg.setValue(QStringLiteral("cursor/blinkIntervalMs"), qBound(300, blinkIntervalMs, 2500));
     cfg.setValue(QStringLiteral("cursor/smoothGlide"), smoothGlide);
     cfg.setValue(QStringLiteral("cursor/glowEnabled"), glowEnabled);
@@ -140,6 +142,7 @@ bool CursorSettings::operator==(const CursorSettings &other) const
         && blinkStyle == other.blinkStyle
         && shape == other.shape
         && widthPx == other.widthPx
+        && heightPercent == other.heightPercent
         && blinkIntervalMs == other.blinkIntervalMs
         && smoothGlide == other.smoothGlide
         && glowEnabled == other.glowEnabled

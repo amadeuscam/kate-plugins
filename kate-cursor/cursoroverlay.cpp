@@ -251,8 +251,11 @@ QRect CursorOverlay::caretBoundingRect(const QPointF &pos, int lineHeight, qreal
     const int x = qRound(pos.x());
     const int y = qRound(pos.y());
     const int w = std::max(m_settings.widthPx + 4, qCeil(charWidth) + 4);
+    const qreal heightFactor = static_cast<qreal>(qBound(50, m_settings.heightPercent, 150)) / 100.0;
+    const int effH = std::max(lineHeight, qCeil(static_cast<qreal>(lineHeight) * heightFactor));
+    const int extraY = (effH - lineHeight + 1) / 2;
     const int margin = m_settings.glowEnabled ? kGlowMargin : 4;
-    return QRect(x - margin, y - margin, w + margin * 2, lineHeight + margin * 2);
+    return QRect(x - margin, y - extraY - margin, w + margin * 2, effH + margin * 2);
 }
 
 QRect CursorOverlay::primaryCursorRect() const
@@ -262,10 +265,12 @@ QRect CursorOverlay::primaryCursorRect() const
         return {};
     }
     const int lh = estimatedLineHeight();
-    const QFontMetricsF fm(viewFont());
     const CaretTarget &t = carets.first();
     const QPointF pt = (m_settings.smoothGlide && m_hasGlidePos) ? m_glidePos : QPointF(t.pos);
-    return QRect(qRound(pt.x()), qRound(pt.y()), std::max(1, m_settings.widthPx), lh);
+    const qreal heightFactor = static_cast<qreal>(qBound(50, m_settings.heightPercent, 150)) / 100.0;
+    const int h = std::max(2, qRound(static_cast<qreal>(lh) * heightFactor));
+    const int top = qRound(pt.y()) + (lh - h) / 2;
+    return QRect(qRound(pt.x()), top, std::max(1, m_settings.widthPx), h);
 }
 
 bool CursorOverlay::eventFilter(QObject *watched, QEvent *event)
@@ -480,13 +485,14 @@ void CursorOverlay::paintEvent(QPaintEvent *event)
         const qreal charW = charWidthAt(t.cursor, fm);
 
         QColor baseColor = m_settings.color.isValid() ? m_settings.color : QColor(QStringLiteral("#f0b429"));
+        const qreal heightFactor = static_cast<qreal>(qBound(50, m_settings.heightPercent, 150)) / 100.0;
         QRectF caretRect;
         qreal radius = 0.0;
 
         switch (effectiveShape) {
         case CursorShape::Line: {
             const qreal w = static_cast<qreal>(qBound(1, m_settings.widthPx, 6));
-            const qreal h = std::max<qreal>(2.0, static_cast<qreal>(lineHeight) * frame.heightScale);
+            const qreal h = std::max<qreal>(2.0, static_cast<qreal>(lineHeight) * heightFactor * frame.heightScale);
             const qreal top = drawPos.y() + (static_cast<qreal>(lineHeight) - h) * 0.5;
             // Align directly over Kate's native caret center (drawPos.x() + 1.5..2.0)
             const qreal left = (w <= 2.0)
@@ -500,13 +506,13 @@ void CursorOverlay::paintEvent(QPaintEvent *event)
             const qreal h = static_cast<qreal>(qBound(1, m_settings.widthPx, 6));
             const qreal w = std::max<qreal>(4.0, charW * frame.heightScale);
             const qreal left = drawPos.x() + (charW - w) * 0.5;
-            const qreal top = drawPos.y() + static_cast<qreal>(lineHeight) - h;
+            const qreal top = drawPos.y() + (static_cast<qreal>(lineHeight) * (1.0 + heightFactor)) * 0.5 - h;
             caretRect = QRectF(left, top, w, h);
             radius = (m_settings.roundedCaps && h >= 2.0) ? std::min<qreal>(h * 0.45, 1.5) : 0.0;
             break;
         }
         case CursorShape::Block: {
-            const qreal h = std::max<qreal>(2.0, static_cast<qreal>(lineHeight) * frame.heightScale);
+            const qreal h = std::max<qreal>(2.0, static_cast<qreal>(lineHeight) * heightFactor * frame.heightScale);
             const qreal top = drawPos.y() + (static_cast<qreal>(lineHeight) - h) * 0.5;
             caretRect = QRectF(drawPos.x(), top, charW, h);
             radius = m_settings.roundedCaps ? 2.0 : 0.0;

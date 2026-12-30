@@ -12,7 +12,7 @@ Native **VS Code-style customizable text cursor (caret)** plugin for KDE Kate 6 
   - **Expand** — vertical center pulse (`editor.cursorBlinking: "expand"`)
   - **Solid** — always visible, no blinking
 - **Configurable blink cycle speed** (`300–2200 ms`) with an automatic typing-hold grace period so the cursor stays solid while actively typing or navigating.
-- **Cursor shapes & thickness**: **Line** (vertical bar `1–6 px`), **Block** (translucent filled box with crisp border, also used automatically in Overwrite mode), and **Underline**.
+- **Cursor shapes, thickness & height**: **Line** (vertical bar `1–6 px`), **Block** (translucent filled box with crisp border, also used automatically in Overwrite mode), and **Underline**, plus configurable **Height** (`50%–150%` of line height).
 - **Optional visual polish**: **Smooth caret animation** (exponential glide between positions), **Soft glow halo**, and **Rounded cursor ends**.
 - **Full multi-cursor support** and automatic line-height detection (respects Kate's *Line Height Multiplier*).
 - **Live animated preview** directly inside *Settings → Configure Kate → Custom Cursor*.
