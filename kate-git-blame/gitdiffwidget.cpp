@@ -1,80 +1,836 @@
 #include "gitdiffwidget.h"
 
+#include <KSyntaxHighlighting/AbstractHighlighter>
+#include <KSyntaxHighlighting/Definition>
+#include <KSyntaxHighlighting/Format>
+#include <KSyntaxHighlighting/Repository>
+#include <KSyntaxHighlighting/State>
+#include <KTextEditor/Editor>
+
 #include <QApplication>
 #include <QClipboard>
+#include <QFileInfo>
 #include <QFontDatabase>
+#include <QFontMetricsF>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QLabel>
-#include <QPlainTextEdit>
-#include <QSyntaxHighlighter>
-#include <QTextBlock>
+#include <QMenu>
+#include <QMimeDatabase>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <algorithm>
+#include <cmath>
 
 namespace {
 
-class DiffSyntaxHighlighter : public QSyntaxHighlighter {
+KSyntaxHighlighting::Repository &sharedSyntaxRepo()
+{
+    static KSyntaxHighlighting::Repository repo;
+    return repo;
+}
+
+struct SyntaxSpan {
+    int start = 0;
+    int length = 0;
+    QColor fg;
+    bool bold = false;
+    bool italic = false;
+};
+
+class LineSyntaxCollector : public KSyntaxHighlighting::AbstractHighlighter {
 public:
-    explicit DiffSyntaxHighlighter(QTextDocument *doc)
-        : QSyntaxHighlighter(doc)
+    LineSyntaxCollector(const KSyntaxHighlighting::Definition &def, const KSyntaxHighlighting::Theme &theme)
     {
+        setTheme(theme);
+        setDefinition(def);
     }
 
-    void setDarkMode(bool dark)
+    QList<SyntaxSpan> highlight(const QString &line, KSyntaxHighlighting::State &state)
     {
-        m_dark = dark;
-        rehighlight();
+        m_spans.clear();
+        state = highlightLine(line, state);
+        return m_spans;
     }
 
 protected:
-    void highlightBlock(const QString &text) override
+    void applyFormat(int offset, int length, const KSyntaxHighlighting::Format &format) override
     {
-        if (text.isEmpty()) {
+        if (length <= 0) {
             return;
         }
-        QTextCharFormat fmt;
-        if (text.startsWith(QLatin1String("diff --git ")) || text.startsWith(QLatin1String("index "))
-            || text.startsWith(QLatin1String("--- ")) || text.startsWith(QLatin1String("+++ "))
-            || text.startsWith(QLatin1String("new file")) || text.startsWith(QLatin1String("deleted file"))) {
-            fmt.setForeground(m_dark ? QColor(QStringLiteral("#93c5fd")) : QColor(QStringLiteral("#1d4ed8")));
-            fmt.setFontWeight(QFont::DemiBold);
-            setFormat(0, text.size(), fmt);
-        } else if (text.startsWith(QLatin1String("@@"))) {
-            fmt.setForeground(m_dark ? QColor(QStringLiteral("#38bdf8")) : QColor(QStringLiteral("#0369a1")));
-            fmt.setFontWeight(QFont::DemiBold);
-            setFormat(0, text.size(), fmt);
-        } else if (text.startsWith(QLatin1Char('+'))) {
-            fmt.setForeground(m_dark ? QColor(QStringLiteral("#86efac")) : QColor(QStringLiteral("#166534")));
-            setFormat(0, text.size(), fmt);
-        } else if (text.startsWith(QLatin1Char('-'))) {
-            fmt.setForeground(m_dark ? QColor(QStringLiteral("#fca5a5")) : QColor(QStringLiteral("#991b1b")));
-            setFormat(0, text.size(), fmt);
+        SyntaxSpan sp;
+        sp.start = offset;
+        sp.length = length;
+        if (format.hasTextColor(theme())) {
+            sp.fg = format.textColor(theme());
+        }
+        sp.bold = format.isBold(theme());
+        sp.italic = format.isItalic(theme());
+        m_spans.append(sp);
+    }
+
+private:
+    QList<SyntaxSpan> m_spans;
+};
+
+// 5 GitHub-style green/red stat squares widget
+class DiffStatBlocksWidget : public QWidget {
+public:
+    explicit DiffStatBlocksWidget(QWidget *parent = nullptr)
+        : QWidget(parent)
+    {
+        setFixedSize(46, 12);
+    }
+
+    void setStats(int ins, int del)
+    {
+        m_ins = ins;
+        m_del = del;
+        setVisible(ins + del > 0);
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        const int total = m_ins + m_del;
+        if (total <= 0) {
+            return;
+        }
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        int greenBlocks = qRound(5.0 * static_cast<double>(m_ins) / static_cast<double>(total));
+        int redBlocks = 5 - greenBlocks;
+        if (m_ins > 0 && greenBlocks == 0) {
+            greenBlocks = 1;
+            redBlocks = 4;
+        }
+        if (m_del > 0 && redBlocks == 0) {
+            redBlocks = 1;
+            greenBlocks = 4;
+        }
+        for (int i = 0; i < 5; ++i) {
+            const QColor col = (i < greenBlocks) ? QColor(QStringLiteral("#22c55e")) : QColor(QStringLiteral("#ef4444"));
+            p.setPen(Qt::NoPen);
+            p.setBrush(col);
+            p.drawRoundedRect(QRectF(i * 9 + 1, 2, 7, 8), 1.5, 1.5);
         }
     }
 
 private:
-    bool m_dark = true;
+    int m_ins = 0;
+    int m_del = 0;
 };
 
+QString expandTabs(const QString &s, QList<DiffHighlightSpan> *wordSpans = nullptr, QList<SyntaxSpan> *synSpans = nullptr)
+{
+    if (!s.contains(QLatin1Char('\t'))) {
+        return s;
+    }
+    QString out;
+    out.reserve(s.size() + 16);
+    QList<int> colMap;
+    colMap.resize(s.size() + 1);
+    int col = 0;
+    for (int i = 0; i < s.size(); ++i) {
+        colMap[i] = out.size();
+        if (s.at(i) == QLatin1Char('\t')) {
+            const int spaces = 4 - (col % 4);
+            out.append(QString(spaces, QLatin1Char(' ')));
+            col += spaces;
+        } else {
+            out.append(s.at(i));
+            ++col;
+        }
+    }
+    colMap[s.size()] = out.size();
+
+    auto remap = [&](int start, int length, int &outStart, int &outLen) {
+        const int a = qBound(0, start, s.size());
+        const int b = qBound(a, start + length, s.size());
+        outStart = colMap[a];
+        outLen = colMap[b] - colMap[a];
+    };
+
+    if (wordSpans) {
+        for (DiffHighlightSpan &sp : *wordSpans) {
+            remap(sp.start, sp.length, sp.start, sp.length);
+        }
+    }
+    if (synSpans) {
+        for (SyntaxSpan &sp : *synSpans) {
+            remap(sp.start, sp.length, sp.start, sp.length);
+        }
+    }
+    return out;
+}
+
+QIcon iconForDiffPath(const QString &path)
+{
+    static QMimeDatabase db;
+    const QString lower = path.toLower();
+    if (lower.endsWith(QLatin1String(".py"))) {
+        const QIcon ic = QIcon::fromTheme(QStringLiteral("text-x-python"));
+        if (!ic.isNull()) {
+            return ic;
+        }
+    }
+    const QMimeType mt = db.mimeTypeForFile(QFileInfo(path).fileName(), QMimeDatabase::MatchExtension);
+    if (mt.isValid()) {
+        const QIcon ic = QIcon::fromTheme(mt.iconName());
+        if (!ic.isNull()) {
+            return ic;
+        }
+    }
+    return QIcon::fromTheme(QStringLiteral("text-plain"));
+}
+
 } // namespace
+
+// ── Virtualized High-DPI Syntax-Highlighted Diff Canvas ──────────────────────
+
+class DiffCanvasWidget : public QWidget {
+public:
+    enum class RowType {
+        FileBanner,
+        HunkHeader,
+        UnifiedLine,
+        SplitLine,
+        MessageRow,
+    };
+
+    struct VisualRow {
+        RowType type = RowType::UnifiedLine;
+        int y = 0;
+        int height = 20;
+
+        // FileBanner
+        QString filePath;
+        int fileIns = 0;
+        int fileDel = 0;
+        bool isNewFile = false;
+        bool isDeletedFile = false;
+
+        // HunkHeader / MessageRow
+        QString label;
+        QString hunkRange;
+
+        // UnifiedLine or SplitLine left/right
+        bool hasLeft = false;
+        bool hasRight = false;
+        DiffLine left;
+        DiffLine right;
+        QList<SyntaxSpan> leftSyntax;
+        QList<SyntaxSpan> rightSyntax;
+    };
+
+    explicit DiffCanvasWidget(GitDiffWidget *owner)
+        : QWidget(owner)
+        , m_owner(owner)
+    {
+        setFocusPolicy(Qt::StrongFocus);
+        setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(this, &QWidget::customContextMenuRequested, this, [this](const QPoint &pt) {
+            QMenu menu(this);
+            if (m_selStartRow >= 0 && m_selEndRow >= 0) {
+                menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copy Selected Lines"), this, [this]() {
+                    copySelectedLines();
+                });
+            }
+            menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copy Raw Patch"), this, [this]() {
+                QApplication::clipboard()->setText(m_owner->diffText());
+            });
+            menu.addSeparator();
+            menu.addAction(m_owner->isSplitMode() ? QStringLiteral("Switch to Unified View") : QStringLiteral("Switch to Side-by-Side Split View"),
+                           this,
+                           [this]() { m_owner->setSplitMode(!m_owner->isSplitMode()); });
+            menu.exec(mapToGlobal(pt));
+        });
+    }
+
+    void setRows(QList<VisualRow> rows, int totalHeight, int maxLineWidthPx)
+    {
+        m_rows = std::move(rows);
+        m_totalHeight = totalHeight;
+        m_maxContentWidth = maxLineWidthPx;
+        m_selStartRow = -1;
+        m_selEndRow = -1;
+        updateGeometryForViewport();
+        update();
+    }
+
+    void updateGeometryForViewport()
+    {
+        const int vpW = m_owner->m_scrollArea ? m_owner->m_scrollArea->viewport()->width() : 640;
+        const int vpH = m_owner->m_scrollArea ? m_owner->m_scrollArea->viewport()->height() : 320;
+        const int targetW = m_owner->isSplitMode() ? std::max(vpW, 680) : std::max(vpW, m_maxContentWidth);
+        const int targetH = std::max(vpH, m_totalHeight + 24);
+        resize(targetW, targetH);
+        setMinimumSize(targetW, targetH);
+    }
+
+    void copySelectedLines() const
+    {
+        if (m_selStartRow < 0 || m_selEndRow < 0 || m_rows.isEmpty()) {
+            return;
+        }
+        const int lo = qBound(0, std::min(m_selStartRow, m_selEndRow), m_rows.size() - 1);
+        const int hi = qBound(0, std::max(m_selStartRow, m_selEndRow), m_rows.size() - 1);
+        QStringList lines;
+        for (int i = lo; i <= hi; ++i) {
+            const VisualRow &r = m_rows.at(i);
+            if (r.type == RowType::UnifiedLine) {
+                lines.append(r.left.text);
+            } else if (r.type == RowType::SplitLine) {
+                if (r.hasRight) {
+                    lines.append(r.right.text);
+                } else if (r.hasLeft) {
+                    lines.append(r.left.text);
+                }
+            }
+        }
+        if (!lines.isEmpty()) {
+            QApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
+        }
+    }
+
+    bool hasRowSelection() const { return m_selStartRow >= 0 && m_selEndRow >= 0; }
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton) {
+            const int row = rowAtY(static_cast<int>(event->position().y()));
+            m_dragging = (row >= 0);
+            m_selStartRow = row;
+            m_selEndRow = row;
+            update();
+        }
+        QWidget::mousePressEvent(event);
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (m_dragging) {
+            const int row = rowAtY(static_cast<int>(event->position().y()));
+            if (row >= 0 && row != m_selEndRow) {
+                m_selEndRow = row;
+                update();
+            }
+        }
+        QWidget::mouseMoveEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton) {
+            m_dragging = false;
+        }
+        QWidget::mouseReleaseEvent(event);
+    }
+
+    void paintEvent(QPaintEvent *event) override
+    {
+        QPainter p(this);
+        p.fillRect(event->rect(), m_owner->m_bgCol);
+
+        if (m_rows.isEmpty()) {
+            return;
+        }
+
+        const int visTop = event->rect().top();
+        const int visBot = event->rect().bottom();
+
+        // Binary search first visible row
+        auto it = std::lower_bound(m_rows.cbegin(), m_rows.cend(), visTop, [](const VisualRow &r, int y) {
+            return r.y + r.height < y;
+        });
+
+        const QFont codeFont = m_owner->m_codeFont;
+        const QFontMetricsF fm(codeFont);
+        const qreal baselineOffset = (std::max(18.0, fm.height() + 4.0) + fm.ascent() - fm.descent()) * 0.5;
+        const int selLo = (m_selStartRow >= 0 && m_selEndRow >= 0) ? std::min(m_selStartRow, m_selEndRow) : -1;
+        const int selHi = (m_selStartRow >= 0 && m_selEndRow >= 0) ? std::max(m_selStartRow, m_selEndRow) : -1;
+
+        for (; it != m_rows.cend() && it->y <= visBot; ++it) {
+            const int idx = static_cast<int>(std::distance(m_rows.cbegin(), it));
+            const VisualRow &row = *it;
+            const bool isSelected = (idx >= selLo && idx <= selHi);
+
+            switch (row.type) {
+            case RowType::MessageRow:
+                paintMessageRow(p, row);
+                break;
+            case RowType::FileBanner:
+                paintFileBanner(p, row);
+                break;
+            case RowType::HunkHeader:
+                paintHunkHeader(p, row);
+                break;
+            case RowType::UnifiedLine:
+                paintUnifiedLine(p, row, codeFont, fm, baselineOffset, isSelected);
+                break;
+            case RowType::SplitLine:
+                paintSplitLine(p, row, codeFont, fm, baselineOffset, isSelected);
+                break;
+            }
+        }
+    }
+
+private:
+    int rowAtY(int y) const
+    {
+        auto it = std::lower_bound(m_rows.cbegin(), m_rows.cend(), y, [](const VisualRow &r, int py) {
+            return r.y + r.height <= py;
+        });
+        if (it != m_rows.cend() && y >= it->y && y < it->y + it->height) {
+            return static_cast<int>(std::distance(m_rows.cbegin(), it));
+        }
+        return -1;
+    }
+
+    void paintMessageRow(QPainter &p, const VisualRow &row) const
+    {
+        QColor fg = m_owner->m_fgCol;
+        fg.setAlpha(170);
+        p.setPen(fg);
+        p.drawText(QRect(16, row.y, width() - 32, row.height), Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap, row.label);
+    }
+
+    void paintFileBanner(QPainter &p, const VisualRow &row) const
+    {
+        const QRect r(0, row.y, width(), row.height);
+        p.fillRect(r, m_owner->m_panelCol);
+        p.fillRect(QRect(0, r.top(), width(), 1), m_owner->m_borderCol);
+        p.fillRect(QRect(0, r.bottom(), width(), 1), m_owner->m_borderCol);
+
+        const int iconSize = 16;
+        iconForDiffPath(row.filePath).paint(&p, QRect(12, r.top() + (r.height() - iconSize) / 2, iconSize, iconSize));
+
+        const QFileInfo fi(row.filePath);
+        const QString name = fi.fileName();
+        const QString dir = (fi.path() == QLatin1String(".")) ? QString() : fi.path();
+
+        QFont bf = font();
+        bf.setBold(true);
+        const QFontMetrics bfm(bf);
+        p.setFont(bf);
+        p.setPen(m_owner->m_fgCol);
+        const int nameX = 34;
+        const int nameW = bfm.horizontalAdvance(name);
+        p.drawText(QRect(nameX, r.top(), nameW + 4, r.height()), Qt::AlignLeft | Qt::AlignVCenter, name);
+
+        if (!dir.isEmpty()) {
+            QFont df = font();
+            QColor muted = m_owner->m_fgCol;
+            muted.setAlpha(130);
+            p.setFont(df);
+            p.setPen(muted);
+            p.drawText(QRect(nameX + nameW + 8, r.top(), width() - nameX - nameW - 140, r.height()),
+                       Qt::AlignLeft | Qt::AlignVCenter,
+                       dir);
+        }
+
+        // Right-side +ins / -del pills
+        QFont sf = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        sf.setBold(true);
+        p.setFont(sf);
+        const QFontMetrics sfm(sf);
+        int rx = width() - 12;
+        if (row.fileDel > 0) {
+            const QString dt = QStringLiteral("−%1").arg(row.fileDel);
+            const int dw = sfm.horizontalAdvance(dt) + 8;
+            p.setPen(QColor(QStringLiteral("#f87171")));
+            p.drawText(QRect(rx - dw, r.top(), dw, r.height()), Qt::AlignRight | Qt::AlignVCenter, dt);
+            rx -= dw + 6;
+        }
+        if (row.fileIns > 0) {
+            const QString it = QStringLiteral("+%1").arg(row.fileIns);
+            const int iw = sfm.horizontalAdvance(it) + 8;
+            p.setPen(QColor(QStringLiteral("#4ade80")));
+            p.drawText(QRect(rx - iw, r.top(), iw, r.height()), Qt::AlignRight | Qt::AlignVCenter, it);
+        }
+    }
+
+    void paintHunkHeader(QPainter &p, const VisualRow &row) const
+    {
+        const QRect r(0, row.y, width(), row.height);
+        const QColor bg = m_owner->m_isDark ? QColor(30, 58, 95, 76) : QColor(219, 234, 254, 180);
+        p.fillRect(r, bg);
+        QColor border = m_owner->m_accentCol;
+        border.setAlpha(65);
+        p.fillRect(QRect(0, r.top(), width(), 1), border);
+        p.fillRect(QRect(0, r.bottom(), width(), 1), border);
+
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        QFont pillFont = m_owner->m_codeFont;
+        if (pillFont.pointSizeF() > 2.0) {
+            pillFont.setPointSizeF(std::max(8.0, pillFont.pointSizeF() - 1.0));
+        }
+        pillFont.setBold(true);
+        const QFontMetrics pfm(pillFont);
+        const int pw = pfm.horizontalAdvance(row.hunkRange) + 14;
+        const int ph = std::min(r.height() - 6, pfm.height() + 4);
+        const QRectF pill(10, r.top() + (r.height() - ph) * 0.5, pw, ph);
+
+        QColor pillBg = m_owner->m_accentCol;
+        pillBg.setAlpha(m_owner->m_isDark ? 45 : 35);
+        p.setBrush(pillBg);
+        p.setPen(QPen(m_owner->m_accentCol, 1.0));
+        p.drawRoundedRect(pill, 4.0, 4.0);
+        p.setFont(pillFont);
+        p.setPen(m_owner->m_isDark ? m_owner->m_accentCol.lighter(130) : m_owner->m_accentCol.darker(140));
+        p.drawText(pill, Qt::AlignCenter, row.hunkRange);
+
+        if (!row.label.isEmpty()) {
+            QFont cf = m_owner->m_codeFont;
+            if (cf.pointSizeF() > 2.0) {
+                cf.setPointSizeF(std::max(8.0, cf.pointSizeF() - 0.5));
+            }
+            p.setFont(cf);
+            QColor ctxCol = m_owner->m_fgCol;
+            ctxCol.setAlpha(185);
+            p.setPen(ctxCol);
+            p.drawText(QRect(static_cast<int>(pill.right()) + 10, r.top(), width() - static_cast<int>(pill.right()) - 20, r.height()),
+                       Qt::AlignLeft | Qt::AlignVCenter,
+                       row.label);
+        }
+        p.restore();
+    }
+
+    void paintCodeRuns(QPainter &p,
+                       const QString &text,
+                       const QList<SyntaxSpan> &synSpans,
+                       const QList<DiffHighlightSpan> &wordSpans,
+                       DiffLineKind kind,
+                       const QFont &codeFont,
+                       const QFontMetricsF &fm,
+                       int xStart,
+                       int yTop,
+                       int rowHeight,
+                       qreal baselineOffset,
+                       int clipRight) const
+    {
+        p.save();
+        p.setClipRect(QRect(xStart, yTop, std::max(0, clipRight - xStart), rowHeight));
+
+        // 1. Word-level (intra-line) diff highlights underneath the text
+        if (!wordSpans.isEmpty()) {
+            const QColor wordBg = (kind == DiffLineKind::Added)
+                ? (m_owner->m_isDark ? QColor(34, 197, 94, 96) : QColor(34, 197, 94, 88))
+                : (m_owner->m_isDark ? QColor(248, 81, 73, 108) : QColor(239, 68, 68, 84));
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setPen(Qt::NoPen);
+            p.setBrush(wordBg);
+            for (const DiffHighlightSpan &sp : wordSpans) {
+                if (sp.start < 0 || sp.length <= 0 || sp.start >= text.size()) {
+                    continue;
+                }
+                const int len = std::min<int>(sp.length, static_cast<int>(text.size()) - sp.start);
+                const qreal sx = xStart + fm.horizontalAdvance(text.left(sp.start));
+                const qreal sw = std::max<qreal>(3.0, fm.horizontalAdvance(text.mid(sp.start, len)));
+                p.drawRoundedRect(QRectF(sx - 0.5, yTop + 1.5, sw + 1.0, rowHeight - 3.0), 2.5, 2.5);
+            }
+        }
+
+        // 2. Syntax-highlighted text runs using Kate's KSyntaxHighlighting spans
+        const qreal baseY = yTop + baselineOffset;
+        if (synSpans.isEmpty()) {
+            p.setFont(codeFont);
+            p.setPen(m_owner->m_fgCol);
+            p.drawText(QPointF(xStart, baseY), text);
+        } else {
+            int pos = 0;
+            qreal curX = xStart;
+            auto drawChunk = [&](int start, int len, const QColor &col, bool bold, bool italic) {
+                if (len <= 0 || start >= text.size()) {
+                    return;
+                }
+                const QString chunk = text.mid(start, std::min<int>(len, static_cast<int>(text.size()) - start));
+                QFont f = codeFont;
+                if (bold) {
+                    f.setBold(true);
+                }
+                if (italic) {
+                    f.setItalic(true);
+                }
+                p.setFont(f);
+                p.setPen(col.isValid() ? col : m_owner->m_fgCol);
+                p.drawText(QPointF(curX, baseY), chunk);
+                curX += QFontMetricsF(f).horizontalAdvance(chunk);
+            };
+
+            for (const SyntaxSpan &sp : synSpans) {
+                if (sp.start > pos) {
+                    drawChunk(pos, sp.start - pos, m_owner->m_fgCol, false, false);
+                }
+                const int s = std::max(pos, sp.start);
+                const int e = std::min<int>(static_cast<int>(text.size()), sp.start + sp.length);
+                if (e > s) {
+                    drawChunk(s, e - s, sp.fg, sp.bold, sp.italic);
+                    pos = e;
+                }
+            }
+            if (pos < text.size()) {
+                drawChunk(pos, text.size() - pos, m_owner->m_fgCol, false, false);
+            }
+        }
+        p.restore();
+    }
+
+    QColor lineBgColor(DiffLineKind kind) const
+    {
+        if (kind == DiffLineKind::Added) {
+            return m_owner->m_isDark ? QColor(22, 163, 74, 42) : QColor(34, 197, 94, 38);
+        }
+        if (kind == DiffLineKind::Removed) {
+            return m_owner->m_isDark ? QColor(220, 38, 38, 46) : QColor(239, 68, 68, 36);
+        }
+        return {};
+    }
+
+    QColor gutterTintColor(DiffLineKind kind) const
+    {
+        if (kind == DiffLineKind::Added) {
+            return m_owner->m_isDark ? QColor(22, 163, 74, 62) : QColor(34, 197, 94, 58);
+        }
+        if (kind == DiffLineKind::Removed) {
+            return m_owner->m_isDark ? QColor(220, 38, 38, 66) : QColor(239, 68, 68, 54);
+        }
+        return {};
+    }
+
+    void paintUnifiedLine(QPainter &p,
+                          const VisualRow &row,
+                          const QFont &codeFont,
+                          const QFontMetricsF &fm,
+                          qreal baselineOffset,
+                          bool selected) const
+    {
+        const int numW = 44;
+        const int signW = 20;
+        const int gutterW = numW * 2 + 6;
+        const int codeX = gutterW + signW + 4;
+
+        // Gutter background
+        p.fillRect(QRect(0, row.y, gutterW, row.height), m_owner->m_gutterCol);
+        const QColor gTint = gutterTintColor(row.left.kind);
+        if (gTint.isValid()) {
+            p.fillRect(QRect(0, row.y, gutterW, row.height), gTint);
+        }
+
+        // Code line background
+        const QColor bg = lineBgColor(row.left.kind);
+        if (bg.isValid()) {
+            p.fillRect(QRect(gutterW, row.y, width() - gutterW, row.height), bg);
+        }
+        if (selected) {
+            QColor sel = m_owner->m_accentCol;
+            sel.setAlpha(44);
+            p.fillRect(QRect(gutterW, row.y, width() - gutterW, row.height), sel);
+        }
+
+        // Gutter right divider + 3px accent bar for +/-
+        p.fillRect(QRect(gutterW - 1, row.y, 1, row.height), m_owner->m_borderCol);
+        if (row.left.kind == DiffLineKind::Added) {
+            p.fillRect(QRect(gutterW, row.y, 3, row.height), QColor(QStringLiteral("#22c55e")));
+        } else if (row.left.kind == DiffLineKind::Removed) {
+            p.fillRect(QRect(gutterW, row.y, 3, row.height), QColor(QStringLiteral("#ef4444")));
+        }
+
+        // Dual line numbers
+        QFont numFont = codeFont;
+        if (numFont.pointSizeF() > 2.0) {
+            numFont.setPointSizeF(std::max(8.0, numFont.pointSizeF() - 1.0));
+        }
+        p.setFont(numFont);
+        QColor numCol = m_owner->m_fgCol;
+        numCol.setAlpha(115);
+        p.setPen(numCol);
+        if (row.left.oldLine > 0) {
+            p.drawText(QRect(2, row.y, numW - 4, row.height), Qt::AlignRight | Qt::AlignVCenter, QString::number(row.left.oldLine));
+        }
+        if (row.left.newLine > 0) {
+            p.drawText(QRect(numW + 2, row.y, numW - 4, row.height), Qt::AlignRight | Qt::AlignVCenter, QString::number(row.left.newLine));
+        }
+
+        // + / - sign
+        if (row.left.kind != DiffLineKind::Context) {
+            QFont sf = codeFont;
+            sf.setBold(true);
+            p.setFont(sf);
+            p.setPen(row.left.kind == DiffLineKind::Added ? QColor(QStringLiteral("#4ade80")) : QColor(QStringLiteral("#f87171")));
+            p.drawText(QRect(gutterW + 4, row.y, signW - 4, row.height),
+                       Qt::AlignCenter,
+                       row.left.kind == DiffLineKind::Added ? QStringLiteral("+") : QStringLiteral("−"));
+        }
+
+        paintCodeRuns(p,
+                      row.left.text,
+                      row.leftSyntax,
+                      row.left.wordHighlights,
+                      row.left.kind,
+                      codeFont,
+                      fm,
+                      codeX,
+                      row.y,
+                      row.height,
+                      baselineOffset,
+                      width() - 4);
+    }
+
+    void paintSplitHalf(QPainter &p,
+                        bool hasLine,
+                        const DiffLine &dl,
+                        const QList<SyntaxSpan> &syn,
+                        int halfX,
+                        int halfW,
+                        int rowY,
+                        int rowH,
+                        bool isRightSide,
+                        const QFont &codeFont,
+                        const QFontMetricsF &fm,
+                        qreal baselineOffset,
+                        bool selected) const
+    {
+        const int numW = 42;
+        const int signW = 16;
+        const int codeX = halfX + numW + signW + 4;
+
+        if (!hasLine) {
+            // Clean subtle diagonal-hatched alignment filler (VS Code Split Diff style)
+            QColor fillerBg = m_owner->m_isDark ? QColor(255, 255, 255, 7) : QColor(0, 0, 0, 7);
+            p.fillRect(QRect(halfX, rowY, halfW, rowH), fillerBg);
+            p.save();
+            p.setClipRect(QRect(halfX, rowY, halfW, rowH));
+            QBrush hatch(m_owner->m_isDark ? QColor(255, 255, 255, 13) : QColor(0, 0, 0, 14), Qt::BDiagPattern);
+            p.fillRect(QRect(halfX, rowY, halfW, rowH), hatch);
+            p.restore();
+            return;
+        }
+
+        // Gutter
+        p.fillRect(QRect(halfX, rowY, numW, rowH), m_owner->m_gutterCol);
+        const QColor gTint = gutterTintColor(dl.kind);
+        if (gTint.isValid()) {
+            p.fillRect(QRect(halfX, rowY, numW, rowH), gTint);
+        }
+
+        // Code area background
+        const QColor bg = lineBgColor(dl.kind);
+        if (bg.isValid()) {
+            p.fillRect(QRect(halfX + numW, rowY, halfW - numW, rowH), bg);
+        }
+        if (selected) {
+            QColor sel = m_owner->m_accentCol;
+            sel.setAlpha(44);
+            p.fillRect(QRect(halfX + numW, rowY, halfW - numW, rowH), sel);
+        }
+
+        p.fillRect(QRect(halfX + numW - 1, rowY, 1, rowH), m_owner->m_borderCol);
+        if (dl.kind == DiffLineKind::Added) {
+            p.fillRect(QRect(halfX + numW, rowY, 3, rowH), QColor(QStringLiteral("#22c55e")));
+        } else if (dl.kind == DiffLineKind::Removed) {
+            p.fillRect(QRect(halfX + numW, rowY, 3, rowH), QColor(QStringLiteral("#ef4444")));
+        }
+
+        // Line number
+        QFont numFont = codeFont;
+        if (numFont.pointSizeF() > 2.0) {
+            numFont.setPointSizeF(std::max(8.0, numFont.pointSizeF() - 1.0));
+        }
+        p.setFont(numFont);
+        QColor numCol = m_owner->m_fgCol;
+        numCol.setAlpha(115);
+        p.setPen(numCol);
+        const int ln = isRightSide ? dl.newLine : dl.oldLine;
+        if (ln > 0) {
+            p.drawText(QRect(halfX + 2, rowY, numW - 6, rowH), Qt::AlignRight | Qt::AlignVCenter, QString::number(ln));
+        }
+
+        // +/- indicator
+        if (dl.kind != DiffLineKind::Context) {
+            QFont sf = codeFont;
+            sf.setBold(true);
+            p.setFont(sf);
+            p.setPen(dl.kind == DiffLineKind::Added ? QColor(QStringLiteral("#4ade80")) : QColor(QStringLiteral("#f87171")));
+            p.drawText(QRect(halfX + numW + 3, rowY, signW - 2, rowH),
+                       Qt::AlignCenter,
+                       dl.kind == DiffLineKind::Added ? QStringLiteral("+") : QStringLiteral("−"));
+        }
+
+        paintCodeRuns(p,
+                      dl.text,
+                      syn,
+                      dl.wordHighlights,
+                      dl.kind,
+                      codeFont,
+                      fm,
+                      codeX,
+                      rowY,
+                      rowH,
+                      baselineOffset,
+                      halfX + halfW - 4);
+    }
+
+    void paintSplitLine(QPainter &p,
+                        const VisualRow &row,
+                        const QFont &codeFont,
+                        const QFontMetricsF &fm,
+                        qreal baselineOffset,
+                        bool selected) const
+    {
+        const int halfW = width() / 2;
+        paintSplitHalf(p, row.hasLeft, row.left, row.leftSyntax, 0, halfW, row.y, row.height, false, codeFont, fm, baselineOffset, selected);
+        paintSplitHalf(p, row.hasRight, row.right, row.rightSyntax, halfW + 1, width() - halfW - 1, row.y, row.height, true, codeFont, fm, baselineOffset, selected);
+        p.fillRect(QRect(halfW, row.y, 1, row.height), m_owner->m_borderCol);
+    }
+
+    GitDiffWidget *m_owner = nullptr;
+    QList<VisualRow> m_rows;
+    int m_totalHeight = 0;
+    int m_maxContentWidth = 640;
+    bool m_dragging = false;
+    int m_selStartRow = -1;
+    int m_selEndRow = -1;
+};
+
+// ── GitDiffWidget ────────────────────────────────────────────────────────────
 
 GitDiffWidget::GitDiffWidget(bool compactMode, QWidget *parent)
     : QWidget(parent)
     , m_compactMode(compactMode)
+    , m_splitMode(!compactMode) // Default to Split (side-by-side) in full editor tabs, Unified in sidebar
 {
     setWindowIcon(QIcon::fromTheme(QStringLiteral("vcs-diff")));
+    m_codeFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    if (auto *ed = KTextEditor::Editor::instance()) {
+        m_theme = ed->theme();
+        const QFont ef = ed->font();
+        if (!ef.family().isEmpty()) {
+            m_codeFont = ef;
+        }
+    }
 
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
+    // ── Header Bar ───────────────────────────────────────────────────────────
     m_header = new QWidget(this);
     m_header->setObjectName(QStringLiteral("GitDiffHeader"));
     auto *hb = new QHBoxLayout(m_header);
-    hb->setContentsMargins(8, 5, 8, 5);
-    hb->setSpacing(6);
+    hb->setContentsMargins(10, 6, 10, 6);
+    hb->setSpacing(8);
 
     auto *titleBox = new QVBoxLayout();
     titleBox->setContentsMargins(0, 0, 0, 0);
@@ -97,7 +853,71 @@ GitDiffWidget::GitDiffWidget(bool compactMode, QWidget *parent)
     titleBox->addWidget(m_subtitleLbl);
     hb->addLayout(titleBox, 1);
 
+    // Stat badges (+147 -34 ■■■□□)
+    m_statInsLbl = new QLabel(m_header);
+    m_statInsLbl->setObjectName(QStringLiteral("GitStatIns"));
+    m_statInsLbl->setVisible(false);
+    hb->addWidget(m_statInsLbl);
+
+    m_statDelLbl = new QLabel(m_header);
+    m_statDelLbl->setObjectName(QStringLiteral("GitStatDel"));
+    m_statDelLbl->setVisible(false);
+    hb->addWidget(m_statDelLbl);
+
+    auto *blocks = new DiffStatBlocksWidget(m_header);
+    blocks->setVisible(false);
+    m_statBlocks = blocks;
+    hb->addWidget(m_statBlocks);
+
+    // Unified / Split toggle buttons
+    m_unifiedBtn = new QToolButton(m_header);
+    m_unifiedBtn->setAutoRaise(true);
+    m_unifiedBtn->setCheckable(true);
+    m_unifiedBtn->setChecked(!m_splitMode);
+    m_unifiedBtn->setText(QStringLiteral("Unified"));
+    m_unifiedBtn->setToolTip(QStringLiteral("Unified inline diff"));
+    connect(m_unifiedBtn, &QToolButton::clicked, this, [this]() { setSplitMode(false); });
+    hb->addWidget(m_unifiedBtn);
+
+    m_splitBtn = new QToolButton(m_header);
+    m_splitBtn->setAutoRaise(true);
+    m_splitBtn->setCheckable(true);
+    m_splitBtn->setChecked(m_splitMode);
+    m_splitBtn->setText(QStringLiteral("Split"));
+    m_splitBtn->setToolTip(QStringLiteral("Side-by-side split diff"));
+    connect(m_splitBtn, &QToolButton::clicked, this, [this]() { setSplitMode(true); });
+    hb->addWidget(m_splitBtn);
+
+    // Hunk navigation (↑ 1/3 ↓)
+    m_prevHunkBtn = new QToolButton(m_header);
+    m_prevHunkBtn->setAutoRaise(true);
+    m_prevHunkBtn->setIcon(QIcon::fromTheme(QStringLiteral("go-up")));
+    m_prevHunkBtn->setToolTip(QStringLiteral("Previous change hunk (Alt+Up)"));
+    connect(m_prevHunkBtn, &QToolButton::clicked, this, [this]() {
+        if (!m_hunkRowY.isEmpty()) {
+            jumpToHunk((m_currentHunk <= 0) ? (m_hunkRowY.size() - 1) : (m_currentHunk - 1));
+        }
+    });
+    hb->addWidget(m_prevHunkBtn);
+
+    m_hunkCountLbl = new QLabel(m_header);
+    m_hunkCountLbl->setVisible(false);
+    hb->addWidget(m_hunkCountLbl);
+
+    m_nextHunkBtn = new QToolButton(m_header);
+    m_nextHunkBtn->setAutoRaise(true);
+    m_nextHunkBtn->setIcon(QIcon::fromTheme(QStringLiteral("go-down")));
+    m_nextHunkBtn->setToolTip(QStringLiteral("Next change hunk (Alt+Down)"));
+    connect(m_nextHunkBtn, &QToolButton::clicked, this, [this]() {
+        if (!m_hunkRowY.isEmpty()) {
+            jumpToHunk((m_currentHunk + 1) % m_hunkRowY.size());
+        }
+    });
+    hb->addWidget(m_nextHunkBtn);
+
+    // Copy SHA pill
     m_copyShaBtn = new QToolButton(m_header);
+    m_copyShaBtn->setObjectName(QStringLiteral("GitDiffShaBtn"));
     m_copyShaBtn->setAutoRaise(true);
     m_copyShaBtn->setIcon(QIcon::fromTheme(QStringLiteral("edit-copy")));
     m_copyShaBtn->setText(QStringLiteral("SHA"));
@@ -121,25 +941,30 @@ GitDiffWidget::GitDiffWidget(bool compactMode, QWidget *parent)
         m_openTabBtn = new QToolButton(m_header);
         m_openTabBtn->setAutoRaise(true);
         m_openTabBtn->setIcon(QIcon::fromTheme(QStringLiteral("window-new")));
-        m_openTabBtn->setToolTip(QStringLiteral("Open diff in full editor tab"));
+        m_openTabBtn->setToolTip(QStringLiteral("Open rich side-by-side diff in full editor tab"));
         connect(m_openTabBtn, &QToolButton::clicked, this, [this]() {
-            Q_EMIT openInFullTabRequested(m_title, m_subtitle, m_editor->toPlainText(), m_commitHash);
+            Q_EMIT openInFullTabRequested(m_title, m_subtitle, m_rawDiffText, m_commitHash);
         });
         hb->addWidget(m_openTabBtn);
     }
 
     root->addWidget(m_header);
 
-    m_editor = new QPlainTextEdit(this);
-    m_editor->setObjectName(QStringLiteral("GitDiffView"));
-    m_editor->setReadOnly(true);
-    m_editor->setLineWrapMode(QPlainTextEdit::NoWrap);
-    m_editor->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    m_editor->setFrameShape(QFrame::NoFrame);
-    new DiffSyntaxHighlighter(m_editor->document());
-    root->addWidget(m_editor, 1);
+    // ── Scrollable Diff Canvas ───────────────────────────────────────────────
+    m_scrollArea = new QScrollArea(this);
+    m_scrollArea->setFrameShape(QFrame::NoFrame);
+    m_scrollArea->setWidgetResizable(false);
+    m_scrollArea->viewport()->installEventFilter(this);
 
-    applyStylesheet();
+    m_canvas = new DiffCanvasWidget(this);
+    m_scrollArea->setWidget(m_canvas);
+    root->addWidget(m_scrollArea, 1);
+
+    if (m_theme.isValid()) {
+        applyTheme(m_theme);
+    } else {
+        applyStylesheet();
+    }
     clearDiff();
 }
 
@@ -151,6 +976,8 @@ void GitDiffWidget::setDiffContent(const QString &title,
     m_title = title;
     m_subtitle = subtitle;
     m_commitHash = commitHash;
+    m_rawDiffText = diffText;
+    m_placeholder.clear();
 
     setWindowTitle(title);
     m_titleLbl->setText(title);
@@ -165,8 +992,18 @@ void GitDiffWidget::setDiffContent(const QString &title,
         m_openTabBtn->setEnabled(!diffText.isEmpty());
     }
 
-    m_editor->setPlainText(diffText.isEmpty() ? QStringLiteral("(Empty diff)") : diffText);
-    applyLineHighlights();
+    m_files = GitDiffParser::parse(diffText);
+    m_totalIns = 0;
+    m_totalDel = 0;
+    for (const DiffFile &f : m_files) {
+        m_totalIns += f.insertions;
+        m_totalDel += f.deletions;
+    }
+
+    updateStatBadges();
+    rebuildVisualRows();
+    m_scrollArea->verticalScrollBar()->setValue(0);
+    m_scrollArea->horizontalScrollBar()->setValue(0);
 }
 
 void GitDiffWidget::setCommitDetails(const GitCommitDetails &details, const QString &focusedFile)
@@ -181,12 +1018,10 @@ void GitDiffWidget::setCommitDetails(const GitCommitDetails &details, const QStr
         ? QStringLiteral("%1 — %2").arg(details.commit.shortHash, details.commit.summary)
         : QStringLiteral("%1 @ %2").arg(focusedFile, details.commit.shortHash);
 
-    const QString subtitle = QStringLiteral("%1 · %2 · %3 files (+%4 −%5)")
-                                 .arg(details.commit.author,
-                                      details.commit.dateTime)
+    const QString subtitle = QStringLiteral("%1 · %2 · %3 %4")
+                                 .arg(details.commit.author, details.commit.dateTime)
                                  .arg(details.files.size())
-                                 .arg(details.totalInsertions)
-                                 .arg(details.totalDeletions);
+                                 .arg(details.files.size() == 1 ? QStringLiteral("file") : QStringLiteral("files"));
 
     setDiffContent(title, subtitle, details.diffText, details.commit.hash);
 }
@@ -196,6 +1031,14 @@ void GitDiffWidget::clearDiff(const QString &placeholder)
     m_title = QStringLiteral("Diff");
     m_subtitle.clear();
     m_commitHash.clear();
+    m_rawDiffText.clear();
+    m_placeholder = placeholder;
+    m_files.clear();
+    m_totalIns = 0;
+    m_totalDel = 0;
+    m_hunkRowY.clear();
+    m_currentHunk = -1;
+
     m_titleLbl->setText(QStringLiteral("Diff"));
     m_subtitleLbl->clear();
     m_subtitleLbl->setVisible(false);
@@ -203,48 +1046,207 @@ void GitDiffWidget::clearDiff(const QString &placeholder)
     if (m_openTabBtn) {
         m_openTabBtn->setEnabled(false);
     }
-    m_editor->setPlainText(placeholder);
-    m_editor->setExtraSelections({});
+    updateStatBadges();
+    rebuildVisualRows();
 }
 
-QString GitDiffWidget::diffText() const
+void GitDiffWidget::setSplitMode(bool split)
 {
-    return m_editor ? m_editor->toPlainText() : QString();
-}
-
-void GitDiffWidget::applyLineHighlights()
-{
-    QList<QTextEdit::ExtraSelection> selections;
-    const QColor addBg = m_isDark ? QColor(34, 197, 94, 42) : QColor(34, 197, 94, 44);
-    const QColor delBg = m_isDark ? QColor(248, 81, 73, 46) : QColor(239, 68, 68, 40);
-    const QColor hunkBg = m_isDark ? QColor(56, 189, 248, 34) : QColor(14, 165, 233, 28);
-    const QColor hdrBg = m_isDark ? QColor(148, 163, 184, 24) : QColor(100, 116, 139, 22);
-
-    QTextBlock block = m_editor->document()->begin();
-    int highlighted = 0;
-    while (block.isValid() && highlighted < 8000) {
-        const QString t = block.text();
-        QColor bg;
-        if (t.startsWith(QLatin1String("diff --git "))) {
-            bg = hdrBg;
-        } else if (t.startsWith(QLatin1String("@@"))) {
-            bg = hunkBg;
-        } else if (t.startsWith(QLatin1Char('+')) && !t.startsWith(QLatin1String("+++"))) {
-            bg = addBg;
-        } else if (t.startsWith(QLatin1Char('-')) && !t.startsWith(QLatin1String("---"))) {
-            bg = delBg;
-        }
-        if (bg.isValid()) {
-            QTextEdit::ExtraSelection sel;
-            sel.format.setBackground(bg);
-            sel.format.setProperty(QTextFormat::FullWidthSelection, true);
-            sel.cursor = QTextCursor(block);
-            selections.append(sel);
-            ++highlighted;
-        }
-        block = block.next();
+    if (m_splitMode == split) {
+        return;
     }
-    m_editor->setExtraSelections(selections);
+    m_splitMode = split;
+    if (m_unifiedBtn) {
+        m_unifiedBtn->setChecked(!split);
+    }
+    if (m_splitBtn) {
+        m_splitBtn->setChecked(split);
+    }
+    rebuildVisualRows();
+}
+
+void GitDiffWidget::updateStatBadges()
+{
+    m_statInsLbl->setVisible(m_totalIns > 0);
+    m_statInsLbl->setText(QStringLiteral("+%1").arg(m_totalIns));
+    m_statDelLbl->setVisible(m_totalDel > 0);
+    m_statDelLbl->setText(QStringLiteral("−%1").arg(m_totalDel));
+    if (auto *blocks = static_cast<DiffStatBlocksWidget *>(m_statBlocks)) {
+        blocks->setStats(m_totalIns, m_totalDel);
+    }
+}
+
+void GitDiffWidget::updateHunkCounter()
+{
+    const bool hasHunks = !m_hunkRowY.isEmpty();
+    m_prevHunkBtn->setEnabled(hasHunks);
+    m_nextHunkBtn->setEnabled(hasHunks);
+    m_hunkCountLbl->setVisible(hasHunks);
+    if (hasHunks) {
+        const int shown = (m_currentHunk >= 0) ? (m_currentHunk + 1) : 1;
+        m_hunkCountLbl->setText(QStringLiteral("%1/%2").arg(shown).arg(m_hunkRowY.size()));
+    }
+}
+
+void GitDiffWidget::jumpToHunk(int hunkIdx)
+{
+    if (hunkIdx < 0 || hunkIdx >= m_hunkRowY.size()) {
+        return;
+    }
+    m_currentHunk = hunkIdx;
+    updateHunkCounter();
+    m_scrollArea->verticalScrollBar()->setValue(std::max(0, m_hunkRowY.at(hunkIdx) - 12));
+}
+
+void GitDiffWidget::rebuildVisualRows()
+{
+    QList<DiffCanvasWidget::VisualRow> rows;
+    m_hunkRowY.clear();
+    m_currentHunk = -1;
+
+    const QFontMetricsF fm(m_codeFont);
+    const int codeRowH = std::max(19, qCeil(fm.height()) + 5);
+    const int hunkRowH = 26;
+    const int fileRowH = 34;
+
+    int y = 0;
+    int maxWidthPx = 640;
+
+    if (m_files.isEmpty()) {
+        DiffCanvasWidget::VisualRow msg;
+        msg.type = DiffCanvasWidget::RowType::MessageRow;
+        msg.y = 14;
+        msg.height = 80;
+        msg.label = !m_rawDiffText.isEmpty() ? m_rawDiffText : m_placeholder;
+        rows.append(msg);
+        m_canvas->setRows(std::move(rows), 120, maxWidthPx);
+        updateHunkCounter();
+        return;
+    }
+
+    auto &repo = sharedSyntaxRepo();
+    const bool showFileBanners = (m_files.size() > 1) || m_files.first().isBinary;
+
+    for (const DiffFile &file : m_files) {
+        if (showFileBanners) {
+            if (y > 0) {
+                y += 10;
+            }
+            DiffCanvasWidget::VisualRow fb;
+            fb.type = DiffCanvasWidget::RowType::FileBanner;
+            fb.y = y;
+            fb.height = fileRowH;
+            fb.filePath = file.displayPath;
+            fb.fileIns = file.insertions;
+            fb.fileDel = file.deletions;
+            fb.isNewFile = file.isNewFile;
+            fb.isDeletedFile = file.isDeletedFile;
+            rows.append(std::move(fb));
+            y += fileRowH;
+        }
+
+        if (file.isBinary) {
+            DiffCanvasWidget::VisualRow bm;
+            bm.type = DiffCanvasWidget::RowType::MessageRow;
+            bm.y = y;
+            bm.height = 30;
+            bm.label = QStringLiteral("Binary file changed (%1)").arg(file.displayPath);
+            rows.append(std::move(bm));
+            y += 30;
+            continue;
+        }
+
+        const KSyntaxHighlighting::Definition def = repo.definitionForFileName(file.displayPath);
+        const bool useSyntax = def.isValid() && m_theme.isValid();
+        std::unique_ptr<LineSyntaxCollector> oldHl;
+        std::unique_ptr<LineSyntaxCollector> newHl;
+        if (useSyntax) {
+            oldHl = std::make_unique<LineSyntaxCollector>(def, m_theme);
+            newHl = std::make_unique<LineSyntaxCollector>(def, m_theme);
+        }
+
+        for (const DiffHunk &hunk : file.hunks) {
+            if (y > 0) {
+                y += 6;
+            }
+            m_hunkRowY.append(y);
+
+            DiffCanvasWidget::VisualRow hr;
+            hr.type = DiffCanvasWidget::RowType::HunkHeader;
+            hr.y = y;
+            hr.height = hunkRowH;
+            hr.hunkRange = QStringLiteral("L%1 → L%2").arg(hunk.oldStart).arg(hunk.newStart);
+            hr.label = hunk.headerText;
+            rows.append(std::move(hr));
+            y += hunkRowH;
+
+            KSyntaxHighlighting::State oldState;
+            KSyntaxHighlighting::State newState;
+
+            if (!m_splitMode) {
+                for (const DiffLine &dl : hunk.lines) {
+                    DiffCanvasWidget::VisualRow vr;
+                    vr.type = DiffCanvasWidget::RowType::UnifiedLine;
+                    vr.y = y;
+                    vr.height = codeRowH;
+                    vr.hasLeft = true;
+                    vr.left = dl;
+
+                    if (useSyntax) {
+                        if (dl.kind == DiffLineKind::Removed) {
+                            vr.leftSyntax = oldHl->highlight(dl.text, oldState);
+                        } else if (dl.kind == DiffLineKind::Added) {
+                            vr.leftSyntax = newHl->highlight(dl.text, newState);
+                        } else {
+                            // Context line advances both states cleanly
+                            (void)oldHl->highlight(dl.text, oldState);
+                            vr.leftSyntax = newHl->highlight(dl.text, newState);
+                        }
+                    }
+                    vr.left.text = expandTabs(vr.left.text, &vr.left.wordHighlights, &vr.leftSyntax);
+                    const int lineW = 140 + qCeil(fm.horizontalAdvance(vr.left.text));
+                    maxWidthPx = std::max(maxWidthPx, lineW);
+                    rows.append(std::move(vr));
+                    y += codeRowH;
+                }
+            } else {
+                const QList<SplitDiffRow> splitRows = GitDiffParser::buildSplitRows(hunk);
+                for (const SplitDiffRow &sr : splitRows) {
+                    DiffCanvasWidget::VisualRow vr;
+                    vr.type = DiffCanvasWidget::RowType::SplitLine;
+                    vr.y = y;
+                    vr.height = codeRowH;
+                    vr.hasLeft = sr.hasLeft;
+                    vr.hasRight = sr.hasRight;
+                    vr.left = sr.left;
+                    vr.right = sr.right;
+
+                    if (useSyntax) {
+                        if (vr.hasLeft) {
+                            vr.leftSyntax = oldHl->highlight(vr.left.text, oldState);
+                        }
+                        if (vr.hasRight) {
+                            vr.rightSyntax = newHl->highlight(vr.right.text, newState);
+                        }
+                    }
+                    if (vr.hasLeft) {
+                        vr.left.text = expandTabs(vr.left.text, &vr.left.wordHighlights, &vr.leftSyntax);
+                    }
+                    if (vr.hasRight) {
+                        vr.right.text = expandTabs(vr.right.text, &vr.right.wordHighlights, &vr.rightSyntax);
+                    }
+                    rows.append(std::move(vr));
+                    y += codeRowH;
+                }
+            }
+        }
+    }
+
+    if (!m_hunkRowY.isEmpty()) {
+        m_currentHunk = 0;
+    }
+    m_canvas->setRows(std::move(rows), y, maxWidthPx);
+    updateHunkCounter();
 }
 
 void GitDiffWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
@@ -252,45 +1254,93 @@ void GitDiffWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
     if (!theme.isValid()) {
         return;
     }
+    m_theme = theme;
+    if (auto *ed = KTextEditor::Editor::instance()) {
+        const QFont ef = ed->font();
+        if (!ef.family().isEmpty()) {
+            m_codeFont = ef;
+        }
+    }
+
     const QColor bg(theme.editorColor(KSyntaxHighlighting::Theme::BackgroundColor));
     const QColor cur(theme.editorColor(KSyntaxHighlighting::Theme::CurrentLine));
+    const QColor iconBg(theme.editorColor(KSyntaxHighlighting::Theme::IconBorder));
     const QColor fg(theme.textColor(KSyntaxHighlighting::Theme::Normal));
     const QColor acc(theme.textColor(KSyntaxHighlighting::Theme::Keyword));
 
     m_isDark = bg.isValid() ? (bg.lightness() < 128) : true;
     m_bgCol = bg.isValid() ? bg : m_bgCol;
     m_panelCol = cur.isValid() ? cur : (m_isDark ? QColor(QStringLiteral("#171d26")) : QColor(QStringLiteral("#eef2f6")));
+    m_gutterCol = iconBg.isValid() ? iconBg : (m_isDark ? m_bgCol.lighter(112) : m_bgCol.darker(104));
     m_borderCol = m_isDark ? m_panelCol.lighter(145) : m_panelCol.darker(120);
     m_fgCol = fg.isValid() ? fg : m_fgCol;
     m_accentCol = acc.isValid() ? acc : m_accentCol;
 
-    if (auto *hl = dynamic_cast<DiffSyntaxHighlighter *>(m_editor->findChild<QSyntaxHighlighter *>())) {
-        hl->setDarkMode(m_isDark);
-    } else {
-        for (QObject *child : m_editor->document()->children()) {
-            if (auto *h = dynamic_cast<DiffSyntaxHighlighter *>(child)) {
-                h->setDarkMode(m_isDark);
-            }
-        }
-    }
-
     applyStylesheet();
-    applyLineHighlights();
+    rebuildVisualRows();
 }
 
 void GitDiffWidget::applyStylesheet()
 {
+    const QString scrollThumb = m_isDark ? QStringLiteral("rgba(148,163,184,0.28)") : QStringLiteral("rgba(71,85,105,0.26)");
+    const QString scrollHover = m_isDark ? QStringLiteral("rgba(148,163,184,0.48)") : QStringLiteral("rgba(71,85,105,0.44)");
+
     setStyleSheet(QStringLiteral(
                       "#GitDiffHeader { background-color: %1; border-bottom: 1px solid %2; color: %3; }"
                       "#GitDiffHeader QLabel { color: %3; background: transparent; }"
-                      "#GitDiffHeader QToolButton { color: %3; border: 1px solid transparent; border-radius: 4px; padding: 2px 6px; }"
+                      "#GitStatIns { color: #4ade80; font-weight: 700; background-color: rgba(34,197,94,0.16); border-radius: 4px; padding: 1px 6px; }"
+                      "#GitStatDel { color: #f87171; font-weight: 700; background-color: rgba(239,68,68,0.16); border-radius: 4px; padding: 1px 6px; }"
+                      "#GitDiffShaBtn { background-color: rgba(%5,%6,%7,0.18); color: %4; border: 1px solid rgba(%5,%6,%7,0.40); border-radius: 5px; padding: 2px 7px; font-weight: 600; }"
+                      "#GitDiffHeader QToolButton { color: %3; border: 1px solid transparent; border-radius: 5px; padding: 2px 7px; }"
                       "#GitDiffHeader QToolButton:hover { background-color: rgba(128,128,128,0.18); border-color: %2; }"
-                      "#GitDiffView { background-color: %4; color: %3; selection-background-color: rgba(%5,%6,%7,0.35); }")
+                      "#GitDiffHeader QToolButton:checked { background-color: rgba(%5,%6,%7,0.24); color: %4; border-color: %4; font-weight: 600; }"
+                      "QScrollArea { background-color: %8; }"
+                      "QScrollBar:vertical { background: transparent; width: 9px; margin: 2px; }"
+                      "QScrollBar::handle:vertical { background: %9; border-radius: 4px; min-height: 24px; }"
+                      "QScrollBar::handle:vertical:hover { background: %10; }"
+                      "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+                      "QScrollBar:horizontal { background: transparent; height: 9px; margin: 2px; }"
+                      "QScrollBar::handle:horizontal { background: %9; border-radius: 4px; min-width: 24px; }"
+                      "QScrollBar::handle:horizontal:hover { background: %10; }"
+                      "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }")
                       .arg(m_panelCol.name(),
                            m_borderCol.name(),
                            m_fgCol.name(),
-                           m_bgCol.name(),
+                           m_accentCol.name(),
                            QString::number(m_accentCol.red()),
                            QString::number(m_accentCol.green()),
-                           QString::number(m_accentCol.blue())));
+                           QString::number(m_accentCol.blue()),
+                           m_bgCol.name(),
+                           scrollThumb,
+                           scrollHover));
+}
+
+void GitDiffWidget::keyPressEvent(QKeyEvent *event)
+{
+    if (event->matches(QKeySequence::Copy) && m_canvas && m_canvas->hasRowSelection()) {
+        m_canvas->copySelectedLines();
+        event->accept();
+        return;
+    }
+    if (event->modifiers() == Qt::AltModifier && !m_hunkRowY.isEmpty()) {
+        if (event->key() == Qt::Key_Down) {
+            jumpToHunk((m_currentHunk + 1) % m_hunkRowY.size());
+            event->accept();
+            return;
+        }
+        if (event->key() == Qt::Key_Up) {
+            jumpToHunk((m_currentHunk <= 0) ? (m_hunkRowY.size() - 1) : (m_currentHunk - 1));
+            event->accept();
+            return;
+        }
+    }
+    QWidget::keyPressEvent(event);
+}
+
+bool GitDiffWidget::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_scrollArea->viewport() && event->type() == QEvent::Resize && m_canvas) {
+        m_canvas->updateGeometryForViewport();
+    }
+    return QWidget::eventFilter(watched, event);
 }

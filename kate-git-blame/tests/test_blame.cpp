@@ -1,4 +1,5 @@
 #include "blameparser.h"
+#include "gitdiffparser.h"
 #include "gitengine.h"
 #include "gitgraph.h"
 
@@ -194,6 +195,44 @@ private Q_SLOTS:
 
         QVERIFY2(GitEngine::stageFile(unbornDir.path(), QStringLiteral("sub/main.py"), &err), qPrintable(err));
         QVERIFY2(GitEngine::unstageFile(unbornDir.path(), QStringLiteral("sub/main.py"), &err), qPrintable(err));
+    }
+
+    void structuredDiffParserAndWordDiff()
+    {
+        const QString raw = QStringLiteral(
+            "diff --git a/tests/test_views.py b/tests/test_views.py\n"
+            "index f43f3fa..9e0611d 100644\n"
+            "--- a/tests/test_views.py\n"
+            "+++ b/tests/test_views.py\n"
+            "@@ -93,4 +93,5 @@ class TestProductos:\n"
+            "     @pytest.mark.django_db\n"
+            "-    def test_get_existing(self, api_client):\n"
+            "+    def test_get_existing_anonymous(self, api_client):\n"
+            "+        assert True\n"
+            "     return\n");
+
+        const QList<DiffFile> files = GitDiffParser::parse(raw);
+        QCOMPARE(files.size(), 1);
+        QCOMPARE(files.first().displayPath, QStringLiteral("tests/test_views.py"));
+        QCOMPARE(files.first().insertions, 2);
+        QCOMPARE(files.first().deletions, 1);
+        QCOMPARE(files.first().hunks.size(), 1);
+
+        const DiffHunk &h = files.first().hunks.first();
+        QCOMPARE(h.headerText, QStringLiteral("class TestProductos:"));
+        QCOMPARE(h.lines.size(), 5);
+        QCOMPARE(h.lines[0].oldLine, 93);
+        QCOMPARE(h.lines[0].newLine, 93);
+        QCOMPARE(h.lines[1].kind, DiffLineKind::Removed);
+        QCOMPARE(h.lines[2].kind, DiffLineKind::Added);
+        // Word-level diff highlights the renamed function token
+        QVERIFY(!h.lines[1].wordHighlights.isEmpty());
+        QVERIFY(!h.lines[2].wordHighlights.isEmpty());
+
+        const QList<SplitDiffRow> split = GitDiffParser::buildSplitRows(h);
+        QCOMPARE(split.size(), 4);
+        QVERIFY(split[1].hasLeft && split[1].hasRight); // Paired modified line
+        QVERIFY(!split[2].hasLeft && split[2].hasRight); // Extra inserted line on right only
     }
 };
 

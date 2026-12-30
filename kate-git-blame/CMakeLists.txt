@@ -18,6 +18,7 @@ add_library(katelineblameplugin MODULE
     gitengine.cpp
     gitgraph.cpp
     gitdelegates.cpp
+    gitdiffparser.cpp
     gitdiffwidget.cpp
     gitlenswidget.cpp
 )
@@ -38,6 +39,7 @@ add_executable(test_blame
     blameparser.cpp
     gitengine.cpp
     gitgraph.cpp
+    gitdiffparser.cpp
 )
 target_include_directories(test_blame PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(test_blame PRIVATE Qt6::Test Qt6::Gui)
