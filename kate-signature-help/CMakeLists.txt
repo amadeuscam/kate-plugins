@@ -15,6 +15,7 @@ add_library(katesignaturehelpplugin MODULE
     signaturepopup.cpp
     sighelpclient.cpp
     signatureparser.cpp
+    completionstyler.cpp
 )
 set_target_properties(katesignaturehelpplugin PROPERTIES PREFIX "")
 target_link_libraries(katesignaturehelpplugin PRIVATE
@@ -30,12 +31,15 @@ enable_testing()
 add_executable(test_signature_help
     tests/test_signature_help.cpp
     signatureparser.cpp
+    completionstyler.cpp
 )
 target_include_directories(test_signature_help PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(test_signature_help PRIVATE PLUGIN_PATH="$<TARGET_FILE:katesignaturehelpplugin>")
 target_link_libraries(test_signature_help PRIVATE
+    KF6::TextEditor
     Qt6::Core
     Qt6::Gui
+    Qt6::Widgets
     Qt6::Test
 )
 add_dependencies(test_signature_help katesignaturehelpplugin)

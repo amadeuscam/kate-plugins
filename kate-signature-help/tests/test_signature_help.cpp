@@ -1,3 +1,4 @@
+#include "completionstyler.h"
 #include "signatureparser.h"
 
 #include <QJsonArray>
@@ -125,6 +126,45 @@ private Q_SLOTS:
             QStringLiteral("let p = Point { x: 1, "),
             QStringLiteral("let p = Point { x: 1, "),
             QStringLiteral(" ")));
+    }
+
+    void testCompletionDetailCleaner()
+    {
+        bool isPill = false;
+        QCOMPARE(CompletionItemDelegate::cleanDetail(
+                     QStringLiteral("langchain_community"),
+                     QStringLiteral("[<module 'langchain_community'>]"),
+                     &isPill),
+                 QStringLiteral("module"));
+        QVERIFY(isPill);
+
+        QCOMPARE(CompletionItemDelegate::cleanDetail(
+                     QStringLiteral("chains"),
+                     QStringLiteral("[<module 'langchain.chains'>]"),
+                     &isPill),
+                 QStringLiteral("module"));
+        QVERIFY(isPill);
+
+        QCOMPARE(CompletionItemDelegate::cleanDetail(
+                     QStringLiteral("foo"),
+                     QStringLiteral("[<module 'other.pkg'>]"),
+                     &isPill),
+                 QStringLiteral("module · other.pkg"));
+        QVERIFY(!isPill);
+
+        QCOMPARE(CompletionItemDelegate::cleanDetail(
+                     QStringLiteral("Chroma"),
+                     QStringLiteral("[class Chroma]"),
+                     &isPill),
+                 QStringLiteral("class"));
+        QVERIFY(isPill);
+
+        QCOMPARE(CompletionItemDelegate::cleanDetail(
+                     QStringLiteral("embed_query"),
+                     QStringLiteral("[(text: str) -> list[float]]"),
+                     &isPill),
+                 QStringLiteral("(text: str) -> list[float]"));
+        QVERIFY(!isPill);
     }
 
     void testPluginBinaryLoads()

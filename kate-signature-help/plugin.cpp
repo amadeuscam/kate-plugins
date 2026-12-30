@@ -1,3 +1,4 @@
+#include "completionstyler.h"
 #include "sighelpclient.h"
 #include "signatureparser.h"
 #include "signaturepopup.h"
@@ -34,6 +35,7 @@ public:
         Q_UNUSED(plugin);
         m_client = new SigHelpClient(this);
         m_popup = new SignaturePopupWidget();
+        m_completionStyler = new CompletionStyler(mainWindow, this);
 
         connect(m_client, &SigHelpClient::signatureHelpReady, this, &SignatureHelpPluginView::onSignatureHelpReady);
 
@@ -54,6 +56,16 @@ public:
             m_autoEnabled = enabled;
             if (!enabled) {
                 hideAll();
+            }
+        });
+
+        auto *styleCompAct = actionCollection()->addAction(QStringLiteral("kate_completion_modern_style"));
+        styleCompAct->setText(QStringLiteral("Completion Popup: Modern VS Code Style"));
+        styleCompAct->setCheckable(true);
+        styleCompAct->setChecked(true);
+        connect(styleCompAct, &QAction::toggled, this, [this](bool enabled) {
+            if (m_completionStyler) {
+                m_completionStyler->setEnabled(enabled);
             }
         });
 
@@ -300,6 +312,7 @@ private:
     KTextEditor::MainWindow *m_mainWindow = nullptr;
     SigHelpClient *m_client = nullptr;
     QPointer<SignaturePopupWidget> m_popup;
+    CompletionStyler *m_completionStyler = nullptr;
     QSet<KTextEditor::View *> m_attachedViews;
     QPointer<KTextEditor::View> m_pendingView;
     KTextEditor::Cursor m_pendingCursor = KTextEditor::Cursor::invalid();
