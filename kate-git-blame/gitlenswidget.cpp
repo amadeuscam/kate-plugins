@@ -51,25 +51,6 @@ QColor blendColors(const QColor &a, const QColor &b, qreal t)
                             a.blueF() * (1.0 - k) + b.blueF() * k);
 }
 
-QColor editorThemeAccent(const KSyntaxHighlighting::Theme &theme, const QColor &fallback)
-{
-    if (theme.isValid()) {
-        const QColor fnCol(theme.textColor(KSyntaxHighlighting::Theme::Function));
-        const QColor infoCol(theme.textColor(KSyntaxHighlighting::Theme::Information));
-        const QColor kwCol(theme.textColor(KSyntaxHighlighting::Theme::Keyword));
-        if (fnCol.isValid() && fnCol.saturation() >= 45) {
-            return fnCol;
-        }
-        if (infoCol.isValid() && infoCol.saturation() >= 45) {
-            return infoCol;
-        }
-        if (kwCol.isValid() && kwCol.saturation() >= 45) {
-            return kwCol;
-        }
-    }
-    return fallback;
-}
-
 struct CompactTreeNode {
     QString name;
     std::map<QString, std::unique_ptr<CompactTreeNode>> dirs;
@@ -269,7 +250,7 @@ public:
         int curX = textLeft;
         QFont pillFont = option.font;
         if (pillFont.pointSizeF() > 2.0) {
-            pillFont.setPointSizeF(std::max(7.5, pillFont.pointSizeF() - 1.5));
+            pillFont.setPointSizeF(std::max(7.5, pillFont.pointSizeF() * 0.88));
         }
         pillFont.setBold(true);
         const QFontMetrics pillFm(pillFont);
@@ -320,14 +301,19 @@ public:
 
         QFont metaFont = option.font;
         if (metaFont.pointSizeF() > 2.0) {
-            metaFont.setPointSizeF(std::max(7.5, metaFont.pointSizeF() - 1.2));
+            metaFont.setPointSizeF(std::max(8.0, metaFont.pointSizeF() * 0.92));
         }
         const QFontMetrics metaFm(metaFont);
-        const int shaW = metaFm.horizontalAdvance(c.shortHash) + 8;
+        QFont shaFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        if (metaFont.pointSizeF() > 2.0) {
+            shaFont.setPointSizeF(metaFont.pointSizeF());
+        }
+        const QFontMetrics shaFm(shaFont);
+        const int shaW = shaFm.horizontalAdvance(c.shortHash) + 8;
 
         QColor shaCol = m_accent;
-        shaCol.setAlpha(200);
-        painter->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        shaCol.setAlpha(210);
+        painter->setFont(shaFont);
         painter->setPen(shaCol);
         painter->drawText(QRect(textRight - shaW, r.top() + topHalfH - 1, shaW, r.height() - topHalfH),
                           Qt::AlignRight | Qt::AlignVCenter,
@@ -419,6 +405,15 @@ void GitLensWidget::showEvent(QShowEvent *event)
         if (m_commits.isEmpty() && !m_summary.unbornHead) {
             refreshCommits();
         }
+    }
+}
+
+void GitLensWidget::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    if (!m_applyingStyle && event
+        && (event->type() == QEvent::ApplicationPaletteChange || event->type() == QEvent::FontChange)) {
+        QTimer::singleShot(0, this, [this]() { applyTheme(KSyntaxHighlighting::Theme{}); });
     }
 }
 
@@ -2121,24 +2116,28 @@ void GitLensWidget::showToast(const QString &msg, bool isError)
 
 void GitLensWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
 {
-    if (!theme.isValid()) {
+    if (m_applyingStyle) {
         return;
     }
-    const QColor bg(theme.editorColor(KSyntaxHighlighting::Theme::BackgroundColor));
-    const QColor iconBg(theme.editorColor(KSyntaxHighlighting::Theme::IconBorder));
-    const QColor cur(theme.editorColor(KSyntaxHighlighting::Theme::CurrentLine));
-    const QColor fg(theme.textColor(KSyntaxHighlighting::Theme::Normal));
+    m_applyingStyle = true;
 
-    m_isDark = bg.isValid() ? (bg.lightness() < 128) : true;
-    m_bgCol = bg.isValid() ? bg : m_bgCol;
-    const QColor lift = m_isDark ? QColor(Qt::white) : QColor(Qt::black);
-    m_panelCol = (iconBg.isValid() && iconBg != m_bgCol)
-        ? blendColors(m_bgCol, iconBg, 0.55)
-        : ((cur.isValid() && cur != m_bgCol) ? blendColors(m_bgCol, cur, 0.65)
-                                             : blendColors(m_bgCol, lift, m_isDark ? 0.035 : 0.03));
-    m_fgCol = fg.isValid() ? fg : m_fgCol;
-    m_borderCol = blendColors(m_bgCol, m_fgCol, m_isDark ? 0.14 : 0.16);
-    m_accentCol = editorThemeAccent(theme, QApplication::palette().color(QPalette::Highlight));
+    // Match Kate's native window chrome (QApplication::palette() — e.g. BreezeDark #232629 / #1b1e20)
+    // so GitLens looks 100% native alongside Terminal, File Explorer, and Kate's built-in tool views.
+    const QPalette pal = QApplication::palette();
+    const QColor winBg = pal.color(QPalette::Window);
+    const QColor baseBg = pal.color(QPalette::Base);
+    const QColor btnBg = pal.color(QPalette::Button);
+    const QColor midCol = pal.color(QPalette::Mid);
+    const QColor txtCol = pal.color(QPalette::WindowText);
+    const QColor hiCol = pal.color(QPalette::Highlight);
+
+    m_isDark = winBg.lightness() < 128;
+    m_bgCol = baseBg.isValid() ? baseBg : winBg;
+    m_panelCol = winBg.isValid() ? winBg : m_panelCol;
+    m_buttonCol = btnBg.isValid() ? btnBg : m_panelCol;
+    m_fgCol = txtCol.isValid() ? txtCol : m_fgCol;
+    m_borderCol = midCol.isValid() ? blendColors(m_panelCol, midCol, 0.72) : blendColors(m_bgCol, m_fgCol, 0.16);
+    m_accentCol = hiCol.isValid() ? hiCol : m_accentCol;
 
     if (auto *del = dynamic_cast<CommitGraphDelegate *>(m_commitsList->itemDelegate())) {
         del->setThemeColors(m_fgCol, m_bgCol, m_accentCol, m_isDark);
@@ -2152,53 +2151,60 @@ void GitLensWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
     if (m_historyDelegate) {
         m_historyDelegate->setThemeColors(m_fgCol, m_bgCol, m_accentCol, m_isDark);
     }
-    m_commitDiff->applyTheme(theme);
-    m_historyDiff->applyTheme(theme);
-    m_statusDiff->applyTheme(theme);
+    if (theme.isValid()) {
+        m_commitDiff->applyTheme(theme);
+        m_historyDiff->applyTheme(theme);
+        m_statusDiff->applyTheme(theme);
+    } else {
+        m_commitDiff->refreshChromeAndFont();
+        m_historyDiff->refreshChromeAndFont();
+        m_statusDiff->refreshChromeAndFont();
+    }
 
     applyStylesheet();
     m_commitsList->viewport()->update();
     m_statusTree->viewport()->update();
     m_commitFilesTree->viewport()->update();
     m_historyList->viewport()->update();
+    m_applyingStyle = false;
 }
 
 void GitLensWidget::applyStylesheet()
 {
-    const QString scrollThumb = m_isDark ? QStringLiteral("rgba(148,163,184,0.28)") : QStringLiteral("rgba(71,85,105,0.26)");
-    const QString scrollHover = m_isDark ? QStringLiteral("rgba(148,163,184,0.48)") : QStringLiteral("rgba(71,85,105,0.44)");
+    const QString scrollThumb = m_isDark ? QStringLiteral("rgba(239,240,241,0.22)") : QStringLiteral("rgba(35,38,41,0.22)");
+    const QString scrollHover = m_isDark ? QStringLiteral("rgba(239,240,241,0.40)") : QStringLiteral("rgba(35,38,41,0.40)");
 
     setStyleSheet(QStringLiteral(
                       "#GitLensHeader { background-color: %1; border-bottom: 1px solid %2; color: %3; }"
-                      "#GitBranchPill { background-color: rgba(%5,%6,%7,0.20); color: %4; border: 1px solid rgba(%5,%6,%7,0.45); border-radius: 10px; padding: 2px 9px; }"
-                      "#GitBranchPill:hover { background-color: rgba(%5,%6,%7,0.32); }"
-                      "#GitAheadBehindPill { background-color: rgba(167,139,250,0.20); color: #c4b5fd; border-radius: 9px; padding: 1px 6px; font-weight: 600; }"
-                      "#GitDirtyPill { background-color: rgba(251,191,36,0.20); color: #fbbf24; border-radius: 9px; padding: 1px 6px; font-weight: 600; }"
-                      "#GitLensHeader QToolButton { color: %3; border: 1px solid transparent; border-radius: 5px; padding: 2px 6px; }"
-                      "#GitSyncBar { background-color: %8; border: 1px solid %2; border-radius: 6px; }"
+                      "#GitBranchPill { background-color: %11; color: %3; border: 1px solid %2; border-radius: 5px; padding: 2px 9px; }"
+                      "#GitBranchPill:hover { border-color: %4; background-color: rgba(%5,%6,%7,0.18); }"
+                      "#GitAheadBehindPill { background-color: rgba(%5,%6,%7,0.20); color: %4; border-radius: 8px; padding: 1px 6px; font-weight: 600; }"
+                      "#GitDirtyPill { background-color: rgba(251,191,36,0.18); color: #fbbf24; border-radius: 8px; padding: 1px 6px; font-weight: 600; }"
+                      "#GitLensHeader QToolButton { color: %3; border: 1px solid transparent; border-radius: 4px; padding: 2px 6px; }"
+                      "#GitSyncBar { background-color: %11; border: 1px solid %2; border-radius: 5px; }"
                       "#GitSyncBar QToolButton { background: transparent; color: %3; border: 0; border-radius: 0px; padding: 2px 6px; font-weight: 500; }"
                       "#GitSyncBar QToolButton#GitSyncMid { border-left: 1px solid %2; border-right: 1px solid %2; }"
-                      "#GitSyncBar QToolButton:hover { background-color: rgba(%5,%6,%7,0.18); color: %4; }"
+                      "#GitSyncBar QToolButton:hover { background-color: rgba(%5,%6,%7,0.18); color: %3; }"
                       "#GitLensHeader QToolButton:hover { background-color: rgba(128,128,128,0.18); }"
-                      "#GitLensHeader QToolButton:checked { background-color: rgba(%5,%6,%7,0.26); border-color: %4; }"
+                      "#GitLensHeader QToolButton:checked { background-color: rgba(%5,%6,%7,0.24); border-color: %4; }"
                       "QTabWidget::pane { border: 0; background-color: %8; }"
                       "QTabBar { background-color: %1; border-bottom: 1px solid %2; }"
-                      "QTabBar::tab { background: transparent; color: %3; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; font-weight: 500; }"
+                      "QTabBar::tab { background: transparent; color: %3; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; }"
                       "QTabBar::tab:hover { background-color: rgba(128,128,128,0.12); }"
-                      "QTabBar::tab:selected { color: %4; border-bottom: 2px solid %4; font-weight: 600; }"
+                      "QTabBar::tab:selected { color: %3; border-bottom: 2px solid %4; font-weight: 600; }"
                       "QListWidget, QTreeWidget { background-color: %8; color: %3; border: 0; outline: 0; }"
                       "QTreeView#GitFilesTree { show-decoration-selected: 1; }"
                       "QTreeView#GitFilesTree::branch { background: transparent; border-image: none; }"
                       "QTreeView#GitFilesTree::branch:has-siblings:!adjoins-item { border-image: none; image: none; }"
                       "QTreeView#GitFilesTree::branch:has-siblings:adjoins-item { border-image: none; image: none; }"
                       "QTreeView#GitFilesTree::branch:!has-children:!has-siblings:adjoins-item { border-image: none; image: none; }"
-                      "QLineEdit { background-color: %8; color: %3; border: 1px solid %2; border-radius: 5px; padding: 4px 7px; }"
+                      "QLineEdit { background-color: %8; color: %3; border: 1px solid %2; border-radius: 4px; padding: 4px 7px; }"
                       "QLineEdit:focus { border-color: %4; }"
-                      "QPushButton { background-color: rgba(%5,%6,%7,0.24); color: %3; border: 1px solid rgba(%5,%6,%7,0.55); border-radius: 5px; padding: 4px 10px; font-weight: 600; }"
-                      "QPushButton:hover { background-color: rgba(%5,%6,%7,0.36); }"
+                      "QPushButton { background-color: %11; color: %3; border: 1px solid %2; border-radius: 4px; padding: 4px 10px; font-weight: 600; }"
+                      "QPushButton:hover { border-color: %4; background-color: rgba(%5,%6,%7,0.22); }"
                       "QToolButton { color: %3; border: 1px solid transparent; border-radius: 4px; padding: 2px 5px; }"
                       "QToolButton:hover { background-color: rgba(128,128,128,0.16); }"
-                      "QToolButton:checked { background-color: rgba(%5,%6,%7,0.24); border-color: %4; }"
+                      "QToolButton:checked { background-color: rgba(%5,%6,%7,0.22); border-color: %4; }"
                       "QSplitter::handle { background-color: %2; height: 2px; }"
                       "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }"
                       "QScrollBar::handle:vertical { background: %9; border-radius: 4px; min-height: 24px; }"
@@ -2217,5 +2223,6 @@ void GitLensWidget::applyStylesheet()
                            QString::number(m_accentCol.blue()),
                            m_bgCol.name(),
                            scrollThumb,
-                           scrollHover));
+                           scrollHover,
+                           m_buttonCol.name()));
 }

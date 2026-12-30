@@ -25,6 +25,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
 
@@ -36,25 +37,6 @@ QColor blendCols(const QColor &a, const QColor &b, qreal t)
     return QColor::fromRgbF(a.redF() * (1.0 - k) + b.redF() * k,
                             a.greenF() * (1.0 - k) + b.greenF() * k,
                             a.blueF() * (1.0 - k) + b.blueF() * k);
-}
-
-QColor editorThemeAccent(const KSyntaxHighlighting::Theme &theme, const QColor &fallback)
-{
-    if (theme.isValid()) {
-        const QColor fnCol(theme.textColor(KSyntaxHighlighting::Theme::Function));
-        const QColor infoCol(theme.textColor(KSyntaxHighlighting::Theme::Information));
-        const QColor kwCol(theme.textColor(KSyntaxHighlighting::Theme::Keyword));
-        if (fnCol.isValid() && fnCol.saturation() >= 45) {
-            return fnCol;
-        }
-        if (infoCol.isValid() && infoCol.saturation() >= 45) {
-            return infoCol;
-        }
-        if (kwCol.isValid() && kwCol.saturation() >= 45) {
-            return kwCol;
-        }
-    }
-    return fallback;
 }
 
 KSyntaxHighlighting::Repository &sharedSyntaxRepo()
@@ -380,9 +362,12 @@ protected:
             return r.y + r.height < y;
         });
 
-        const QFont codeFont = m_owner->m_codeFont;
+        QFont codeFont = m_owner->m_codeFont;
+        if (m_owner->m_fontDeltaPt != 0.0 && codeFont.pointSizeF() > 2.0) {
+            codeFont.setPointSizeF(qBound(7.0, codeFont.pointSizeF() + m_owner->m_fontDeltaPt, 28.0));
+        }
         const QFontMetricsF fm(codeFont);
-        const qreal baselineOffset = (std::max(18.0, fm.height() + 4.0) + fm.ascent() - fm.descent()) * 0.5;
+        const qreal baselineOffset = (std::max(19.0, static_cast<qreal>(qCeil(fm.height()) + 5)) + fm.ascent() - fm.descent()) * 0.5;
         const int selLo = (m_selStartRow >= 0 && m_selEndRow >= 0) ? std::min(m_selStartRow, m_selEndRow) : -1;
         const int selHi = (m_selStartRow >= 0 && m_selEndRow >= 0) ? std::max(m_selStartRow, m_selEndRow) : -1;
 
@@ -553,8 +538,8 @@ private:
         // 1. Word-level (intra-line) diff highlights underneath the text
         if (!wordSpans.isEmpty()) {
             const QColor wordBg = (kind == DiffLineKind::Added)
-                ? (m_owner->m_isDark ? QColor(34, 197, 94, 96) : QColor(34, 197, 94, 88))
-                : (m_owner->m_isDark ? QColor(248, 81, 73, 108) : QColor(239, 68, 68, 84));
+                ? (m_owner->m_codeIsDark ? QColor(34, 197, 94, 96) : QColor(34, 197, 94, 88))
+                : (m_owner->m_codeIsDark ? QColor(248, 81, 73, 108) : QColor(239, 68, 68, 84));
             p.setRenderHint(QPainter::Antialiasing, true);
             p.setPen(Qt::NoPen);
             p.setBrush(wordBg);
@@ -573,7 +558,7 @@ private:
         const qreal baseY = yTop + baselineOffset;
         if (synSpans.isEmpty()) {
             p.setFont(codeFont);
-            p.setPen(m_owner->m_fgCol);
+            p.setPen(m_owner->m_codeFgCol);
             p.drawText(QPointF(xStart, baseY), text);
         } else {
             int pos = 0;
@@ -591,14 +576,14 @@ private:
                     f.setItalic(true);
                 }
                 p.setFont(f);
-                p.setPen(col.isValid() ? col : m_owner->m_fgCol);
+                p.setPen(col.isValid() ? col : m_owner->m_codeFgCol);
                 p.drawText(QPointF(curX, baseY), chunk);
                 curX += QFontMetricsF(f).horizontalAdvance(chunk);
             };
 
             for (const SyntaxSpan &sp : synSpans) {
                 if (sp.start > pos) {
-                    drawChunk(pos, sp.start - pos, m_owner->m_fgCol, false, false);
+                    drawChunk(pos, sp.start - pos, m_owner->m_codeFgCol, false, false);
                 }
                 const int s = std::max(pos, sp.start);
                 const int e = std::min<int>(static_cast<int>(text.size()), sp.start + sp.length);
@@ -608,7 +593,7 @@ private:
                 }
             }
             if (pos < text.size()) {
-                drawChunk(pos, text.size() - pos, m_owner->m_fgCol, false, false);
+                drawChunk(pos, text.size() - pos, m_owner->m_codeFgCol, false, false);
             }
         }
         p.restore();
@@ -617,10 +602,10 @@ private:
     QColor lineBgColor(DiffLineKind kind) const
     {
         if (kind == DiffLineKind::Added) {
-            return m_owner->m_isDark ? QColor(22, 163, 74, 42) : QColor(34, 197, 94, 38);
+            return m_owner->m_codeIsDark ? QColor(22, 163, 74, 42) : QColor(34, 197, 94, 38);
         }
         if (kind == DiffLineKind::Removed) {
-            return m_owner->m_isDark ? QColor(220, 38, 38, 46) : QColor(239, 68, 68, 36);
+            return m_owner->m_codeIsDark ? QColor(220, 38, 38, 46) : QColor(239, 68, 68, 36);
         }
         return {};
     }
@@ -628,10 +613,10 @@ private:
     QColor gutterTintColor(DiffLineKind kind) const
     {
         if (kind == DiffLineKind::Added) {
-            return m_owner->m_isDark ? QColor(22, 163, 74, 62) : QColor(34, 197, 94, 58);
+            return m_owner->m_codeIsDark ? QColor(22, 163, 74, 62) : QColor(34, 197, 94, 58);
         }
         if (kind == DiffLineKind::Removed) {
-            return m_owner->m_isDark ? QColor(220, 38, 38, 66) : QColor(239, 68, 68, 54);
+            return m_owner->m_codeIsDark ? QColor(220, 38, 38, 66) : QColor(239, 68, 68, 54);
         }
         return {};
     }
@@ -1141,7 +1126,12 @@ void GitDiffWidget::rebuildVisualRows()
     m_hunkRowY.clear();
     m_currentHunk = -1;
 
-    const QFontMetricsF fm(m_codeFont);
+    const QFont effectiveCodeFont = m_codeFont;
+    QFont resolvedFont = effectiveCodeFont;
+    if (m_fontDeltaPt != 0.0 && resolvedFont.pointSizeF() > 2.0) {
+        resolvedFont.setPointSizeF(qBound(7.0, resolvedFont.pointSizeF() + m_fontDeltaPt, 28.0));
+    }
+    const QFontMetricsF fm(resolvedFont);
     const int codeRowH = std::max(19, qCeil(fm.height()) + 5);
     const int hunkRowH = 26;
     const int fileRowH = 34;
@@ -1162,7 +1152,7 @@ void GitDiffWidget::rebuildVisualRows()
         }
     }
     m_hasOldLines = (maxOld > 0);
-    QFont numFont = m_codeFont;
+    QFont numFont = resolvedFont;
     if (numFont.pointSizeF() > 2.0) {
         numFont.setPointSizeF(std::max(8.0, numFont.pointSizeF() - 1.0));
     }
@@ -1312,12 +1302,36 @@ void GitDiffWidget::rebuildVisualRows()
     updateHunkCounter();
 }
 
-void GitDiffWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
+void GitDiffWidget::setEditorFont(const QFont &font)
 {
-    if (!theme.isValid()) {
+    if (font.family().isEmpty()) {
         return;
     }
-    m_theme = theme;
+    if (m_codeFont != font) {
+        m_codeFont = font;
+        rebuildVisualRows();
+    }
+}
+
+void GitDiffWidget::refreshChromeAndFont()
+{
+    if (auto *ed = KTextEditor::Editor::instance()) {
+        const QFont ef = ed->font();
+        if (!ef.family().isEmpty()) {
+            m_codeFont = ef;
+        }
+        if (ed->theme().isValid()) {
+            m_theme = ed->theme();
+        }
+    }
+    applyTheme(m_theme);
+}
+
+void GitDiffWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
+{
+    if (theme.isValid()) {
+        m_theme = theme;
+    }
     if (auto *ed = KTextEditor::Editor::instance()) {
         const QFont ef = ed->font();
         if (!ef.family().isEmpty()) {
@@ -1325,23 +1339,31 @@ void GitDiffWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
         }
     }
 
-    const QColor bg(theme.editorColor(KSyntaxHighlighting::Theme::BackgroundColor));
-    const QColor iconBg(theme.editorColor(KSyntaxHighlighting::Theme::IconBorder));
-    const QColor cur(theme.editorColor(KSyntaxHighlighting::Theme::CurrentLine));
-    const QColor fg(theme.textColor(KSyntaxHighlighting::Theme::Normal));
+    // UI chrome (header, buttons, borders) uses Kate's native QPalette (BreezeDark / window scheme),
+    // while ONLY the code canvas uses the active editor syntax theme's background, gutter, and syntax colors.
+    const QPalette pal = QApplication::palette();
+    const QColor winBg = pal.color(QPalette::Window);
+    const QColor baseBg = pal.color(QPalette::Base);
+    const QColor midCol = pal.color(QPalette::Mid);
+    const QColor txtCol = pal.color(QPalette::WindowText);
+    const QColor hiCol = pal.color(QPalette::Highlight);
 
-    m_isDark = bg.isValid() ? (bg.lightness() < 128) : true;
-    m_bgCol = bg.isValid() ? bg : m_bgCol;
-    const QColor lift = m_isDark ? QColor(Qt::white) : QColor(Qt::black);
-    m_panelCol = (cur.isValid() && cur != m_bgCol)
-        ? blendCols(m_bgCol, cur, 0.72)
-        : blendCols(m_bgCol, lift, m_isDark ? 0.05 : 0.04);
-    m_gutterCol = (iconBg.isValid() && iconBg != m_bgCol)
-        ? blendCols(m_bgCol, iconBg, 0.65)
-        : blendCols(m_bgCol, lift, m_isDark ? 0.025 : 0.02);
-    m_fgCol = fg.isValid() ? fg : m_fgCol;
-    m_borderCol = blendCols(m_bgCol, m_fgCol, m_isDark ? 0.14 : 0.16);
-    m_accentCol = editorThemeAccent(theme, QApplication::palette().color(QPalette::Highlight));
+    m_isDark = winBg.lightness() < 128;
+    m_panelCol = winBg.isValid() ? winBg : m_panelCol;
+    m_fgCol = txtCol.isValid() ? txtCol : m_fgCol;
+    m_borderCol = midCol.isValid() ? blendCols(m_panelCol, midCol, 0.72) : blendCols(m_panelCol, m_fgCol, 0.16);
+    m_accentCol = hiCol.isValid() ? hiCol : m_accentCol;
+
+    // Code canvas follows the active editor theme
+    const QColor edBg = m_theme.isValid() ? QColor(m_theme.editorColor(KSyntaxHighlighting::Theme::BackgroundColor)) : QColor();
+    const QColor edIcon = m_theme.isValid() ? QColor(m_theme.editorColor(KSyntaxHighlighting::Theme::IconBorder)) : QColor();
+    const QColor edFg = m_theme.isValid() ? QColor(m_theme.textColor(KSyntaxHighlighting::Theme::Normal)) : QColor();
+    m_bgCol = edBg.isValid() ? edBg : (baseBg.isValid() ? baseBg : winBg);
+    m_codeIsDark = m_bgCol.lightness() < 128;
+    m_gutterCol = (edIcon.isValid() && edIcon != m_bgCol)
+        ? edIcon
+        : blendCols(m_bgCol, m_codeIsDark ? QColor(Qt::white) : QColor(Qt::black), 0.04);
+    m_codeFgCol = edFg.isValid() ? edFg : m_fgCol;
 
     applyStylesheet();
     rebuildVisualRows();
@@ -1401,13 +1423,45 @@ void GitDiffWidget::keyPressEvent(QKeyEvent *event)
             return;
         }
     }
+    if (event->modifiers() == Qt::ControlModifier) {
+        if (event->key() == Qt::Key_Plus || event->key() == Qt::Key_Equal) {
+            m_fontDeltaPt = qBound(-6.0, m_fontDeltaPt + 1.0, 12.0);
+            rebuildVisualRows();
+            event->accept();
+            return;
+        }
+        if (event->key() == Qt::Key_Minus) {
+            m_fontDeltaPt = qBound(-6.0, m_fontDeltaPt - 1.0, 12.0);
+            rebuildVisualRows();
+            event->accept();
+            return;
+        }
+        if (event->key() == Qt::Key_0) {
+            m_fontDeltaPt = 0.0;
+            rebuildVisualRows();
+            event->accept();
+            return;
+        }
+    }
     QWidget::keyPressEvent(event);
 }
 
 bool GitDiffWidget::eventFilter(QObject *watched, QEvent *event)
 {
-    if (watched == m_scrollArea->viewport() && event->type() == QEvent::Resize && m_canvas) {
-        m_canvas->updateGeometryForViewport();
+    if (watched == m_scrollArea->viewport()) {
+        if (event->type() == QEvent::Resize && m_canvas) {
+            m_canvas->updateGeometryForViewport();
+        } else if (event->type() == QEvent::Wheel) {
+            auto *we = static_cast<QWheelEvent *>(event);
+            if (we->modifiers() & Qt::ControlModifier) {
+                const int dy = we->angleDelta().y();
+                if (dy != 0) {
+                    m_fontDeltaPt = qBound(-6.0, m_fontDeltaPt + (dy > 0 ? 1.0 : -1.0), 12.0);
+                    rebuildVisualRows();
+                }
+                return true;
+            }
+        }
     }
     return QWidget::eventFilter(watched, event);
 }

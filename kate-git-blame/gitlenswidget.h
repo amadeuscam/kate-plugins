@@ -58,6 +58,7 @@ Q_SIGNALS:
 
 protected:
     void showEvent(QShowEvent *event) override;
+    void changeEvent(QEvent *event) override;
 
 private:
     void setupUi();
@@ -178,11 +179,13 @@ private:
     // Tab 4: Refs (Branches / Tags / Stashes)
     QTreeWidget *m_refsTree = nullptr;
 
-    // Theme colors
-    QColor m_bgCol = QColor(QStringLiteral("#0f1419"));
-    QColor m_panelCol = QColor(QStringLiteral("#171d26"));
-    QColor m_borderCol = QColor(QStringLiteral("#2a3444"));
-    QColor m_fgCol = QColor(QStringLiteral("#dbe4f0"));
-    QColor m_accentCol = QColor(QStringLiteral("#4fc1ff"));
+    // Theme colors (derived from Kate's native QPalette)
+    bool m_applyingStyle = false;
+    QColor m_bgCol = QColor(QStringLiteral("#1b1e20"));
+    QColor m_panelCol = QColor(QStringLiteral("#232629"));
+    QColor m_buttonCol = QColor(QStringLiteral("#31363b"));
+    QColor m_borderCol = QColor(QStringLiteral("#3b4045"));
+    QColor m_fgCol = QColor(QStringLiteral("#eff0f1"));
+    QColor m_accentCol = QColor(QStringLiteral("#3daee9"));
     bool m_isDark = true;
 };

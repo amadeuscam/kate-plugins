@@ -26,6 +26,8 @@ public:
     void setCommitDetails(const GitCommitDetails &details, const QString &focusedFile = {});
     void clearDiff(const QString &placeholder = QStringLiteral("Select a commit or changed file to inspect its diff."));
     void applyTheme(const KSyntaxHighlighting::Theme &theme);
+    void refreshChromeAndFont();
+    void setEditorFont(const QFont &font);
 
     void setSplitMode(bool split);
     bool isSplitMode() const { return m_splitMode; }
@@ -86,11 +88,14 @@ private:
 
     KSyntaxHighlighting::Theme m_theme;
     QFont m_codeFont;
-    QColor m_bgCol = QColor(QStringLiteral("#0f1419"));
-    QColor m_panelCol = QColor(QStringLiteral("#171d26"));
-    QColor m_gutterCol = QColor(QStringLiteral("#131820"));
-    QColor m_borderCol = QColor(QStringLiteral("#2a3444"));
-    QColor m_fgCol = QColor(QStringLiteral("#dbe4f0"));
-    QColor m_accentCol = QColor(QStringLiteral("#4fc1ff"));
+    QColor m_bgCol = QColor(QStringLiteral("#0f131a"));      // Code canvas background (active editor theme)
+    QColor m_gutterCol = QColor(QStringLiteral("#121721"));  // Code line-number gutter (active editor theme)
+    QColor m_codeFgCol = QColor(QStringLiteral("#dbe4f0"));  // Code default foreground (active editor theme)
+    QColor m_panelCol = QColor(QStringLiteral("#232629"));   // Header/UI chrome (Kate native QPalette)
+    QColor m_borderCol = QColor(QStringLiteral("#3b4045"));  // Chrome border (Kate native QPalette)
+    QColor m_fgCol = QColor(QStringLiteral("#eff0f1"));      // Chrome text (Kate native QPalette)
+    QColor m_accentCol = QColor(QStringLiteral("#3daee9"));  // Chrome accent (Kate native QPalette::Highlight)
+    qreal m_fontDeltaPt = 0.0;
     bool m_isDark = true;
+    bool m_codeIsDark = true;
 };

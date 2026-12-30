@@ -173,9 +173,9 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
         QFont hf = option.font;
         hf.setBold(true);
         if (hf.pointSizeF() > 2.0) {
-            hf.setPointSizeF(std::max(7.5, hf.pointSizeF() - 1.0));
+            hf.setPointSizeF(std::max(8.0, hf.pointSizeF() * 0.92));
         }
-        hf.setLetterSpacing(QFont::AbsoluteSpacing, 0.6);
+        hf.setLetterSpacing(QFont::AbsoluteSpacing, 0.5);
         painter->setFont(hf);
 
         const QString title = index.data(GitLensRoles::ItemDisplay).toString().toUpper();
@@ -192,7 +192,7 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
         QFont cf = option.font;
         cf.setBold(true);
         if (cf.pointSizeF() > 2.0) {
-            cf.setPointSizeF(std::max(7.5, cf.pointSizeF() - 1.5));
+            cf.setPointSizeF(std::max(8.0, cf.pointSizeF() * 0.88));
         }
         const QFontMetrics cfm(cf);
         const QString cntTxt = QString::number(count);
@@ -263,7 +263,7 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
 
         QFont cf = option.font;
         if (cf.pointSizeF() > 2.0) {
-            cf.setPointSizeF(std::max(7.5, cf.pointSizeF() - 1.5));
+            cf.setPointSizeF(std::max(8.0, cf.pointSizeF() * 0.90));
         }
         painter->setFont(cf);
         QColor muted = m_fg;
@@ -298,7 +298,7 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
         QFont bf = option.font;
         bf.setBold(true);
         if (bf.pointSizeF() > 2.0) {
-            bf.setPointSizeF(std::max(7.5, bf.pointSizeF() - 1.5));
+            bf.setPointSizeF(std::max(8.0, bf.pointSizeF() * 0.88));
         }
         const int bw = 18;
         const int bh = 16;
@@ -340,8 +340,8 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
         }
     } else if (!m_enableStagingActions && (ins > 0 || del > 0)) {
         QFont sf = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-        if (sf.pointSizeF() > 2.0) {
-            sf.setPointSizeF(std::max(7.5, sf.pointSizeF() - 1.5));
+        if (option.font.pointSizeF() > 2.0) {
+            sf.setPointSizeF(std::max(8.0, option.font.pointSizeF() * 0.90));
         }
         const QFontMetrics sfm(sf);
         painter->setFont(sf);
@@ -385,7 +385,7 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
     if (!subDir.isEmpty() && availW - nameW > 26) {
         QFont dirFont = option.font;
         if (dirFont.pointSizeF() > 2.0) {
-            dirFont.setPointSizeF(std::max(7.5, dirFont.pointSizeF() - 1.2));
+            dirFont.setPointSizeF(std::max(8.0, dirFont.pointSizeF() * 0.92));
         }
         const QFontMetrics dfm(dirFont);
         const int dirLeft = textLeft + nameW + 7;
@@ -514,8 +514,8 @@ void GitHistoryDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
 
     // Bottom line: author · relative age (left) + short SHA pill (right)
     QFont shaFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    if (shaFont.pointSizeF() > 2.0) {
-        shaFont.setPointSizeF(std::max(7.5, shaFont.pointSizeF() - 1.5));
+    if (option.font.pointSizeF() > 2.0) {
+        shaFont.setPointSizeF(std::max(8.0, option.font.pointSizeF() * 0.90));
     }
     const QFontMetrics shaFm(shaFont);
     const int shaW = shaFm.horizontalAdvance(c.shortHash) + 10;
@@ -532,7 +532,7 @@ void GitHistoryDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
 
     QFont metaFont = option.font;
     if (metaFont.pointSizeF() > 2.0) {
-        metaFont.setPointSizeF(std::max(7.5, metaFont.pointSizeF() - 1.2));
+        metaFont.setPointSizeF(std::max(8.0, metaFont.pointSizeF() * 0.92));
     }
     QColor metaCol = m_fg;
     metaCol.setAlpha(150);
