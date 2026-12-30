@@ -43,8 +43,9 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 - [12. Custom Cursor — VS Code-Style Color & Blink (`kate-cursor`)](#12-custom-cursor--vs-code-style-color--blink-kate-cursor)
 - [13. Native PDF Viewer (`kate-pdf-viewer`)](#13-native-pdf-viewer-kate-pdf-viewer)
 - [14. Kate Welcome Dashboard (`kate-welcome`)](#14-kate-welcome-dashboard-kate-welcome)
-- [15. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)](#15-color-themes-window-schemes--aurora-icons-themes-color-schemes-icons)
-- [16. VS Code Keybindings (`kate-vscode-keybindings`)](#16-vs-code-keybindings-kate-vscode-keybindings)
+- [15. SQLite Viewer (`kate-sqlite-viewer`)](#15-sqlite-viewer-kate-sqlite-viewer)
+- [16. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)](#16-color-themes-window-schemes--aurora-icons-themes-color-schemes-icons)
+- [17. VS Code Keybindings (`kate-vscode-keybindings`)](#17-vs-code-keybindings-kate-vscode-keybindings)
 - [Requirements](#requirements)
 - [Quick Install (Everything)](#quick-install-everything)
 - [Installing Plugins or Themes Separately](#installing-plugins-or-themes-separately)
@@ -72,7 +73,8 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 | `kate-containers` | `KTextEditor::Plugin` | VS Code-style **Podman & Docker** sidebar (`Alt+Shift+D`) and live ANSI log panel via Unix REST API socket: Containers, Images, Volumes, Networks, Pods, Compose actions, Dockerfile build, and integrated terminal shell | Qt 6 (`Network`), KF6 (`XmlGui`), Podman or Docker |
 | `kate-cursor` | `KTextEditor::Plugin` | VS Code-style customizable text cursor (caret): custom color & presets, blink styles (`Smooth`, `Blink`, `Phase`, `Expand`, `Solid`), speed, thickness, `Line`/`Block`/`Underline` shapes, smooth glide, optional glow, multi-cursor support, and live preview in Settings | Qt 6, KF6 (`SyntaxHighlighting`, `XmlGui`) |
 | `kate-pdf-viewer` | `KTextEditor::Plugin` | Fast native `.pdf` viewer tab inside Kate: async HiDPI rendering, continuous scroll, zoom/fit modes, thumbnails sidebar, rotation, dark reading mode, full-text search with highlight boxes, text selection/copy, and live auto-reload (LaTeX/Typst friendly) | Qt 6 (`Concurrent`), KF6 (`SyntaxHighlighting`, `XmlGui`), `poppler-utils` |
-| `kate-welcome` | `KTextEditor::Plugin` | **100% local, zero-telemetry Welcome Dashboard** replacing Kate's default Welcome page when enabled (`Alt+Shift+H`): Top 5 frecency & pinned projects with live Git branch/dirty badges, idle-aware coding time & language breakdown chart, filterable recent files, Quick Notes scratchpad, Clone Repo, and local Copilot/Containers status pills | Qt 6 (`Concurrent`, `Network`), KF6 (`XmlGui`) |
+| `kate-welcome` | `KTextEditor::Plugin` | **100% local, zero-telemetry Welcome Dashboard** replacing Kate's default Welcome page when enabled (`Alt+Shift+H`): Top 5 frecency & pinned projects with live Git branch/dirty badges, idle-aware coding time & language breakdown chart, filterable recent files, Quick Notes scratchpad, Clone Repo, optional AI & Dev RSS News card, and local Copilot/Containers status pills | Qt 6 (`Concurrent`, `Network`), KF6 (`XmlGui`) |
+| `kate-sqlite-viewer` | `KTextEditor::Plugin` | Native **SQLite3 Viewer & SQL Console** tab for `.sqlite`/`.sqlite3`/`.db` files: schema sidebar with row counts, fast paginated & sortable data grid, JSON/BLOB cell inspector, syntax-highlighted SQL console (`Ctrl+Enter`), Read-Only/Read-Write toggle, CSV/JSON export & live auto-reload | Qt 6 (`Sql`), KF6 (`SyntaxHighlighting`, `XmlGui`) |
 | `themes/` (`AuroraObsidian`, `AuroraDaylight`, `MonokaiPro`, `Cobalt2`) | `KSyntaxHighlighting` Themes | Dark & light syntax color themes for Kate | None (JSON `.theme`) |
 | `color-schemes/` (`AuroraObsidian`, `AuroraDaylight`) | KDE/Kate Window Color Schemes | Full Kate UI chrome themes (sidebars, tabs, trees, toolbars) matching Aurora Obsidian & Aurora Daylight | None (`.colors`) |
 | `icons/` (`AuroraIcons`, `AuroraIconsLight`) | XDG Icon Themes | Modern duotone Aurora icon packs for Kate & KDE (inherits Breeze) | None (SVG) |
@@ -260,7 +262,19 @@ Full details: [`kate-welcome/README.md`](kate-welcome/README.md).
 
 ---
 
-## 15. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)
+## 15. SQLite Viewer (`kate-sqlite-viewer`)
+
+Fast, native **SQLite3 database viewer and SQL console tab** powered by `Qt6::Sql` (`QSQLITE`) — zero external CLI tools and zero WebEngine:
+
+- **Automatic Tab Integration:** opening any `.sqlite`, `.sqlite3`, `.db`, `.s3db`, or `.sl3` database (verified by SQLite magic header) opens a native **SQLite Viewer** tab and closes the raw binary buffer.
+- **Schema Explorer & Data Grid:** sidebar tree of Tables (with exact row counts and expandable column types/`PK` badges), Views, Indexes, and Triggers; server-side paginated & sortable data table (`50`–`1000` rows/page), cross-column filter, JSON/BLOB **Cell Inspector**, and **CSV / JSON export**.
+- **SQL Console & Safe Read-Only Default:** `KSyntaxHighlighting` SQL editor (`Ctrl+Enter` to run) synced with your active editor theme, query history, execution timer, Read-Only / Read-Write toggle, Structure & DDL viewer, and live file auto-reload.
+
+Full details: [`kate-sqlite-viewer/README.md`](kate-sqlite-viewer/README.md).
+
+---
+
+## 16. Color Themes, Window Schemes & Aurora Icons (`themes/`, `color-schemes/`, `icons/`)
 
 Complete dark & light visual suite for Kate:
 
@@ -271,7 +285,7 @@ Complete dark & light visual suite for Kate:
 
 ---
 
-## 16. VS Code Keybindings (`kate-vscode-keybindings`)
+## 17. VS Code Keybindings (`kate-vscode-keybindings`)
 
 Optional plugin that brings the usual **VS Code editor shortcuts** to Kate without touching shared KTextEditor/Konsole configuration. It is **disabled by default** and **not part of the default `./install.sh`**; install it explicitly with `./install.sh --only kate-vscode-keybindings`.
 
@@ -462,6 +476,7 @@ cp -a icons/* ~/.local/share/icons/
    - **Custom Cursor (VS Code Style)**
    - **PDF Viewer**
    - **Kate Welcome Dashboard** *(replaces Kate's default Welcome page automatically when enabled)*
+   - **SQLite Viewer** *(auto-opens `.sqlite` / `.sqlite3` / `.db` files as a native database tab)*
    - **VS Code personal keybindings** *(optional, disabled by default)*
 3. Activate your preferred theme:
    - **Editor syntax theme:** **Settings → Editor Color Theme → Aurora Obsidian / Aurora Daylight / Monokai Pro / Cobalt2**

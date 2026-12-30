@@ -1,0 +1,8 @@
+{
+    "KPlugin": {
+        "Name": "SQLite Viewer",
+        "Description": "Native SQLite3 database viewer and SQL console tab for Kate: auto-opens .sqlite/.sqlite3/.db files, browses tables/views/indexes/triggers with row counts, fast server-side pagination, search, sorting, JSON/BLOB cell inspector, syntax-highlighted SQL console (Ctrl+Enter), Read-Only/Read-Write toggle, CSV/JSON export, and live auto-reload.",
+        "Icon": "server-database",
+        "Version": "1.0"
+    }
+}
