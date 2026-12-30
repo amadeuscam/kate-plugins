@@ -16,6 +16,7 @@ add_library(katewelcomeplugin MODULE
     welcomestorage.cpp
     codingtracker.cpp
     envstatuscollector.cpp
+    newsfeedfetcher.cpp
     activitychartwidget.cpp
     dashboardwidget.cpp
 )
@@ -38,6 +39,7 @@ add_executable(test_welcome
     welcomestorage.cpp
     codingtracker.cpp
     envstatuscollector.cpp
+    newsfeedfetcher.cpp
 )
 target_include_directories(test_welcome PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(test_welcome PRIVATE Qt6::Test Qt6::Gui Qt6::Concurrent Qt6::Network)

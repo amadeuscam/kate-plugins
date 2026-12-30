@@ -9,6 +9,7 @@ struct WelcomeSettings {
     int topProjectsCount = 5;   // Number of top folders displayed (3..10)
     bool showEnvStatus = true;  // Show local Kate Copilot & Containers live status pills
     bool showQuickNotes = true; // Show persistent local Scratchpad notes card
+    bool showNewsFeed = true;   // Show optional read-only AI & Programming RSS news card
 
     static QString configFilePath();
     static WelcomeSettings load();
@@ -21,7 +22,8 @@ struct WelcomeSettings {
             && idleTimeoutMinutes == other.idleTimeoutMinutes
             && topProjectsCount == other.topProjectsCount
             && showEnvStatus == other.showEnvStatus
-            && showQuickNotes == other.showQuickNotes;
+            && showQuickNotes == other.showQuickNotes
+            && showNewsFeed == other.showNewsFeed;
     }
     bool operator!=(const WelcomeSettings &other) const { return !(*this == other); }
 };

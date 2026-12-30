@@ -22,6 +22,7 @@ WelcomeSettings WelcomeSettings::load()
     s.topProjectsCount = qBound(3, cfg.value(QStringLiteral("topProjectsCount"), s.topProjectsCount).toInt(), 10);
     s.showEnvStatus = cfg.value(QStringLiteral("showEnvStatus"), s.showEnvStatus).toBool();
     s.showQuickNotes = cfg.value(QStringLiteral("showQuickNotes"), s.showQuickNotes).toBool();
+    s.showNewsFeed = cfg.value(QStringLiteral("showNewsFeed"), s.showNewsFeed).toBool();
     cfg.endGroup();
     return s;
 }
@@ -38,6 +39,7 @@ void WelcomeSettings::save() const
     cfg.setValue(QStringLiteral("topProjectsCount"), qBound(3, topProjectsCount, 10));
     cfg.setValue(QStringLiteral("showEnvStatus"), showEnvStatus);
     cfg.setValue(QStringLiteral("showQuickNotes"), showQuickNotes);
+    cfg.setValue(QStringLiteral("showNewsFeed"), showNewsFeed);
     cfg.endGroup();
     cfg.sync();
 }

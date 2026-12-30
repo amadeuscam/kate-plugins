@@ -1,6 +1,7 @@
 #pragma once
 
 #include "envstatuscollector.h"
+#include "newsfeedfetcher.h"
 #include "welcomesettings.h"
 #include "welcomestorage.h"
 
@@ -57,6 +58,7 @@ private:
     void rebuildProjectsList();
     void rebuildRecentFilesList();
     void rebuildSessionsRow();
+    void rebuildNewsGrid();
     void updateEnvPills();
     void applyStylesheet();
     void openCloneRepoDialog();
@@ -65,9 +67,12 @@ private:
     CodingTracker *m_tracker = nullptr;
     WelcomeSettings m_settings;
     EnvStatusCollector m_envCollector;
+    NewsFeedFetcher m_newsFetcher;
     QMimeDatabase m_mimeDb;
     QHash<QString, ProjectGitBadge> m_projectBadges;
     LocalEnvStatus m_envStatus;
+    QList<NewsItem> m_newsItems;
+    QString m_newsFilter = QStringLiteral("All"); // "All", "AI", "Dev"
 
     QScrollArea *m_scrollArea = nullptr;
     QWidget *m_content = nullptr;
@@ -111,6 +116,16 @@ private:
 
     // Sessions & shortcuts
     QVBoxLayout *m_sessionsLayout = nullptr;
+
+    // AI & Dev News card
+    QFrame *m_newsCard = nullptr;
+    QToolButton *m_newsAllBtn = nullptr;
+    QToolButton *m_newsAiBtn = nullptr;
+    QToolButton *m_newsDevBtn = nullptr;
+    QToolButton *m_newsRefreshBtn = nullptr;
+    QLabel *m_newsStatusLbl = nullptr;
+    class QGridLayout *m_newsGrid = nullptr;
+    bool m_newsTwoCol = true;
 
     // Native Kate QPalette colors
     bool m_applyingTheme = false;

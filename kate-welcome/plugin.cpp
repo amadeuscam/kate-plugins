@@ -122,6 +122,7 @@ private:
     QSpinBox *m_spinTopProjects = nullptr;
     QCheckBox *m_chkEnvStatus = nullptr;
     QCheckBox *m_chkNotes = nullptr;
+    QCheckBox *m_chkNews = nullptr;
 };
 
 class WelcomePluginView : public QObject, public KXMLGUIClient {
@@ -272,6 +273,9 @@ WelcomeConfigPage::WelcomeConfigPage(WelcomePlugin *plugin, QWidget *parent)
     m_chkNotes = new QCheckBox(QStringLiteral("Show Quick Notes (local scratchpad) card"), grp);
     form->addRow(m_chkNotes);
 
+    m_chkNews = new QCheckBox(QStringLiteral("Show AI & Programming News card (read-only public RSS, zero telemetry)"), grp);
+    form->addRow(m_chkNews);
+
     root->addWidget(grp);
 
     auto *dataRow = new QHBoxLayout();
@@ -310,6 +314,7 @@ WelcomeConfigPage::WelcomeConfigPage(WelcomePlugin *plugin, QWidget *parent)
     connect(m_spinTopProjects, QOverload<int>::of(&QSpinBox::valueChanged), this, markChanged);
     connect(m_chkEnvStatus, &QCheckBox::toggled, this, markChanged);
     connect(m_chkNotes, &QCheckBox::toggled, this, markChanged);
+    connect(m_chkNews, &QCheckBox::toggled, this, markChanged);
 
     reset();
 }
@@ -323,6 +328,7 @@ void WelcomeConfigPage::loadToUi(const WelcomeSettings &s)
     m_spinTopProjects->setValue(s.topProjectsCount);
     m_chkEnvStatus->setChecked(s.showEnvStatus);
     m_chkNotes->setChecked(s.showQuickNotes);
+    m_chkNews->setChecked(s.showNewsFeed);
     m_loading = false;
 }
 
@@ -338,6 +344,7 @@ void WelcomeConfigPage::apply()
     s.topProjectsCount = m_spinTopProjects->value();
     s.showEnvStatus = m_chkEnvStatus->isChecked();
     s.showQuickNotes = m_chkNotes->isChecked();
+    s.showNewsFeed = m_chkNews->isChecked();
     m_plugin->applySettings(s);
 }
 

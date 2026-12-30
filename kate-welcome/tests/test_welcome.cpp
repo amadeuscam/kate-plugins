@@ -1,5 +1,6 @@
 #include "codingtracker.h"
 #include "envstatuscollector.h"
+#include "newsfeedfetcher.h"
 #include "welcomesettings.h"
 #include "welcomestorage.h"
 
@@ -133,6 +134,49 @@ private Q_SLOTS:
         QVERIFY(badge.isGitRepo);
         QCOMPARE(badge.branch, QStringLiteral("main"));
         QCOMPARE(badge.dirtyCount, 1);
+    }
+
+    void parseRssAndAtomFeedsAndCache()
+    {
+        const QByteArray rssXml =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<rss version=\"2.0\"><channel><title>HN</title>"
+            "<item><title>New Open-Source LLM Runs on CPU</title>"
+            "<link>https://example.com/llm-cpu</link>"
+            "<pubDate>Wed, 30 Dec 2026 08:00:00 +0000</pubDate></item>"
+            "<item><title>Rust 1.92 Compiler Speedups</title>"
+            "<link>https://example.com/rust</link>"
+            "<pubDate>Wed, 30 Dec 2026 07:00:00 +0000</pubDate></item>"
+            "<item><title>Unsafe Link</title><link>javascript:alert(1)</link></item>"
+            "</channel></rss>";
+
+        const auto rssItems = NewsFeedFetcher::parseFeedXml(rssXml, QStringLiteral("HN"), QStringLiteral("Dev"), 5);
+        QCOMPARE(rssItems.size(), 2); // Unsafe javascript: URL rejected
+        QCOMPARE(rssItems[0].category, QStringLiteral("AI")); // Auto-classified via "LLM"
+        QCOMPARE(rssItems[1].category, QStringLiteral("Dev"));
+        QVERIFY(rssItems[0].publishedSecs > rssItems[1].publishedSecs);
+
+        const QByteArray atomXml =
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+            "<feed xmlns=\"http://www.w3.org/2005/Atom\">"
+            "<entry><title>Hugging Face Inference Update</title>"
+            "<link rel=\"alternate\" href=\"https://huggingface.co/blog/test\"/>"
+            "<updated>2026-12-30T09:00:00Z</updated></entry>"
+            "</feed>";
+        const auto atomItems = NewsFeedFetcher::parseFeedXml(atomXml, QStringLiteral("HF"), QStringLiteral("AI"), 5);
+        QCOMPARE(atomItems.size(), 1);
+        QCOMPARE(atomItems[0].url, QStringLiteral("https://huggingface.co/blog/test"));
+        QCOMPARE(atomItems[0].category, QStringLiteral("AI"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString cachePath = dir.filePath(QStringLiteral("news.json"));
+        QVERIFY(NewsFeedFetcher::saveCache(rssItems, 1800000500, cachePath));
+        qint64 fetchedAt = 0;
+        const auto loaded = NewsFeedFetcher::loadCache(&fetchedAt, cachePath);
+        QCOMPARE(fetchedAt, 1800000500);
+        QCOMPARE(loaded.size(), 2);
+        QCOMPARE(loaded[0].title, rssItems[0].title);
     }
 };
 

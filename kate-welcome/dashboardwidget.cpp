@@ -4,6 +4,7 @@
 #include "codingtracker.h"
 
 #include <QApplication>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -207,6 +208,30 @@ WelcomeDashboardWidget::WelcomeDashboardWidget(CodingTracker *tracker,
         m_envStatus = st;
         updateEnvPills();
     });
+    connect(&m_newsFetcher, &NewsFeedFetcher::newsReady, this, [this](const QList<NewsItem> &items, bool) {
+        m_newsItems = items;
+        if (m_newsStatusLbl) {
+            m_newsStatusLbl->setText(QStringLiteral("Read-only RSS"));
+        }
+        rebuildNewsGrid();
+    });
+    connect(&m_newsFetcher, &NewsFeedFetcher::fetchStateChanged, this, [this](bool fetching) {
+        if (m_newsRefreshBtn) {
+            m_newsRefreshBtn->setEnabled(!fetching);
+        }
+        if (m_newsStatusLbl && fetching && m_newsItems.isEmpty()) {
+            m_newsStatusLbl->setText(QStringLiteral("Loading feeds…"));
+        }
+    });
+    connect(&m_newsFetcher, &NewsFeedFetcher::fetchError, this, [this](const QString &msg) {
+        if (m_newsStatusLbl) {
+            m_newsStatusLbl->setText(QStringLiteral("Offline"));
+        }
+        if (m_newsItems.isEmpty()) {
+            rebuildNewsGrid();
+        }
+        Q_UNUSED(msg);
+    });
 
     if (m_tracker) {
         connect(m_tracker, &CodingTracker::statsUpdated, this, &WelcomeDashboardWidget::refreshActivityOnly);
@@ -248,21 +273,24 @@ void WelcomeDashboardWidget::resizeEvent(QResizeEvent *event)
 
 void WelcomeDashboardWidget::updateResponsiveLayout()
 {
-    if (!m_quickGrid || m_quickButtons.isEmpty()) {
-        return;
-    }
     const int availW = m_scrollArea ? m_scrollArea->viewport()->width() : width();
     const bool wantCompact = (availW > 0 && availW < 920);
-    if (wantCompact == m_compactQuick && m_quickGrid->count() == m_quickButtons.size()) {
-        return;
+    if (m_quickGrid && !m_quickButtons.isEmpty()
+        && (wantCompact != m_compactQuick || m_quickGrid->count() != m_quickButtons.size())) {
+        m_compactQuick = wantCompact;
+        while (QLayoutItem *it = m_quickGrid->takeAt(0)) {
+            delete it;
+        }
+        const int cols = wantCompact ? 3 : 6;
+        for (int i = 0; i < m_quickButtons.size(); ++i) {
+            m_quickGrid->addWidget(m_quickButtons.at(i), i / cols, i % cols);
+        }
     }
-    m_compactQuick = wantCompact;
-    while (QLayoutItem *it = m_quickGrid->takeAt(0)) {
-        delete it;
-    }
-    const int cols = wantCompact ? 3 : 6;
-    for (int i = 0; i < m_quickButtons.size(); ++i) {
-        m_quickGrid->addWidget(m_quickButtons.at(i), i / cols, i % cols);
+
+    const bool wantTwoColNews = (availW <= 0 || availW >= 880);
+    if (wantTwoColNews != m_newsTwoCol) {
+        m_newsTwoCol = wantTwoColNews;
+        rebuildNewsGrid();
     }
 }
 
@@ -326,9 +354,9 @@ void WelcomeDashboardWidget::setupUi()
     privacyBtn->setObjectName(QStringLiteral("WelcomePrivacyBadge"));
     privacyBtn->setIcon(makeShieldIcon(QColor(QStringLiteral("#34d399"))));
     privacyBtn->setIconSize(QSize(13, 13));
-    privacyBtn->setText(QStringLiteral("100% Local · Zero Telemetry"));
+    privacyBtn->setText(QStringLiteral("100% Local Stats · Zero Telemetry"));
     privacyBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    privacyBtn->setToolTip(QStringLiteral("All coding time, project history, pins, and notes are stored strictly on your disk (~/.config/kate-plugins/). No data ever leaves your computer."));
+    privacyBtn->setToolTip(QStringLiteral("All coding time, project history, pins, and notes are stored strictly on your disk (~/.config/kate-plugins/). Zero telemetry — the optional News card only reads public RSS feeds."));
     privacyBtn->setCursor(Qt::PointingHandCursor);
     connect(privacyBtn, &QToolButton::clicked, this, &WelcomeDashboardWidget::openSettingsRequested);
     subRow->addWidget(privacyBtn);
@@ -669,6 +697,73 @@ void WelcomeDashboardWidget::setupUi()
     grid->addLayout(rightCol, 2);
     mainCol->addLayout(grid, 1);
 
+    // ── 4. AI & Programming News Card (Full-width responsive 2-col RSS feed) ──
+    m_newsCard = new QFrame(m_content);
+    m_newsCard->setObjectName(QStringLiteral("WelcomeCard"));
+    auto *newsCardLay = new QVBoxLayout(m_newsCard);
+    newsCardLay->setContentsMargins(14, 12, 14, 12);
+    newsCardLay->setSpacing(8);
+
+    auto *newsHdr = new QHBoxLayout();
+    newsHdr->setSpacing(6);
+    auto *newsTitle = new QLabel(QStringLiteral("AI & Dev News"), m_newsCard);
+    newsTitle->setObjectName(QStringLiteral("WelcomeCardTitle"));
+    newsTitle->setFont(cardTitleFont);
+    newsHdr->addWidget(newsTitle);
+
+    auto makeNewsFilterBtn = [this](const QString &label, const QString &filterKey) {
+        auto *b = new QToolButton(m_newsCard);
+        b->setObjectName(QStringLiteral("WelcomeNewsFilterBtn"));
+        b->setText(label);
+        b->setCheckable(true);
+        b->setChecked(m_newsFilter == filterKey);
+        b->setCursor(Qt::PointingHandCursor);
+        connect(b, &QToolButton::clicked, this, [this, filterKey]() {
+            m_newsFilter = filterKey;
+            if (m_newsAllBtn) {
+                m_newsAllBtn->setChecked(filterKey == QLatin1String("All"));
+            }
+            if (m_newsAiBtn) {
+                m_newsAiBtn->setChecked(filterKey == QLatin1String("AI"));
+            }
+            if (m_newsDevBtn) {
+                m_newsDevBtn->setChecked(filterKey == QLatin1String("Dev"));
+            }
+            rebuildNewsGrid();
+        });
+        return b;
+    };
+
+    m_newsAllBtn = makeNewsFilterBtn(QStringLiteral("All"), QStringLiteral("All"));
+    m_newsAiBtn = makeNewsFilterBtn(QStringLiteral("AI"), QStringLiteral("AI"));
+    m_newsDevBtn = makeNewsFilterBtn(QStringLiteral("Dev"), QStringLiteral("Dev"));
+    newsHdr->addWidget(m_newsAllBtn);
+    newsHdr->addWidget(m_newsAiBtn);
+    newsHdr->addWidget(m_newsDevBtn);
+    newsHdr->addStretch(1);
+
+    m_newsStatusLbl = new QLabel(QStringLiteral("Read-only RSS"), m_newsCard);
+    m_newsStatusLbl->setObjectName(QStringLiteral("WelcomeMutedFooter"));
+    newsHdr->addWidget(m_newsStatusLbl);
+
+    m_newsRefreshBtn = new QToolButton(m_newsCard);
+    m_newsRefreshBtn->setObjectName(QStringLiteral("WelcomeIconBtn"));
+    m_newsRefreshBtn->setIcon(QIcon::fromTheme(QStringLiteral("view-refresh")));
+    m_newsRefreshBtn->setToolTip(QStringLiteral("Refresh AI & Dev RSS feeds"));
+    m_newsRefreshBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_newsRefreshBtn, &QToolButton::clicked, this, [this]() {
+        m_newsFetcher.loadCachedOrFetch(true);
+    });
+    newsHdr->addWidget(m_newsRefreshBtn);
+    newsCardLay->addLayout(newsHdr);
+
+    m_newsGrid = new QGridLayout();
+    m_newsGrid->setHorizontalSpacing(14);
+    m_newsGrid->setVerticalSpacing(4);
+    newsCardLay->addLayout(m_newsGrid);
+
+    mainCol->addWidget(m_newsCard);
+
     hostLayout->addWidget(m_content, 1);
     m_scrollArea->setWidget(scrollHost);
     outer->addWidget(m_scrollArea);
@@ -683,6 +778,9 @@ void WelcomeDashboardWidget::applySettings(const WelcomeSettings &settings)
     }
     if (m_notesCard) {
         m_notesCard->setVisible(m_settings.showQuickNotes);
+    }
+    if (m_newsCard) {
+        m_newsCard->setVisible(m_settings.showNewsFeed);
     }
     if (m_activityFooterLbl) {
         if (m_settings.trackCodingTime) {
@@ -732,6 +830,9 @@ void WelcomeDashboardWidget::refreshAll()
     }
     if (m_settings.showEnvStatus) {
         m_envCollector.refreshLocalEnvStatus();
+    }
+    if (m_settings.showNewsFeed) {
+        m_newsFetcher.loadCachedOrFetch(false);
     }
 }
 
@@ -999,6 +1100,87 @@ void WelcomeDashboardWidget::rebuildSessionsRow()
     m_sessionsLayout->addLayout(wrap);
 }
 
+void WelcomeDashboardWidget::rebuildNewsGrid()
+{
+    if (!m_newsGrid) {
+        return;
+    }
+    clearLayout(m_newsGrid);
+
+    QList<NewsItem> filtered;
+    for (const NewsItem &it : m_newsItems) {
+        if (m_newsFilter != QLatin1String("All") && it.category != m_newsFilter) {
+            continue;
+        }
+        filtered.append(it);
+    }
+
+    if (filtered.isEmpty()) {
+        auto *empty = new QLabel(
+            m_newsFetcher.isFetching()
+                ? QStringLiteral("Loading latest AI & programming headlines…")
+                : QStringLiteral("No headlines available yet. Click refresh or check your internet connection."),
+            m_newsCard);
+        empty->setObjectName(QStringLiteral("WelcomeMutedFooter"));
+        empty->setContentsMargins(6, 10, 6, 10);
+        m_newsGrid->addWidget(empty, 0, 0);
+        return;
+    }
+
+    const int cols = m_newsTwoCol ? 2 : 1;
+    const int limit = std::min<int>(m_newsTwoCol ? 10 : 7, static_cast<int>(filtered.size()));
+
+    for (int i = 0; i < limit; ++i) {
+        const NewsItem &item = filtered.at(i);
+        auto *row = new ClickableRowFrame(m_newsCard);
+        row->setObjectName(QStringLiteral("WelcomeNewsRow"));
+        auto *hl = new QHBoxLayout(row);
+        hl->setContentsMargins(8, 5, 8, 5);
+        hl->setSpacing(8);
+
+        // Source / category pill
+        const QString badgeText = (item.category == QLatin1String("AI") && item.source == QLatin1String("SimonW"))
+            ? QStringLiteral("AI")
+            : item.source;
+        auto *srcPill = new QLabel(badgeText, row);
+        if (item.category == QLatin1String("AI")) {
+            srcPill->setObjectName(item.source == QLatin1String("HF")
+                                       ? QStringLiteral("WelcomeNewsPillHf")
+                                       : QStringLiteral("WelcomeNewsPillAi"));
+        } else {
+            srcPill->setObjectName(item.source == QLatin1String("HN")
+                                       ? QStringLiteral("WelcomeNewsPillHn")
+                                       : QStringLiteral("WelcomeNewsPillDev"));
+        }
+        srcPill->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        hl->addWidget(srcPill);
+
+        auto *titleLbl = new QLabel(item.title, row);
+        titleLbl->setObjectName(QStringLiteral("WelcomeItemName"));
+        titleLbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        hl->addWidget(titleLbl, 1);
+
+        if (item.publishedSecs > 0) {
+            auto *ageLbl = new QLabel(WelcomeStorage::formatRelativeTime(item.publishedSecs), row);
+            ageLbl->setObjectName(QStringLiteral("WelcomeMutedFooter"));
+            ageLbl->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+            hl->addWidget(ageLbl);
+        }
+
+        row->setToolTip(QStringLiteral("%1\n[%2 · %3]\n%4").arg(item.title, item.source, item.category, item.url));
+        const QString articleUrl = item.url;
+        connect(row, &ClickableRowFrame::clicked, this, [articleUrl]() {
+            QDesktopServices::openUrl(QUrl(articleUrl));
+        });
+
+        m_newsGrid->addWidget(row, i / cols, i % cols);
+    }
+    m_newsGrid->setColumnStretch(0, 1);
+    if (cols == 2) {
+        m_newsGrid->setColumnStretch(1, 1);
+    }
+}
+
 void WelcomeDashboardWidget::updateEnvPills()
 {
     if (m_copilotPill) {
@@ -1189,8 +1371,15 @@ void WelcomeDashboardWidget::applyStylesheet()
                       "#WelcomeCardTitle { color: %2; }"
                       "#WelcomeCountPill { background-color: rgba(%7,%8,%9,0.18); color: %5; border-radius: 8px; padding: 1px 7px; font-weight: 600; }"
                       "#WelcomeLocalPill { background-color: rgba(52,211,153,0.14); color: #34d399; border-radius: 8px; padding: 1px 7px; font-weight: 600; }"
-                      "#WelcomeProjectRow, #WelcomeFileRow { background: transparent; border: 1px solid transparent; border-radius: 6px; }"
-                      "#WelcomeProjectRow:hover, #WelcomeFileRow:hover { background-color: %11; border-color: %4; }"
+                      "#WelcomeProjectRow, #WelcomeFileRow, #WelcomeNewsRow { background: transparent; border: 1px solid transparent; border-radius: 6px; }"
+                      "#WelcomeProjectRow:hover, #WelcomeFileRow:hover, #WelcomeNewsRow:hover { background-color: %11; border-color: %4; }"
+                      "#WelcomeNewsFilterBtn { background: transparent; color: %6; border: 1px solid transparent; border-radius: 10px; padding: 2px 9px; font-weight: 600; }"
+                      "#WelcomeNewsFilterBtn:hover { color: %2; background-color: rgba(128,128,128,0.16); }"
+                      "#WelcomeNewsFilterBtn:checked { color: %5; background-color: rgba(%7,%8,%9,0.20); border-color: %5; }"
+                      "#WelcomeNewsPillAi { background-color: rgba(167,139,250,0.18); color: #c4b5fd; border-radius: 5px; padding: 1px 6px; font-weight: 600; }"
+                      "#WelcomeNewsPillHf { background-color: rgba(245,158,11,0.18); color: #fbbf24; border-radius: 5px; padding: 1px 6px; font-weight: 600; }"
+                      "#WelcomeNewsPillHn { background-color: rgba(249,115,22,0.18); color: #fb923c; border-radius: 5px; padding: 1px 6px; font-weight: 600; }"
+                      "#WelcomeNewsPillDev { background-color: rgba(56,189,248,0.18); color: #38bdf8; border-radius: 5px; padding: 1px 6px; font-weight: 600; }"
                       "#WelcomeItemName { color: %2; }"
                       "#WelcomeBranchPill { background-color: rgba(%7,%8,%9,0.18); color: %5; border-radius: 6px; padding: 1px 6px; font-weight: 600; }"
                       "#WelcomeDirtyPill { background-color: rgba(251,191,36,0.18); color: #fbbf24; border-radius: 6px; padding: 1px 6px; font-weight: 600; }"
