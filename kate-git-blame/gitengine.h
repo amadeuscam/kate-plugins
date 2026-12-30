@@ -84,6 +84,16 @@ struct GitStashInfo {
     qint64 timestamp = 0;
 };
 
+struct GitCommitContext {
+    bool hasChanges = false;
+    bool stagedOnly = false;
+    QString branch;
+    QString statusSummary;
+    QString diffStat;
+    QString diffText;
+    QStringList recentCommits;
+};
+
 class GitEngine {
 public:
     // Pure parsers (unit-tested directly)
@@ -112,6 +122,7 @@ public:
                                               const QString &hash,
                                               const QString &relFilePath = {});
     static QString loadCommitQuickStat(const QString &repoRoot, const QString &hash);
+    static GitCommitContext loadCommitContext(const QString &repoRoot, int maxDiffChars = 12000);
     static QString loadWorkingDiff(const QString &repoRoot, const QString &relFilePath, bool staged);
     static QString loadCompareWithWorking(const QString &repoRoot, const QString &hash, const QString &relFilePath);
     static QString loadFileAtRevision(const QString &repoRoot, const QString &hash, const QString &relFilePath, QString *errorOut = nullptr);

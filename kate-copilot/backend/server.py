@@ -27,11 +27,14 @@ from providers import PROVIDER_CLASSES, create_provider  # noqa: E402
 from providers.base import (  # noqa: E402
     ChatMessage,
     ChatRequest,
+    CommitMessageRequest,
     CompletionRequest,
     ExtraFileContext,
     InlineEditRequest,
     ProviderError,
+    build_commit_message_messages,
     build_inline_edit_messages,
+    clean_commit_message,
     clean_inline_edit,
 )
 from providers.github_copilot import get_copilot_lsp_bridge  # noqa: E402
@@ -286,6 +289,10 @@ class CopilotRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/edit":
             self._handle_edit(body, state.get_config())
+            return
+
+        if path == "/commit-message":
+            self._handle_commit_message(body, state.get_config())
             return
 
         if path == "/copilot/signin":
@@ -578,6 +585,74 @@ class CopilotRequestHandler(BaseHTTPRequestHandler):
                 write_sse({"error": str(exc), "done": True})
             except OSError:
                 pass
+
+    def _handle_commit_message(self, body: dict[str, Any], cfg: dict[str, Any]) -> None:
+        chat_cfg = cfg["chat"]
+        provider_name = str(body.get("provider") or chat_cfg["provider"])
+        model = str(body.get("model") or chat_cfg["model"])
+        diff = str(body.get("diff") or "")
+        status_summary = str(body.get("status_summary") or "")
+        diff_stat = str(body.get("diff_stat") or "")
+        if not diff.strip() and not status_summary.strip() and not diff_stat.strip():
+            self._send_json({"error": "No git changes provided to summarize"}, status=HTTPStatus.BAD_REQUEST)
+            return
+
+        raw_recent = body.get("recent_commits") or []
+        recent_commits = [str(c) for c in raw_recent[:5]] if isinstance(raw_recent, list) else []
+
+        cm_req = CommitMessageRequest(
+            diff=diff,
+            status_summary=status_summary,
+            diff_stat=diff_stat,
+            branch=str(body.get("branch") or ""),
+            staged_only=bool(body.get("staged_only", True)),
+            recent_commits=recent_commits,
+            model=model,
+            max_tokens=(
+                int(body["max_tokens"])
+                if body.get("max_tokens") is not None
+                else int(chat_cfg.get("max_tokens", 0))
+            ),
+            temperature=float(body.get("temperature", 0.2)),
+        )
+        system_prompt, user_prompt = build_commit_message_messages(cm_req)
+        chat_req = ChatRequest(
+            messages=[ChatMessage(role="user", content=user_prompt)],
+            system_prompt=system_prompt,
+            model=model,
+            max_tokens=cm_req.max_tokens,
+            temperature=cm_req.temperature,
+            context={"inline_edit_mode": True},
+        )
+
+        t0 = time.monotonic()
+        try:
+            provider = create_provider(provider_name, cfg)
+            raw_full = "".join(provider.stream_chat(chat_req))
+            cleaned = clean_commit_message(raw_full)
+            state: CopilotState = self.server.state  # type: ignore[attr-defined]
+            state.usage.record_chat(provider_name, model, len(system_prompt) + len(user_prompt), len(raw_full))
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            if not cleaned:
+                self._send_json(
+                    {"error": "Model returned an empty commit message", "message": "", "provider": provider_name, "model": model},
+                    status=HTTPStatus.BAD_GATEWAY,
+                )
+                return
+            self._send_json(
+                {
+                    "message": cleaned,
+                    "provider": provider_name,
+                    "model": model,
+                    "latency_ms": elapsed_ms,
+                }
+            )
+        except ProviderError as exc:
+            LOG.warning("Commit message error (%s/%s): %s", provider_name, model, exc)
+            self._send_json({"error": str(exc), "message": ""}, status=exc.status_code)
+        except Exception as exc:  # noqa: BLE001
+            LOG.exception("Unexpected error in /commit-message")
+            self._send_json({"error": str(exc), "message": ""}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
 
 
 def main(argv: list[str] | None = None) -> int:

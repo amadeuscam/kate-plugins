@@ -567,6 +567,202 @@ QString GitEngine::loadCommitQuickStat(const QString &repoRoot, const QString &h
     return QString::fromUtf8(out).trimmed();
 }
 
+namespace {
+bool isNoisyDiffFile(const QString &relPath)
+{
+    const QString lower = relPath.toLower();
+    static const QStringList kNoisyNames = {
+        QStringLiteral("package-lock.json"),
+        QStringLiteral("yarn.lock"),
+        QStringLiteral("pnpm-lock.yaml"),
+        QStringLiteral("uv.lock"),
+        QStringLiteral("cargo.lock"),
+        QStringLiteral("poetry.lock"),
+        QStringLiteral("composer.lock"),
+        QStringLiteral("gemfile.lock"),
+    };
+    const QString base = QFileInfo(lower).fileName();
+    if (kNoisyNames.contains(base)) {
+        return true;
+    }
+    static const QStringList kNoisyExts = {
+        QStringLiteral(".lock"),
+        QStringLiteral(".min.js"),
+        QStringLiteral(".min.css"),
+        QStringLiteral(".map"),
+        QStringLiteral(".bin"),
+        QStringLiteral(".pyc"),
+        QStringLiteral(".pyo"),
+        QStringLiteral(".sqlite"),
+        QStringLiteral(".sqlite3"),
+        QStringLiteral(".db"),
+        QStringLiteral(".pdf"),
+        QStringLiteral(".png"),
+        QStringLiteral(".jpg"),
+        QStringLiteral(".jpeg"),
+        QStringLiteral(".gif"),
+        QStringLiteral(".webp"),
+        QStringLiteral(".ico"),
+        QStringLiteral(".zip"),
+        QStringLiteral(".gz"),
+        QStringLiteral(".tar"),
+        QStringLiteral(".so"),
+        QStringLiteral(".o"),
+        QStringLiteral(".a"),
+        QStringLiteral(".woff"),
+        QStringLiteral(".woff2"),
+        QStringLiteral(".ttf"),
+    };
+    for (const QString &ext : kNoisyExts) {
+        if (lower.endsWith(ext)) {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+GitCommitContext GitEngine::loadCommitContext(const QString &repoRoot, int maxDiffChars)
+{
+    GitCommitContext ctx;
+    if (repoRoot.isEmpty()) {
+        return ctx;
+    }
+
+    QList<GitStatusEntry> entries;
+    const GitRepoSummary summary = loadStatus(repoRoot, &entries);
+    if (!summary.valid || entries.isEmpty()) {
+        return ctx;
+    }
+
+    ctx.hasChanges = true;
+    ctx.branch = summary.branch;
+    ctx.stagedOnly = (summary.stagedCount > 0);
+
+    // Collect recent commit subjects to match repo conventions (skip silently on unborn repo)
+    if (!summary.unbornHead) {
+        QByteArray logOut;
+        if (runGit(repoRoot, {QStringLiteral("log"), QStringLiteral("-n"), QStringLiteral("5"), QStringLiteral("--format=%s")}, &logOut, nullptr, true, 4000)) {
+            const QStringList lines = QString::fromUtf8(logOut).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            for (const QString &ln : lines) {
+                const QString trimmed = ln.trimmed();
+                if (!trimmed.isEmpty()) {
+                    ctx.recentCommits.append(trimmed);
+                }
+            }
+        }
+    }
+
+    // Filter target entries: staged only if anything is staged, otherwise working tree changes
+    QList<GitStatusEntry> targets;
+    targets.reserve(entries.size());
+    for (const GitStatusEntry &e : entries) {
+        if (ctx.stagedOnly) {
+            if (e.isStaged) {
+                targets.append(e);
+            }
+        } else {
+            if (e.isUnstaged || e.isUntracked) {
+                targets.append(e);
+            }
+        }
+    }
+    if (targets.isEmpty()) {
+        ctx.hasChanges = false;
+        return ctx;
+    }
+
+    // Build concise status list (capped to 60 lines)
+    QStringList statusLines;
+    constexpr int kMaxStatusLines = 60;
+    for (int i = 0; i < targets.size() && i < kMaxStatusLines; ++i) {
+        const GitStatusEntry &e = targets.at(i);
+        const QChar code = ctx.stagedOnly ? e.indexStatus : (e.isUntracked ? QLatin1Char('A') : e.workTreeStatus);
+        statusLines.append(QStringLiteral("%1 %2").arg(code, e.path));
+    }
+    if (targets.size() > kMaxStatusLines) {
+        statusLines.append(QStringLiteral("... (+%1 more files)").arg(targets.size() - kMaxStatusLines));
+    }
+    ctx.statusSummary = statusLines.join(QLatin1Char('\n'));
+
+    // Stat summary
+    {
+        QStringList statArgs = {QStringLiteral("diff"), QStringLiteral("--stat=100,80"), QStringLiteral("--no-color")};
+        if (ctx.stagedOnly) {
+            statArgs << QStringLiteral("--cached");
+        }
+        QByteArray statOut;
+        if (runGit(repoRoot, statArgs, &statOut, nullptr, true, 6000)) {
+            ctx.diffStat = QString::fromUtf8(statOut).trimmed();
+        }
+    }
+
+    // Budgeted unified diff across meaningful (non-noisy) files
+    const int budgetTotal = std::max(1000, maxDiffChars);
+    const int perFileCap = std::min(2400, budgetTotal / 2);
+    int remaining = budgetTotal;
+    int filesIncluded = 0;
+    constexpr int kMaxPatchFiles = 15;
+    QStringList diffChunks;
+
+    for (const GitStatusEntry &e : targets) {
+        if (remaining < 200 || filesIncluded >= kMaxPatchFiles) {
+            break;
+        }
+        if (isNoisyDiffFile(e.path)) {
+            continue;
+        }
+
+        QString chunk;
+        if (ctx.stagedOnly || !e.isUntracked) {
+            QStringList diffArgs = {QStringLiteral("diff"), QStringLiteral("--unified=2"), QStringLiteral("--no-color"), QStringLiteral("--no-ext-diff")};
+            if (ctx.stagedOnly) {
+                diffArgs << QStringLiteral("--cached");
+            }
+            diffArgs << QStringLiteral("--") << e.path;
+            QByteArray out;
+            if (runGit(repoRoot, diffArgs, &out, nullptr, true, 5000) && !out.isEmpty()) {
+                chunk = QString::fromUtf8(out);
+            }
+        } else {
+            // Untracked text file snippet
+            const QString abs = QDir(repoRoot).filePath(e.path);
+            const QFileInfo fi(abs);
+            if (!fi.isDir() && fi.isReadable()) {
+                QFile f(abs);
+                if (f.open(QIODevice::ReadOnly)) {
+                    const QByteArray raw = f.read(4096);
+                    if (!raw.contains('\0') && !raw.isEmpty()) {
+                        const QStringList lines = QString::fromUtf8(raw).split(QLatin1Char('\n'));
+                        const int maxLines = std::min<int>(45, static_cast<int>(lines.size()));
+                        chunk = QStringLiteral("diff --git a/%1 b/%1\nnew file\n--- /dev/null\n+++ b/%1\n").arg(e.path);
+                        for (int li = 0; li < maxLines; ++li) {
+                            chunk += QLatin1Char('+') + lines.at(li) + QLatin1Char('\n');
+                        }
+                        if (lines.size() > maxLines || fi.size() > 4096) {
+                            chunk += QStringLiteral("... [new file truncated]\n");
+                        }
+                    }
+                }
+            }
+        }
+
+        if (chunk.trimmed().isEmpty()) {
+            continue;
+        }
+        const int cap = std::min(perFileCap, remaining);
+        if (chunk.size() > cap) {
+            chunk = chunk.left(cap) + QStringLiteral("\n... [file diff truncated]\n");
+        }
+        diffChunks.append(chunk);
+        remaining -= chunk.size();
+        ++filesIncluded;
+    }
+
+    ctx.diffText = diffChunks.join(QLatin1Char('\n'));
+    return ctx;
+}
+
 QString GitEngine::loadWorkingDiff(const QString &repoRoot, const QString &relFilePath, bool staged)
 {
     if (repoRoot.isEmpty() || relFilePath.isEmpty()) {

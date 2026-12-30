@@ -1,3 +1,4 @@
+#include "aicommitgenerator.h"
 #include "blameparser.h"
 #include "gitdiffparser.h"
 #include "gitengine.h"
@@ -233,6 +234,71 @@ private Q_SLOTS:
         QCOMPARE(split.size(), 4);
         QVERIFY(split[1].hasLeft && split[1].hasRight); // Paired modified line
         QVERIFY(!split[2].hasLeft && split[2].hasRight); // Extra inserted line on right only
+    }
+
+    void aiCommitContextAndCleaner()
+    {
+        QCOMPARE(AiCommitGenerator::cleanCommitMessage(QStringLiteral("<think>\nThinking...\n</think>\n\n`feat(git): add AI summary`")),
+                 QStringLiteral("feat(git): add AI summary"));
+        QCOMPARE(AiCommitGenerator::cleanCommitMessage(QStringLiteral("Commit message: \"Fix alignment bug\"\n\nMore details")),
+                 QStringLiteral("Fix alignment bug"));
+        QCOMPARE(AiCommitGenerator::cleanCommitMessage(QStringLiteral("```\n- Add sparkles button\n```")),
+                 QStringLiteral("Add sparkles button"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        auto run = [&](const QStringList &args) {
+            QProcess p;
+            p.setWorkingDirectory(dir.path());
+            p.start(QStringLiteral("git"), args);
+            QVERIFY(p.waitForFinished() && p.exitCode() == 0);
+        };
+        run({QStringLiteral("init"), QStringLiteral("-q")});
+        run({QStringLiteral("config"), QStringLiteral("user.name"), QStringLiteral("Dev")});
+        run({QStringLiteral("config"), QStringLiteral("user.email"), QStringLiteral("dev@example.invalid")});
+
+        // Initial commit so recentCommits is populated
+        {
+            QFile f(dir.filePath(QStringLiteral("app.py")));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("def run():\n    return 1\n");
+        }
+        run({QStringLiteral("add"), QStringLiteral("app.py")});
+        run({QStringLiteral("commit"), QStringLiteral("-qm"), QStringLiteral("feat: initial app")});
+
+        // Clean working tree -> hasChanges == false
+        const GitCommitContext cleanCtx = GitEngine::loadCommitContext(dir.path());
+        QVERIFY(!cleanCtx.hasChanges);
+
+        // Unstaged edit + lockfile (lockfile listed in statusSummary, skipped in diffText)
+        {
+            QFile f(dir.filePath(QStringLiteral("app.py")));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("def run():\n    return 42\n");
+        }
+        {
+            QFile lf(dir.filePath(QStringLiteral("uv.lock")));
+            QVERIFY(lf.open(QIODevice::WriteOnly));
+            lf.write("huge lockfile content\n");
+        }
+        const GitCommitContext workingCtx = GitEngine::loadCommitContext(dir.path());
+        QVERIFY(workingCtx.hasChanges);
+        QVERIFY(!workingCtx.stagedOnly);
+        QCOMPARE(workingCtx.recentCommits.size(), 1);
+        QCOMPARE(workingCtx.recentCommits.first(), QStringLiteral("feat: initial app"));
+        QVERIFY(workingCtx.statusSummary.contains(QStringLiteral("app.py")));
+        QVERIFY(workingCtx.statusSummary.contains(QStringLiteral("uv.lock")));
+        QVERIFY(workingCtx.diffText.contains(QStringLiteral("+    return 42")));
+        QVERIFY(!workingCtx.diffText.contains(QStringLiteral("huge lockfile content")));
+
+        // Stage app.py -> stagedOnly == true and focuses strictly on staged diff
+        run({QStringLiteral("add"), QStringLiteral("app.py")});
+        const GitCommitContext stagedCtx = GitEngine::loadCommitContext(dir.path());
+        QVERIFY(stagedCtx.hasChanges);
+        QVERIFY(stagedCtx.stagedOnly);
+        QVERIFY(stagedCtx.statusSummary.contains(QStringLiteral("app.py")));
+        QVERIFY(!stagedCtx.statusSummary.contains(QStringLiteral("uv.lock")));
+        QVERIFY(stagedCtx.diffText.contains(QStringLiteral("+    return 42")));
     }
 };
 

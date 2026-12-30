@@ -1,5 +1,6 @@
 #include "gitlenswidget.h"
 
+#include "aicommitgenerator.h"
 #include "blameparser.h"
 #include "gitdelegates.h"
 #include "gitdiffwidget.h"
@@ -49,6 +50,62 @@ QColor blendColors(const QColor &a, const QColor &b, qreal t)
     return QColor::fromRgbF(a.redF() * (1.0 - k) + b.redF() * k,
                             a.greenF() * (1.0 - k) + b.greenF() * k,
                             a.blueF() * (1.0 - k) + b.blueF() * k);
+}
+
+QIcon makeSparklesIcon(const QColor &color, bool busy = false, int phase = 0)
+{
+    QIcon icon;
+    const auto renderSize = [&](int sz) {
+        QPixmap pm(sz * 2, sz * 2);
+        pm.setDevicePixelRatio(2.0);
+        pm.fill(Qt::transparent);
+
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.scale(sz / 16.0, sz / 16.0);
+
+        auto drawFourPointStar = [&](qreal cx, qreal cy, qreal outerR, qreal innerR, const QColor &c) {
+            QPainterPath star;
+            star.moveTo(cx, cy - outerR);
+            star.quadTo(cx + innerR, cy - innerR, cx + outerR, cy);
+            star.quadTo(cx + innerR, cy + innerR, cx, cy + outerR);
+            star.quadTo(cx - innerR, cy + innerR, cx - outerR, cy);
+            star.quadTo(cx - innerR, cy - innerR, cx, cy - outerR);
+            star.closeSubpath();
+            p.setPen(Qt::NoPen);
+            p.setBrush(c);
+            p.drawPath(star);
+        };
+
+        if (busy) {
+            // Subtle animated sparkle pulse while generating
+            const qreal alphas[3] = {
+                (phase % 3 == 0) ? 1.0 : 0.45,
+                (phase % 3 == 1) ? 1.0 : 0.45,
+                (phase % 3 == 2) ? 1.0 : 0.45,
+            };
+            QColor c0 = color;
+            c0.setAlphaF(alphas[0]);
+            QColor c1 = color;
+            c1.setAlphaF(alphas[1]);
+            QColor c2 = color;
+            c2.setAlphaF(alphas[2]);
+            drawFourPointStar(7.0, 8.2, 5.2, 0.9, c0);
+            drawFourPointStar(12.6, 3.6, 2.6, 0.45, c1);
+            drawFourPointStar(12.8, 12.2, 2.0, 0.35, c2);
+        } else {
+            drawFourPointStar(6.8, 8.2, 5.2, 0.9, color);
+            QColor secondary = color;
+            secondary.setAlphaF(0.88);
+            drawFourPointStar(12.6, 3.6, 2.5, 0.45, secondary);
+            drawFourPointStar(12.6, 12.2, 1.9, 0.35, secondary);
+        }
+
+        icon.addPixmap(pm);
+    };
+    renderSize(16);
+    renderSize(20);
+    return icon;
 }
 
 struct CompactTreeNode {
@@ -383,7 +440,37 @@ GitLensWidget::GitLensWidget(QWidget *parent)
         }
     });
 
+    m_aiGenerator = new AiCommitGenerator(this);
+    connect(m_aiGenerator, &AiCommitGenerator::busyChanged, this, [this](bool) {
+        updateAiCommitButtonUi();
+    });
+    connect(m_aiGenerator, &AiCommitGenerator::generated, this, [this](const QString &msg, const QString &, const QString &model, bool stagedOnly) {
+        if (m_commitMsgEdit) {
+            m_commitMsgEdit->setText(msg);
+            m_commitMsgEdit->setFocus();
+            m_commitMsgEdit->selectAll();
+        }
+        const QString tag = model.isEmpty() ? QStringLiteral("AI") : model;
+        if (stagedOnly) {
+            showToast(QStringLiteral("AI commit message ready (%1)").arg(tag));
+        } else {
+            showToast(QStringLiteral("AI summary from working changes (%1) — stage files to commit").arg(tag));
+        }
+    });
+    connect(m_aiGenerator, &AiCommitGenerator::failed, this, [this](const QString &err) {
+        showToast(err, true);
+    });
+
+    m_aiAnimTimer.setInterval(180);
+    connect(&m_aiAnimTimer, &QTimer::timeout, this, [this]() {
+        m_aiAnimPhase = (m_aiAnimPhase + 1) % 3;
+        if (m_aiCommitBtn) {
+            m_aiCommitBtn->setIcon(makeSparklesIcon(m_accentCol, true, m_aiAnimPhase));
+        }
+    });
+
     applyStylesheet();
+    updateAiCommitButtonUi();
 }
 
 GitLensWidget::~GitLensWidget()
@@ -392,6 +479,10 @@ GitLensWidget::~GitLensWidget()
     ++m_commitGen;
     ++m_historyGen;
     ++m_detailGen;
+    ++m_aiGen;
+    if (m_aiGenerator) {
+        m_aiGenerator->cancel();
+    }
     m_pool.waitForDone(2000);
 }
 
@@ -415,6 +506,18 @@ void GitLensWidget::changeEvent(QEvent *event)
         && (event->type() == QEvent::ApplicationPaletteChange || event->type() == QEvent::FontChange)) {
         QTimer::singleShot(0, this, [this]() { applyTheme(KSyntaxHighlighting::Theme{}); });
     }
+}
+
+bool GitLensWidget::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_commitMsgEdit && m_commitInputFrame && event) {
+        if (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut) {
+            m_commitInputFrame->setProperty("focused", event->type() == QEvent::FocusIn);
+            m_commitInputFrame->style()->unpolish(m_commitInputFrame);
+            m_commitInputFrame->style()->polish(m_commitInputFrame);
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void GitLensWidget::watchGitDir(const QString &repoRoot)
@@ -686,10 +789,32 @@ void GitLensWidget::setupUi()
     commitBox->setContentsMargins(6, 0, 6, 0);
     commitBox->setSpacing(4);
 
-    m_commitMsgEdit = new QLineEdit(statusTab);
+    // Unified VS Code-style commit input with trailing AI Sparkles button inside the box
+    m_commitInputFrame = new QFrame(statusTab);
+    m_commitInputFrame->setObjectName(QStringLiteral("GitCommitInputFrame"));
+    m_commitInputFrame->setProperty("focused", false);
+    auto *commitInputLayout = new QHBoxLayout(m_commitInputFrame);
+    commitInputLayout->setContentsMargins(0, 0, 2, 0);
+    commitInputLayout->setSpacing(0);
+
+    m_commitMsgEdit = new QLineEdit(m_commitInputFrame);
+    m_commitMsgEdit->setObjectName(QStringLiteral("GitCommitMsgEdit"));
     m_commitMsgEdit->setPlaceholderText(QStringLiteral("Commit message (Enter to commit staged)…"));
+    m_commitMsgEdit->installEventFilter(this);
     connect(m_commitMsgEdit, &QLineEdit::returnPressed, this, &GitLensWidget::doCommit);
-    commitBox->addWidget(m_commitMsgEdit, 1);
+    commitInputLayout->addWidget(m_commitMsgEdit, 1);
+
+    m_aiCommitBtn = new QToolButton(m_commitInputFrame);
+    m_aiCommitBtn->setObjectName(QStringLiteral("GitAiCommitBtn"));
+    m_aiCommitBtn->setAutoRaise(true);
+    m_aiCommitBtn->setFixedSize(24, 22);
+    m_aiCommitBtn->setIconSize(QSize(15, 15));
+    m_aiCommitBtn->setCursor(Qt::PointingHandCursor);
+    m_aiCommitBtn->setToolTip(QStringLiteral("Generate commit message with AI (Kate Copilot)"));
+    connect(m_aiCommitBtn, &QToolButton::clicked, this, &GitLensWidget::doGenerateCommitMessage);
+    commitInputLayout->addWidget(m_aiCommitBtn);
+
+    commitBox->addWidget(m_commitInputFrame, 1);
 
     m_commitBtn = new QPushButton(QStringLiteral("Commit"), statusTab);
     connect(m_commitBtn, &QPushButton::clicked, this, &GitLensWidget::doCommit);
@@ -1003,6 +1128,14 @@ void GitLensWidget::setRepositoryRoot(const QString &repoRoot, bool userPinned)
         m_userPinned = !cleaned.isEmpty();
     }
     const bool changed = (cleaned != m_repoRoot);
+    if (changed) {
+        ++m_aiGen;
+        m_aiContextLoading = false;
+        if (m_aiGenerator) {
+            m_aiGenerator->cancel();
+        }
+        updateAiCommitButtonUi();
+    }
     m_repoRoot = cleaned;
     if (!m_activeAbsFile.isEmpty() && !m_repoRoot.isEmpty()) {
         m_activeRelFile = GitEngine::relativePathInRepo(m_repoRoot, m_activeAbsFile);
@@ -1494,6 +1627,9 @@ void GitLensWidget::updateChangesToolbarState()
     }
     if (m_commitBtn) {
         m_commitBtn->setEnabled(!m_repoRoot.isEmpty());
+    }
+    if (m_aiCommitBtn) {
+        m_aiCommitBtn->setEnabled(!m_repoRoot.isEmpty() && !m_statusEntries.isEmpty());
     }
 }
 
@@ -2101,6 +2237,79 @@ void GitLensWidget::doCommit()
     }
 }
 
+void GitLensWidget::updateAiCommitButtonUi()
+{
+    const bool busy = m_aiContextLoading || (m_aiGenerator && m_aiGenerator->isBusy());
+    if (m_aiCommitBtn) {
+        if (busy) {
+            m_aiCommitBtn->setToolTip(QStringLiteral("Generating commit message… Click to cancel"));
+            if (!m_aiAnimTimer.isActive()) {
+                m_aiAnimPhase = 0;
+                m_aiAnimTimer.start();
+            }
+            m_aiCommitBtn->setIcon(makeSparklesIcon(m_accentCol, true, m_aiAnimPhase));
+        } else {
+            m_aiAnimTimer.stop();
+            m_aiCommitBtn->setToolTip(QStringLiteral("Generate commit message with AI (Kate Copilot)"));
+            m_aiCommitBtn->setIcon(makeSparklesIcon(m_accentCol, false, 0));
+        }
+    }
+    if (m_commitMsgEdit) {
+        m_commitMsgEdit->setPlaceholderText(
+            busy ? QStringLiteral("Generating commit message with AI…")
+                 : QStringLiteral("Commit message (Enter to commit staged)…"));
+    }
+}
+
+void GitLensWidget::doGenerateCommitMessage()
+{
+    if (m_repoRoot.isEmpty()) {
+        showToast(QStringLiteral("Open a Git repository first."), true);
+        return;
+    }
+
+    // Clicking while busy cancels the in-flight request cleanly
+    if (m_aiContextLoading || (m_aiGenerator && m_aiGenerator->isBusy())) {
+        ++m_aiGen;
+        m_aiContextLoading = false;
+        if (m_aiGenerator) {
+            m_aiGenerator->cancel();
+        }
+        updateAiCommitButtonUi();
+        showToast(QStringLiteral("AI commit generation cancelled"));
+        return;
+    }
+
+    const quint64 gen = ++m_aiGen;
+    const QString root = m_repoRoot;
+    m_aiContextLoading = true;
+    updateAiCommitButtonUi();
+
+    QPointer<GitLensWidget> self(this);
+    (void)QtConcurrent::run(&m_pool, [self, root, gen]() {
+        const GitCommitContext ctx = GitEngine::loadCommitContext(root, 12000);
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            self,
+            [self, ctx, gen]() {
+                if (!self || gen != self->m_aiGen) {
+                    return;
+                }
+                self->m_aiContextLoading = false;
+                if (!ctx.hasChanges) {
+                    self->updateAiCommitButtonUi();
+                    self->showToast(QStringLiteral("No staged or modified files to summarize."), true);
+                    return;
+                }
+                self->m_aiGenerator->generate(ctx);
+                self->updateAiCommitButtonUi();
+            },
+            Qt::QueuedConnection);
+    });
+}
+
 void GitLensWidget::showToast(const QString &msg, bool isError)
 {
     if (!m_toastLbl) {
@@ -2162,6 +2371,7 @@ void GitLensWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
     }
 
     applyStylesheet();
+    updateAiCommitButtonUi();
     m_commitsList->viewport()->update();
     m_statusTree->viewport()->update();
     m_commitFilesTree->viewport()->update();
@@ -2200,6 +2410,11 @@ void GitLensWidget::applyStylesheet()
                       "QTreeView#GitFilesTree::branch:!has-children:!has-siblings:adjoins-item { border-image: none; image: none; }"
                       "QLineEdit { background-color: %8; color: %3; border: 1px solid %2; border-radius: 4px; padding: 4px 7px; }"
                       "QLineEdit:focus { border-color: %4; }"
+                      "#GitCommitInputFrame { background-color: %8; border: 1px solid %2; border-radius: 4px; }"
+                      "#GitCommitInputFrame[focused=\"true\"] { border-color: %4; }"
+                      "QLineEdit#GitCommitMsgEdit { background: transparent; border: 0; border-radius: 0px; padding: 4px 2px 4px 7px; }"
+                      "QToolButton#GitAiCommitBtn { background: transparent; border: 0; border-radius: 3px; padding: 2px; }"
+                      "QToolButton#GitAiCommitBtn:hover { background-color: rgba(%5,%6,%7,0.22); }"
                       "QPushButton { background-color: %11; color: %3; border: 1px solid %2; border-radius: 4px; padding: 4px 10px; font-weight: 600; }"
                       "QPushButton:hover { border-color: %4; background-color: rgba(%5,%6,%7,0.22); }"
                       "QToolButton { color: %3; border: 1px solid transparent; border-radius: 4px; padding: 2px 5px; }"

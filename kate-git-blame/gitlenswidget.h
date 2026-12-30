@@ -11,10 +11,12 @@
 #include <QTimer>
 #include <QWidget>
 
+class AiCommitGenerator;
 class GitDiffWidget;
 class GitFileRowDelegate;
 class GitHistoryDelegate;
 class QCheckBox;
+class QFrame;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -59,6 +61,7 @@ Q_SIGNALS:
 protected:
     void showEvent(QShowEvent *event) override;
     void changeEvent(QEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void setupUi();
@@ -88,6 +91,8 @@ private:
 
     void openRepoDialog();
     void doCommit();
+    void doGenerateCommitMessage();
+    void updateAiCommitButtonUi();
     void doStageAll();
     void doStageSelected();
     void doUnstageSelected();
@@ -117,6 +122,11 @@ private:
     quint64 m_commitGen = 0;
     quint64 m_historyGen = 0;
     quint64 m_detailGen = 0;
+    quint64 m_aiGen = 0;
+    bool m_aiContextLoading = false;
+    int m_aiAnimPhase = 0;
+    AiCommitGenerator *m_aiGenerator = nullptr;
+    QTimer m_aiAnimTimer;
 
     QThreadPool m_pool;
     QFileSystemWatcher m_gitWatcher;
@@ -148,7 +158,9 @@ private:
     GitDiffWidget *m_commitDiff = nullptr;
 
     // Tab 2: Changes (Working Tree)
+    QFrame *m_commitInputFrame = nullptr;
     QLineEdit *m_commitMsgEdit = nullptr;
+    QToolButton *m_aiCommitBtn = nullptr;
     QPushButton *m_commitBtn = nullptr;
     QLineEdit *m_statusFilterEdit = nullptr;
     QToolButton *m_collapseBtn = nullptr;

@@ -20,12 +20,15 @@ from providers.anthropic import AnthropicProvider  # noqa: E402
 from providers.base import (  # noqa: E402
     ChatMessage,
     ChatRequest,
+    CommitMessageRequest,
     CompletionRequest,
     ExtraFileContext,
     InlineEditRequest,
     augment_messages_with_selection,
+    build_commit_message_messages,
     build_inline_edit_messages,
     build_rich_fim_prefix,
+    clean_commit_message,
     clean_completion,
     clean_inline_edit,
     format_context_block,
@@ -569,6 +572,50 @@ class TestHTTPServer(unittest.TestCase):
         self.assertEqual(info["provider"], "openai")
         self.assertEqual(info["model"], "inkling")
         self.assertEqual(info["context_window"], 262144)
+
+    def test_commit_message_prompt_cleaning_and_endpoint(self) -> None:
+        req = CommitMessageRequest(
+            branch="main",
+            staged_only=True,
+            status_summary="M src/app.cpp\nA src/helper.cpp",
+            diff_stat="2 files changed, 18 insertions(+), 3 deletions(-)",
+            diff="diff --git a/src/app.cpp b/src/app.cpp\n+int helper() { return 42; }",
+            recent_commits=["feat(ui): add dark theme", "fix(git): handle unborn head"],
+        )
+        sys_p, usr_p = build_commit_message_messages(req)
+        self.assertIn("single-line commit subject", sys_p)
+        self.assertIn("feat(ui): add dark theme", usr_p)
+        self.assertIn("src/app.cpp", usr_p)
+
+        self.assertEqual(
+            clean_commit_message("<think>\nLet me analyze the diff...\n</think>\n\n`feat(git): add AI commit summary`"),
+            "feat(git): add AI commit summary",
+        )
+        self.assertEqual(
+            clean_commit_message("Commit message: \"Fix cursor offset alignment\"\n\nExtra explanation."),
+            "Fix cursor offset alignment",
+        )
+
+        fake_provider = mock.MagicMock()
+        fake_provider.stream_chat.return_value = iter(["<think>checking</think>\n", "feat(git): add AI commit generator\n"])
+        with mock.patch("server.create_provider", return_value=fake_provider):
+            cm_req = urllib.request.Request(
+                self._url("/commit-message"),
+                data=json.dumps(
+                    {
+                        "branch": "main",
+                        "staged_only": True,
+                        "status_summary": "M gitlenswidget.cpp",
+                        "diff": "+addAiButton();",
+                    }
+                ).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(cm_req) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(data["message"], "feat(git): add AI commit generator")
+        self.assertIn("latency_ms", data)
 
 
 if __name__ == "__main__":

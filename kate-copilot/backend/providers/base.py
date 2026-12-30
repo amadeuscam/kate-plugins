@@ -83,6 +83,19 @@ class InlineEditRequest:
     temperature: float = 0.2
 
 
+@dataclass
+class CommitMessageRequest:
+    diff: str = ""
+    status_summary: str = ""
+    diff_stat: str = ""
+    branch: str = ""
+    staged_only: bool = True
+    recent_commits: list[str] = field(default_factory=list)
+    model: str = ""
+    max_tokens: int = 0  # 0 = auto (avoids cutting off reasoning models mid-thought)
+    temperature: float = 0.2
+
+
 def comment_prefix_for_language(language: str, filename: str = "") -> str:
     """Return a sensible single-line comment marker for a language."""
     lang = (language or "").lower()
@@ -293,6 +306,93 @@ def clean_inline_edit(text: str, selected_text: str = "") -> str:
         cleaned = cleaned.rstrip("\n")
 
     return cleaned
+
+
+def build_commit_message_messages(req: CommitMessageRequest) -> tuple[str, str]:
+    """Build concise, high-signal system/user prompts for Git commit message generation."""
+    system = (
+        "You are an expert software engineer generating concise Git commit messages (like VS Code Copilot).\n"
+        "Analyze the provided file changes and diff, and output ONLY a single-line commit subject.\n"
+        "Strict rules:\n"
+        "1. Output ONLY the commit message text — no markdown fences, no quotes, no prefixes like "
+        "'Commit message:', no bullet lists, and no explanations.\n"
+        "2. Keep it concise, specific, and accurate (ideally <= 72 characters).\n"
+        "3. Use imperative mood describing WHAT changed and WHY (e.g. 'Add AI commit message generator').\n"
+        "4. If recent commit messages follow a clear convention (such as Conventional Commits like "
+        "'feat(scope): ...' or a specific language), match that style; otherwise write clear, concise English.\n"
+        "5. Focus on meaningful functional changes and ignore lockfiles or boilerplate noise unless that is the only change."
+    )
+
+    sections: list[str] = []
+    scope = "Staged changes" if req.staged_only else "Working tree changes (not yet staged)"
+    header_parts = [f"Scope: {scope}"]
+    if req.branch.strip():
+        header_parts.append(f"Branch: {req.branch.strip()}")
+    sections.append(" | ".join(header_parts))
+
+    recent = [c.strip() for c in req.recent_commits if isinstance(c, str) and c.strip()][:5]
+    if recent:
+        sections.append("Recent commit subjects (for style reference):\n" + "\n".join(f"- {c}" for c in recent))
+
+    if req.status_summary.strip():
+        sections.append("Changed files:\n" + req.status_summary.strip()[:3000])
+
+    if req.diff_stat.strip():
+        sections.append("Diff summary:\n" + req.diff_stat.strip()[:2000])
+
+    if req.diff.strip():
+        diff_body = req.diff.strip()
+        if len(diff_body) > 14000:
+            diff_body = diff_body[:14000] + "\n... [diff truncated]"
+        sections.append(f"Diff:\n```diff\n{diff_body}\n```")
+
+    user = "\n\n".join(sections) + "\n\nWrite the single-line commit message:"
+    return system, user
+
+
+def clean_commit_message(text: str) -> str:
+    """Extract a clean single-line commit subject from raw LLM output."""
+    if not text:
+        return ""
+    cleaned = text.replace("\r\n", "\n")
+
+    # Strip <think>...</think> reasoning blocks if any leaked into content.
+    cleaned = re.sub(r"<think>.*?</think>", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+    cleaned = re.sub(r"<think>.*$", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+
+    # Strip markdown code fences.
+    fence_match = re.match(r"^\s*```[a-zA-Z0-9_+-]*\n(.*?)\n?```\s*$", cleaned, re.DOTALL)
+    if fence_match:
+        cleaned = fence_match.group(1)
+    else:
+        cleaned = re.sub(r"^\s*```[a-zA-Z0-9_+-]*\n?", "", cleaned)
+        cleaned = re.sub(r"\n?```\s*$", "", cleaned)
+
+    # Pick the first meaningful non-empty line (skipping filler headers like "Here is the commit message:").
+    chosen = ""
+    for raw_line in cleaned.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if re.match(r"^(here\s+is|suggested|commit\s+message\s*:?$)", line, re.IGNORECASE):
+            continue
+        chosen = line
+        break
+
+    if not chosen:
+        return ""
+
+    # Strip common prefixes ("Commit message:", "Subject:", leading bullets).
+    chosen = re.sub(r"^(?:commit\s+message|subject|message)\s*:\s*", "", chosen, flags=re.IGNORECASE)
+    chosen = re.sub(r"^[-*•]\s+", "", chosen)
+
+    # Strip matching surrounding quotes or backticks.
+    if len(chosen) >= 2 and chosen[0] == chosen[-1] and chosen[0] in ('"', "'", "`"):
+        chosen = chosen[1:-1].strip()
+
+    # Collapse whitespace to a single line.
+    chosen = re.sub(r"\s+", " ", chosen).strip()
+    return chosen
 
 
 def _truncate_around_line(content: str, focus_line: int | None, max_chars: int = 24000) -> str:
