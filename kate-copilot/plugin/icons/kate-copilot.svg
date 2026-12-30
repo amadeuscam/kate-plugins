@@ -1,110 +1,115 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
   <defs>
-    <clipPath id="emblemClip">
-      <circle cx="22" cy="26" r="19.5"/>
+    <clipPath id="squircleClip">
+      <rect x="3" y="3" width="42" height="42" rx="11.5"/>
     </clipPath>
-    <!-- Kate cyan-blue fused into AI indigo-violet -->
-    <linearGradient id="bgGrad" x1="5" y1="7" x2="41" y2="43" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#06b6d4"/>
-      <stop offset="48%" stop-color="#2563eb"/>
-      <stop offset="100%" stop-color="#7c3aed"/>
+
+    <!-- Deep obsidian-indigo core with velvety radial AI nebula glow -->
+    <linearGradient id="baseBg" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#091124"/>
+      <stop offset="55%" stop-color="#111430"/>
+      <stop offset="100%" stop-color="#1d0f36"/>
     </linearGradient>
-    <linearGradient id="bgInner" x1="40" y1="42" x2="6" y2="8" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#6d28d9"/>
-      <stop offset="52%" stop-color="#1d4ed8"/>
-      <stop offset="100%" stop-color="#22d3ee"/>
+    <radialGradient id="coreGlow" cx="31" cy="16" r="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.34"/>
+      <stop offset="48%" stop-color="#6366f1" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#091124" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="bottomGlow" cx="13" cy="40" r="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d946ef" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#1d0f36" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Iridescent metallic prism border -->
+    <linearGradient id="rimStroke" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="50%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#e879f9"/>
     </linearGradient>
-    <linearGradient id="rimGrad" x1="6" y1="10" x2="38" y2="42" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#a5f3fc" stop-opacity="0.72"/>
-      <stop offset="45%" stop-color="#60a5fa" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#e879f9" stop-opacity="0.58"/>
-    </linearGradient>
-    <linearGradient id="shadowGrad" x1="15" y1="18" x2="36" y2="39" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1e1b4b" stop-opacity="0.45"/>
-      <stop offset="100%" stop-color="#312e81" stop-opacity="0"/>
-    </linearGradient>
-    <!-- Kate Woodpecker crisp luminous silver-white feathers -->
-    <linearGradient id="birdMain" x1="77.4" y1="106.4" x2="66.5" y2="122.0" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#dbeafe"/>
-    </linearGradient>
-    <linearGradient id="birdShade" x1="61.2" y1="105.1" x2="65.0" y2="109.2" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#f1f5f9"/>
-      <stop offset="100%" stop-color="#cbd5e1"/>
-    </linearGradient>
-    <linearGradient id="birdWing" x1="68.2" y1="112.7" x2="68.2" y2="118.6" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#bfdbfe"/>
+
+    <!-- Holographic origami Kate Woodpecker gradients -->
+    <linearGradient id="woodpeckerBody" x1="60" y1="122" x2="78" y2="106" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#a5b4fc"/>
+      <stop offset="42%" stop-color="#e0f2fe"/>
       <stop offset="100%" stop-color="#ffffff"/>
     </linearGradient>
-    <linearGradient id="birdCrest" x1="63.4" y1="106.9" x2="71.1" y2="104.9" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#cbd5e1"/>
-    </linearGradient>
-    <linearGradient id="birdNeck" x1="67.0" y1="104.5" x2="66.3" y2="109.7" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#e2e8f0"/>
-      <stop offset="100%" stop-color="#94a3b8"/>
-    </linearGradient>
-    <linearGradient id="birdHighlight" x1="63.0" y1="115.9" x2="77.5" y2="107.3" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#e0f2fe"/>
+    <linearGradient id="woodpeckerCrest" x1="59" y1="108" x2="71" y2="105" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67e8f9"/>
       <stop offset="100%" stop-color="#ffffff"/>
     </linearGradient>
-    <!-- AI Sparkles (luminous starlight cyan -> white -> magenta-gold) -->
-    <linearGradient id="sparkleMain" x1="30" y1="2.5" x2="44.5" y2="17" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#a5f3fc"/>
-      <stop offset="48%" stop-color="#38bdf8"/>
-      <stop offset="100%" stop-color="#c084fc"/>
+    <linearGradient id="woodpeckerNeck" x1="64" y1="105" x2="70" y2="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818cf8"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
     </linearGradient>
-    <linearGradient id="sparkleCore" x1="34" y1="6" x2="41" y2="13" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#e0f2fe"/>
+    <linearGradient id="woodpeckerWingFold" x1="67" y1="113" x2="78" y2="119" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#c084fc"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
     </linearGradient>
-    <linearGradient id="sparkleSmall" x1="39" y1="15.5" x2="46.5" y2="23" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#e879f9"/>
-      <stop offset="100%" stop-color="#818cf8"/>
+    <linearGradient id="woodpeckerBeam" x1="62" y1="116" x2="77.5" y2="106.4" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="52%" stop-color="#e0f2fe"/>
+      <stop offset="100%" stop-color="#ffffff"/>
+    </linearGradient>
+    <linearGradient id="woodpeckerUnder" x1="60" y1="106" x2="66" y2="110" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+
+    <!-- Vivid AI Starlight -->
+    <linearGradient id="aiStar" x1="30" y1="5" x2="43" y2="17" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#67e8f9"/>
+      <stop offset="50%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#e879f9"/>
+    </linearGradient>
+    <linearGradient id="circuitGrad" x1="5" y1="36" x2="42" y2="10" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#c084fc" stop-opacity="0.55"/>
+      <stop offset="55%" stop-color="#38bdf8" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#67e8f9" stop-opacity="0.9"/>
     </linearGradient>
   </defs>
 
-  <!-- Main Kate circular badge -->
-  <circle cx="22" cy="26" r="19.5" fill="url(#bgGrad)"/>
-  <ellipse cx="22" cy="25.4" rx="19.5" ry="18.9" fill="url(#bgInner)" clip-path="url(#emblemClip)"/>
+  <!-- Modern obsidian squircle container -->
+  <rect x="3" y="3" width="42" height="42" rx="11.5" fill="url(#baseBg)"/>
+  <rect x="3" y="3" width="42" height="42" rx="11.5" fill="url(#coreGlow)"/>
+  <rect x="3" y="3" width="42" height="42" rx="11.5" fill="url(#bottomGlow)"/>
 
-  <!-- Subtle glass inner rim highlight -->
-  <circle cx="22" cy="26" r="18.85" stroke="url(#rimGrad)" stroke-width="1.15"/>
-
-  <!-- Soft directional drop shadow under the Kate Woodpecker (clipped cleanly inside badge) -->
-  <path d="M20.8 11.4 C19.7 18.6 16.9 19.8 11.6 26.8 L13.1 30.4 L26.0 43.3 L42.5 28.0 L26.4 12.7 Z"
-        fill="url(#shadowGrad)" clip-path="url(#emblemClip)"/>
-
-  <!-- Soft shadow cast onto the badge rim ONLY inside the circle behind the AI star -->
-  <path d="M37.4 2.4 C38.3 7.3 40.2 9.2 45.1 10.1 C40.2 11.0 38.3 12.9 37.4 17.8 C36.5 12.9 34.6 11.0 29.7 10.1 C34.6 9.2 36.5 7.3 37.4 2.4 Z"
-        fill="#0f172a" fill-opacity="0.42" clip-path="url(#emblemClip)"/>
-
-  <!-- Authentic Kate Woodpecker silhouette -->
-  <g transform="translate(22, 26) scale(1.52) translate(-68.4, -114.6)">
-    <path d="M65.428762 109.91943 c-.79474-2.58086-5.285936-1.9546-6.036655-2.01063 .842596-.40914 1.604061-.74639 3.341118-1.97728 3.346321-2.37122 6.889189-1.85409 8.663362-.91242 -4.85033.18036-3.926305 2.76518-3.211896 4.12714 -.908518.25814-2.342683.64782-2.755929.77319z"
-          fill="url(#birdShade)"/>
-    <path d="M77.401381 106.36805 c-1.746608 2.25673-4.650524 5.30573-7.828693 5.70736 -3.17817.40163-6.208039-.0433-6.909882 2.27202 -.64633 2.1322 1.626883 4.12293 3.984589 3.64314 2.518769-.51257 1.974803-3.30514.597137-5.20681 1.046467-.0587.851808-.0435 2.626388-.131 2.645109 2.20549 3.521857 2.8343 8.143023 6.05209 -3.561162-.36484-4.857257-.69982-7.41144-2.19429 .661668 1.62462 2.075907 5.31186 2.382248 8.17285 -1.47315-2.07065-2.031632-2.83161-4.314667-4.32544 -2.924418-1.9135-5.29286-1.97828-6.663677-4.79745 -1.367857-2.81308.442686-4.83945 3.682518-5.71701 4.629957-1.2541 8.619281-2.4431 11.712456-3.47546z"
-          fill="url(#birdMain)"/>
-    <path d="M67.244532 112.78376 c1.046467-.0587.851808-.0435 2.626388-.131 2.645109 2.20549 3.521857 2.8343 8.143023 6.05209 -4.644893-.32503-8.159344-1.66506-10.769411-5.92109z"
-          fill="url(#birdWing)"/>
-    <path d="M59.392107 107.9088 c.842596-.40914 1.604061-.74639 3.341118-1.97728 3.346321-2.37122 6.889189-1.85409 8.663362-.91242 -4.85033.18036-4.225378 1.1257-4.243278 1.86679 -3.222572-.66446-4.163494.2396-7.761202 1.02291z"
-          fill="url(#birdCrest)"/>
-    <path d="M71.396587 105.0191 c-4.85033.18036-3.926305 2.76518-3.211896 4.12714 -.566006.16082-1.179475.34403-1.936109.53991 -3.052938-5.32116 2.656266-6.01341 5.148005-4.66705z"
-          fill="url(#birdNeck)"/>
-    <path d="M62.879799 116.88614 c-2.373486-2.98949-1.93525-5.72962 2.712379-7.1533 4.586439-1.40494 8.716028-2.33243 11.809203-3.36479 -8.347338 3.11114-18.799839 5.18999-14.521582 10.51809z"
-          fill="url(#birdHighlight)"/>
+  <!-- Subtle AI neural circuit traces clipped cleanly inside the squircle -->
+  <g clip-path="url(#squircleClip)" stroke="url(#circuitGrad)" stroke-width="1.0" stroke-linecap="round" stroke-linejoin="round" opacity="0.34">
+    <path d="M3 34.5 H10.5 L14.5 30.5"/>
+    <path d="M45 36.5 H37.5 L33.5 32.5"/>
+    <path d="M23 45 V40"/>
+    <circle cx="10.5" cy="34.5" r="1.3" fill="#c084fc" stroke="none"/>
+    <circle cx="37.5" cy="36.5" r="1.3" fill="#38bdf8" stroke="none"/>
+    <circle cx="23" cy="40" r="1.2" fill="#e879f9" stroke="none"/>
   </g>
 
-  <!-- Primary luminous 4-point AI star (clean edges, bright inner starlight core) -->
-  <path d="M37.4 2.2 C38.2 7.0 40.0 8.8 44.8 9.6 C40.0 10.4 38.2 12.2 37.4 17.0 C36.6 12.2 34.8 10.4 30.0 9.6 C34.8 8.8 36.6 7.0 37.4 2.2 Z"
-        fill="url(#sparkleMain)"/>
-  <path d="M37.4 5.4 C37.85 8.1 38.9 9.15 41.6 9.6 C38.9 10.05 37.85 11.1 37.4 13.8 C36.95 11.1 35.9 10.05 33.2 9.6 C35.9 9.15 36.95 8.1 37.4 5.4 Z"
-        fill="url(#sparkleCore)" fill-opacity="0.88"/>
+  <!-- Cyber-Origami Kate Woodpecker (slightly offset down-left so the AI star breathes cleanly!) -->
+  <g transform="translate(21.4, 27.2) scale(1.48) translate(-68.4, -114.6)">
+    <path d="M65.428762 109.91943 c-.79474-2.58086-5.285936-1.9546-6.036655-2.01063 .842596-.40914 1.604061-.74639 3.341118-1.97728 3.346321-2.37122 6.889189-1.85409 8.663362-.91242 -4.85033.18036-3.926305 2.76518-3.211896 4.12714 -.908518.25814-2.342683.64782-2.755929.77319z"
+          fill="url(#woodpeckerUnder)"/>
+    <path d="M77.401381 106.36805 c-1.746608 2.25673-4.650524 5.30573-7.828693 5.70736 -3.17817.40163-6.208039-.0433-6.909882 2.27202 -.64633 2.1322 1.626883 4.12293 3.984589 3.64314 2.518769-.51257 1.974803-3.30514.597137-5.20681 1.046467-.0587.851808-.0435 2.626388-.131 2.645109 2.20549 3.521857 2.8343 8.143023 6.05209 -3.561162-.36484-4.857257-.69982-7.41144-2.19429 .661668 1.62462 2.075907 5.31186 2.382248 8.17285 -1.47315-2.07065-2.031632-2.83161-4.314667-4.32544 -2.924418-1.9135-5.29286-1.97828-6.663677-4.79745 -1.367857-2.81308.442686-4.83945 3.682518-5.71701 4.629957-1.2541 8.619281-2.4431 11.712456-3.47546z"
+          fill="url(#woodpeckerBody)"/>
+    <path d="M67.244532 112.78376 c1.046467-.0587.851808-.0435 2.626388-.131 2.645109 2.20549 3.521857 2.8343 8.143023 6.05209 -4.644893-.32503-8.159344-1.66506-10.769411-5.92109z"
+          fill="url(#woodpeckerWingFold)"/>
+    <path d="M59.392107 107.9088 c.842596-.40914 1.604061-.74639 3.341118-1.97728 3.346321-2.37122 6.889189-1.85409 8.663362-.91242 -4.85033.18036-4.225378 1.1257-4.243278 1.86679 -3.222572-.66446-4.163494.2396-7.761202 1.02291z"
+          fill="url(#woodpeckerCrest)"/>
+    <path d="M71.396587 105.0191 c-4.85033.18036-3.926305 2.76518-3.211896 4.12714 -.566006.16082-1.179475.34403-1.936109.53991 -3.052938-5.32116 2.656266-6.01341 5.148005-4.66705z"
+          fill="url(#woodpeckerNeck)"/>
+    <path d="M62.879799 116.88614 c-2.373486-2.98949-1.93525-5.72962 2.712379-7.1533 4.586439-1.40494 8.716028-2.33243 11.809203-3.36479 -8.347338 3.11114-18.799839 5.18999-14.521582 10.51809z"
+          fill="url(#woodpeckerBeam)"/>
+  </g>
 
-  <!-- Secondary companion AI sparkle -->
-  <path d="M43.1 16.0 C43.5 18.1 44.4 19.0 46.5 19.4 C44.4 19.8 43.5 20.7 43.1 22.8 C42.7 20.7 41.8 19.8 39.7 19.4 C41.8 19.0 42.7 18.1 43.1 16.0 Z"
-        fill="url(#sparkleSmall)"/>
+  <!-- Crisp glowing AI spark with breathing room off the soaring wingtip -->
+  <path d="M36.6 5.6 C37.25 9.25 38.65 10.65 42.3 11.3 C38.65 11.95 37.25 13.35 36.6 17.0 C35.95 13.35 34.55 11.95 30.9 11.3 C34.55 10.65 35.95 9.25 36.6 5.6 Z"
+        fill="url(#aiStar)"/>
+  <path d="M36.6 8.2 C36.95 10.1 37.7 10.85 39.6 11.3 C37.7 11.75 36.95 12.5 36.6 14.4 C36.25 12.5 35.5 11.75 33.6 11.3 C35.5 10.85 36.25 10.1 36.6 8.2 Z"
+        fill="#ffffff" fill-opacity="0.92"/>
 
-  <!-- Tiny luminous cyan accent dot -->
-  <circle cx="31.2" cy="4.4" r="1.4" fill="#38bdf8"/>
+  <!-- Twin micro-sparkle above the beak & magenta spark node -->
+  <path d="M10.4 7.8 C10.7 9.45 11.35 10.1 13.0 10.4 C11.35 10.7 10.7 11.35 10.4 13.0 C10.1 11.35 9.45 10.7 7.8 10.4 C9.45 10.1 10.1 9.45 10.4 7.8 Z"
+        fill="#67e8f9"/>
+  <circle cx="39.8" cy="21.0" r="1.25" fill="#e879f9"/>
+
+  <!-- Iridescent metallic prism border -->
+  <rect x="3.75" y="3.75" width="40.5" height="40.5" rx="10.8" stroke="url(#rimStroke)" stroke-width="1.6"/>
 </svg>
