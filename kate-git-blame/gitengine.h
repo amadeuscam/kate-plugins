@@ -48,7 +48,9 @@ struct GitStatusEntry {
 
 struct GitRepoSummary {
     bool valid = false;
+    bool unbornHead = false;
     QString repoRoot;
+    QString repoName;
     QString branch;
     QString upstream;
     int ahead = 0;
@@ -129,4 +131,6 @@ public:
     static bool checkoutBranch(const QString &repoRoot, const QString &branchName, QString *errorOut = nullptr);
     static bool createBranch(const QString &repoRoot, const QString &newBranchName, const QString &startPoint, QString *errorOut = nullptr);
     static bool stashAction(const QString &repoRoot, const QString &subcmd, const QString &stashRef, QString *errorOut = nullptr);
+    static bool stashPush(const QString &repoRoot, const QString &message, QString *errorOut = nullptr);
+    static bool runRemoteOp(const QString &repoRoot, const QString &op, QString *outputOut = nullptr, QString *errorOut = nullptr);
 };

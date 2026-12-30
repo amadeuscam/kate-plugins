@@ -165,6 +165,35 @@ private Q_SLOTS:
 
         const auto lineHist = GitEngine::loadLineHistory(foundRoot, QStringLiteral("hello.txt"), 1);
         QCOMPARE(lineHist.size(), 1);
+
+        // 5. Unborn initial repo (0 commits, nested untracked file, stage + unstage without HEAD)
+        QTemporaryDir unbornDir;
+        QVERIFY(unbornDir.isValid());
+        {
+            QProcess p;
+            p.setWorkingDirectory(unbornDir.path());
+            p.start(QStringLiteral("git"), {QStringLiteral("init"), QStringLiteral("-q")});
+            QVERIFY(p.waitForFinished() && p.exitCode() == 0);
+        }
+        QDir(unbornDir.path()).mkpath(QStringLiteral("sub"));
+        QFile uf(unbornDir.filePath(QStringLiteral("sub/main.py")));
+        QVERIFY(uf.open(QIODevice::WriteOnly));
+        uf.write("print('hi')\n");
+        uf.close();
+
+        QList<GitStatusEntry> unbornEntries;
+        const GitRepoSummary unbornSum = GitEngine::loadStatus(unbornDir.path(), &unbornEntries);
+        QVERIFY(unbornSum.valid);
+        QVERIFY(unbornSum.unbornHead);
+        QCOMPARE(unbornSum.untrackedCount, 1);
+        QCOMPARE(unbornEntries.size(), 1);
+        QCOMPARE(unbornEntries.first().path, QStringLiteral("sub/main.py"));
+
+        const QString unbornDiff = GitEngine::loadWorkingDiff(unbornDir.path(), QStringLiteral("sub/main.py"), false);
+        QVERIFY(unbornDiff.contains(QStringLiteral("+print('hi')")));
+
+        QVERIFY2(GitEngine::stageFile(unbornDir.path(), QStringLiteral("sub/main.py"), &err), qPrintable(err));
+        QVERIFY2(GitEngine::unstageFile(unbornDir.path(), QStringLiteral("sub/main.py"), &err), qPrintable(err));
     }
 };
 

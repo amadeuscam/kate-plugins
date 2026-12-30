@@ -7,6 +7,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QHBoxLayout>
@@ -22,6 +23,7 @@
 #include <QPainterPath>
 #include <QPointer>
 #include <QPushButton>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QStyledItemDelegate>
@@ -122,14 +124,12 @@ public:
                 return r.left() + 12.0 + std::min(lane, 7) * kLaneSpacing;
             };
 
-            // 1. Incoming lanes (top edge -> midY)
             for (const auto &in : g.incomingLanes) {
                 const qreal x = laneX(in.first);
                 painter->setPen(QPen(GitGraphLayout::colorForIndex(in.second), 1.8, Qt::SolidLine, Qt::RoundCap));
                 painter->drawLine(QPointF(x, r.top()), QPointF(x, cy));
             }
 
-            // 2. Outgoing edges (midY -> bottom edge, straight or smooth Bezier)
             for (const GitGraphEdge &e : g.outgoingEdges) {
                 const qreal x1 = laneX(e.fromLane);
                 const qreal x2 = laneX(e.toLane);
@@ -146,7 +146,6 @@ public:
                 }
             }
 
-            // 3. Commit dot
             const qreal cx = laneX(g.lane);
             const QColor nodeCol = GitGraphLayout::colorForIndex(g.colorIndex);
             if (g.isMerge) {
@@ -160,12 +159,10 @@ public:
             }
         }
 
-        // Text area
         const int textLeft = r.left() + graphWidth + 2;
         const int textRight = r.right() - 8;
         const int topHalfH = r.height() / 2;
 
-        // Top row: optional ref pills + commit summary
         int curX = textLeft;
         QFont pillFont = option.font;
         if (pillFont.pointSizeF() > 2.0) {
@@ -208,7 +205,6 @@ public:
             ++shownPills;
         }
 
-        // Commit summary
         QFont sumFont = option.font;
         sumFont.setBold(true);
         painter->setFont(sumFont);
@@ -219,7 +215,6 @@ public:
                           Qt::AlignLeft | Qt::AlignVCenter,
                           sumFm.elidedText(c.summary, Qt::ElideRight, sumAvail));
 
-        // Bottom row: Author · relative age (left) + short SHA (right)
         QFont metaFont = option.font;
         if (metaFont.pointSizeF() > 2.0) {
             metaFont.setPointSizeF(std::max(7.5, metaFont.pointSizeF() - 1.2));
@@ -245,7 +240,6 @@ public:
                           Qt::AlignLeft | Qt::AlignVCenter,
                           metaFm.elidedText(metaStr, Qt::ElideRight, metaAvail));
 
-        // Subtle row separator
         QColor sep = m_fg;
         sep.setAlpha(18);
         painter->fillRect(QRect(textLeft, r.bottom(), r.width() - graphWidth, 1), sep);
@@ -270,6 +264,15 @@ GitLensWidget::GitLensWidget(QWidget *parent)
     m_pool.setMaxThreadCount(qBound(2, QThread::idealThreadCount() / 2, 4));
     setupUi();
 
+    m_gitWatchDebounce.setSingleShot(true);
+    m_gitWatchDebounce.setInterval(350);
+    connect(&m_gitWatchDebounce, &QTimer::timeout, this, [this]() {
+        watchGitDir(m_repoRoot);
+        refreshAll();
+    });
+    connect(&m_gitWatcher, &QFileSystemWatcher::fileChanged, this, [this]() { m_gitWatchDebounce.start(); });
+    connect(&m_gitWatcher, &QFileSystemWatcher::directoryChanged, this, [this]() { m_gitWatchDebounce.start(); });
+
     m_filterDebounce.setSingleShot(true);
     m_filterDebounce.setInterval(260);
     connect(&m_filterDebounce, &QTimer::timeout, this, &GitLensWidget::refreshCommits);
@@ -277,7 +280,7 @@ GitLensWidget::GitLensWidget(QWidget *parent)
     m_lineHistoryDebounce.setSingleShot(true);
     m_lineHistoryDebounce.setInterval(350);
     connect(&m_lineHistoryDebounce, &QTimer::timeout, this, [this]() {
-        if (m_lineModeBtn && m_lineModeBtn->isChecked() && m_tabs->currentIndex() == 1) {
+        if (m_lineModeBtn && m_lineModeBtn->isChecked() && m_tabs->currentIndex() == 2) {
             refreshFileHistory();
         }
     });
@@ -303,6 +306,46 @@ GitLensWidget::~GitLensWidget()
     m_pool.waitForDone(2000);
 }
 
+void GitLensWidget::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    if (m_repoRoot.isEmpty()) {
+        Q_EMIT detectRepoRequested();
+    } else {
+        refreshStatus();
+        if (m_commits.isEmpty() && !m_summary.unbornHead) {
+            refreshCommits();
+        }
+    }
+}
+
+void GitLensWidget::watchGitDir(const QString &repoRoot)
+{
+    if (!m_gitWatcher.files().isEmpty()) {
+        m_gitWatcher.removePaths(m_gitWatcher.files());
+    }
+    if (!m_gitWatcher.directories().isEmpty()) {
+        m_gitWatcher.removePaths(m_gitWatcher.directories());
+    }
+    if (repoRoot.isEmpty()) {
+        return;
+    }
+    const QDir gitDir(QDir(repoRoot).filePath(QStringLiteral(".git")));
+    if (!gitDir.exists()) {
+        return;
+    }
+    for (const QString &f : {QStringLiteral("HEAD"), QStringLiteral("index"), QStringLiteral("MERGE_HEAD")}) {
+        const QString p = gitDir.filePath(f);
+        if (QFileInfo::exists(p)) {
+            m_gitWatcher.addPath(p);
+        }
+    }
+    const QString refsHeads = gitDir.filePath(QStringLiteral("refs/heads"));
+    if (QDir(refsHeads).exists()) {
+        m_gitWatcher.addPath(refsHeads);
+    }
+}
+
 void GitLensWidget::setupUi()
 {
     auto *root = new QVBoxLayout(this);
@@ -314,14 +357,18 @@ void GitLensWidget::setupUi()
     m_headerBar->setObjectName(QStringLiteral("GitLensHeader"));
     auto *hb = new QHBoxLayout(m_headerBar);
     hb->setContentsMargins(8, 6, 8, 6);
-    hb->setSpacing(6);
+    hb->setSpacing(5);
 
-    m_branchPill = new QLabel(QStringLiteral("No Git repo"), m_headerBar);
-    m_branchPill->setObjectName(QStringLiteral("GitBranchPill"));
-    QFont bf = m_branchPill->font();
+    m_repoBranchBtn = new QToolButton(m_headerBar);
+    m_repoBranchBtn->setObjectName(QStringLiteral("GitBranchPill"));
+    m_repoBranchBtn->setText(QStringLiteral("Open Git Repo…"));
+    m_repoBranchBtn->setToolTip(QStringLiteral("Click to open or switch Git repository"));
+    m_repoBranchBtn->setCursor(Qt::PointingHandCursor);
+    QFont bf = m_repoBranchBtn->font();
     bf.setBold(true);
-    m_branchPill->setFont(bf);
-    hb->addWidget(m_branchPill);
+    m_repoBranchBtn->setFont(bf);
+    connect(m_repoBranchBtn, &QToolButton::clicked, this, &GitLensWidget::openRepoDialog);
+    hb->addWidget(m_repoBranchBtn);
 
     m_aheadBehindPill = new QLabel(m_headerBar);
     m_aheadBehindPill->setObjectName(QStringLiteral("GitAheadBehindPill"));
@@ -334,6 +381,19 @@ void GitLensWidget::setupUi()
     hb->addWidget(m_dirtyPill);
 
     hb->addStretch(1);
+
+    // Fetch / Pull / Push dropdown button
+    m_syncBtn = new QToolButton(m_headerBar);
+    m_syncBtn->setAutoRaise(true);
+    m_syncBtn->setIcon(QIcon::fromTheme(QStringLiteral("vcs-pull")));
+    m_syncBtn->setToolTip(QStringLiteral("Remote sync (Fetch / Pull / Push)"));
+    m_syncBtn->setPopupMode(QToolButton::InstantPopup);
+    auto *syncMenu = new QMenu(m_syncBtn);
+    syncMenu->addAction(QIcon::fromTheme(QStringLiteral("vcs-update-required")), QStringLiteral("Fetch"), this, [this]() { doRemoteOp(QStringLiteral("fetch")); });
+    syncMenu->addAction(QIcon::fromTheme(QStringLiteral("vcs-pull")), QStringLiteral("Pull"), this, [this]() { doRemoteOp(QStringLiteral("pull")); });
+    syncMenu->addAction(QIcon::fromTheme(QStringLiteral("vcs-push")), QStringLiteral("Push"), this, [this]() { doRemoteOp(QStringLiteral("push")); });
+    m_syncBtn->setMenu(syncMenu);
+    hb->addWidget(m_syncBtn);
 
     m_blameGutterBtn = new QToolButton(m_headerBar);
     m_blameGutterBtn->setAutoRaise(true);
@@ -348,8 +408,12 @@ void GitLensWidget::setupUi()
     m_refreshBtn = new QToolButton(m_headerBar);
     m_refreshBtn->setAutoRaise(true);
     m_refreshBtn->setIcon(QIcon::fromTheme(QStringLiteral("view-refresh")));
-    m_refreshBtn->setToolTip(QStringLiteral("Refresh GitLens"));
-    connect(m_refreshBtn, &QToolButton::clicked, this, &GitLensWidget::refreshAll);
+    m_refreshBtn->setToolTip(QStringLiteral("Detect repository & refresh GitLens"));
+    connect(m_refreshBtn, &QToolButton::clicked, this, [this]() {
+        m_userPinned = false;
+        Q_EMIT detectRepoRequested();
+        refreshAll();
+    });
     hb->addWidget(m_refreshBtn);
 
     root->addWidget(m_headerBar);
@@ -360,20 +424,22 @@ void GitLensWidget::setupUi()
     m_toastLbl->setVisible(false);
     root->addWidget(m_toastLbl);
 
-    // ── Main Tabs ────────────────────────────────────────────────────────────
+    // ── Main Tabs: 0=Commits, 1=Changes, 2=History, 3=Refs ──────────────────
     m_tabs = new QTabWidget(this);
     m_tabs->setDocumentMode(true);
     connect(m_tabs, &QTabWidget::currentChanged, this, [this](int idx) {
-        if (idx == 1) {
-            refreshFileHistory();
-        } else if (idx == 2) {
+        if (idx == 0 && m_commits.isEmpty()) {
+            refreshCommits();
+        } else if (idx == 1) {
             refreshStatus();
+        } else if (idx == 2) {
+            refreshFileHistory();
         } else if (idx == 3) {
             refreshRefs();
         }
     });
 
-    // ── Tab 1: Commits (Graph + Changed Files + Diff) ────────────────────────
+    // ── Tab 0: Commits (Graph + Changed Files + Diff) ────────────────────────
     auto *commitsTab = new QWidget(m_tabs);
     auto *commitsLayout = new QVBoxLayout(commitsTab);
     commitsLayout->setContentsMargins(0, 4, 0, 0);
@@ -394,6 +460,13 @@ void GitLensWidget::setupUi()
     connect(m_allBranchesChk, &QCheckBox::toggled, this, &GitLensWidget::refreshCommits);
     filterRow->addWidget(m_allBranchesChk);
     commitsLayout->addLayout(filterRow);
+
+    m_commitsEmptyLbl = new QLabel(commitsTab);
+    m_commitsEmptyLbl->setWordWrap(true);
+    m_commitsEmptyLbl->setAlignment(Qt::AlignCenter);
+    m_commitsEmptyLbl->setContentsMargins(14, 18, 14, 18);
+    m_commitsEmptyLbl->setVisible(false);
+    commitsLayout->addWidget(m_commitsEmptyLbl);
 
     auto *commitSplit = new QSplitter(Qt::Vertical, commitsTab);
 
@@ -473,6 +546,107 @@ void GitLensWidget::setupUi()
 
     m_tabs->addTab(commitsTab, QIcon::fromTheme(QStringLiteral("vcs-commit")), QStringLiteral("Commits"));
 
+    // ── Tab 1: Working Changes (Stage / Unstage / Discard / Stash / Commit) ──
+    auto *statusTab = new QWidget(m_tabs);
+    auto *statusLayout = new QVBoxLayout(statusTab);
+    statusLayout->setContentsMargins(0, 4, 0, 0);
+    statusLayout->setSpacing(4);
+
+    auto *commitBox = new QHBoxLayout();
+    commitBox->setContentsMargins(6, 0, 6, 0);
+    commitBox->setSpacing(4);
+
+    m_commitMsgEdit = new QLineEdit(statusTab);
+    m_commitMsgEdit->setPlaceholderText(QStringLiteral("Commit message (Enter to commit staged)…"));
+    connect(m_commitMsgEdit, &QLineEdit::returnPressed, this, &GitLensWidget::doCommit);
+    commitBox->addWidget(m_commitMsgEdit, 1);
+
+    m_commitBtn = new QPushButton(QStringLiteral("Commit"), statusTab);
+    connect(m_commitBtn, &QPushButton::clicked, this, &GitLensWidget::doCommit);
+    commitBox->addWidget(m_commitBtn);
+    statusLayout->addLayout(commitBox);
+
+    auto *actionsBar = new QHBoxLayout();
+    actionsBar->setContentsMargins(6, 0, 6, 0);
+    actionsBar->setSpacing(3);
+    auto makeActBtn = [statusTab](const QString &icon, const QString &text, const QString &tip) {
+        auto *b = new QToolButton(statusTab);
+        b->setAutoRaise(true);
+        b->setIcon(QIcon::fromTheme(icon));
+        b->setText(text);
+        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        b->setToolTip(tip);
+        return b;
+    };
+
+    m_stageSelBtn = makeActBtn(QStringLiteral("list-add"), QStringLiteral("Stage"), QStringLiteral("Stage selected file"));
+    connect(m_stageSelBtn, &QToolButton::clicked, this, &GitLensWidget::doStageSelected);
+    actionsBar->addWidget(m_stageSelBtn);
+
+    m_unstageSelBtn = makeActBtn(QStringLiteral("list-remove"), QStringLiteral("Unstage"), QStringLiteral("Unstage selected file"));
+    connect(m_unstageSelBtn, &QToolButton::clicked, this, &GitLensWidget::doUnstageSelected);
+    actionsBar->addWidget(m_unstageSelBtn);
+
+    m_discardSelBtn = makeActBtn(QStringLiteral("edit-undo"), QStringLiteral("Discard"), QStringLiteral("Discard changes in selected file"));
+    connect(m_discardSelBtn, &QToolButton::clicked, this, &GitLensWidget::doDiscardSelected);
+    actionsBar->addWidget(m_discardSelBtn);
+
+    actionsBar->addStretch(1);
+
+    m_stageAllBtn = makeActBtn(QStringLiteral("checkbox"), QStringLiteral("Stage All"), QStringLiteral("Stage all modified and untracked files"));
+    connect(m_stageAllBtn, &QToolButton::clicked, this, &GitLensWidget::doStageAll);
+    actionsBar->addWidget(m_stageAllBtn);
+
+    m_stashPushBtn = makeActBtn(QStringLiteral("vcs-stash"), QStringLiteral("Stash"), QStringLiteral("Stash working tree changes"));
+    connect(m_stashPushBtn, &QToolButton::clicked, this, &GitLensWidget::doStashPush);
+    actionsBar->addWidget(m_stashPushBtn);
+    statusLayout->addLayout(actionsBar);
+
+    m_statusEmptyLbl = new QLabel(statusTab);
+    m_statusEmptyLbl->setWordWrap(true);
+    m_statusEmptyLbl->setAlignment(Qt::AlignCenter);
+    m_statusEmptyLbl->setContentsMargins(14, 16, 14, 16);
+    m_statusEmptyLbl->setVisible(false);
+    statusLayout->addWidget(m_statusEmptyLbl);
+
+    auto *statusSplit = new QSplitter(Qt::Vertical, statusTab);
+    m_statusTree = new QTreeWidget(statusSplit);
+    m_statusTree->setHeaderHidden(true);
+    m_statusTree->setColumnCount(2);
+    m_statusTree->header()->setStretchLastSection(false);
+    m_statusTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_statusTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_statusTree->setFrameShape(QFrame::NoFrame);
+    m_statusTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_statusTree, &QTreeWidget::itemClicked, this, &GitLensWidget::onStatusItemSelected);
+    connect(m_statusTree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *cur, QTreeWidgetItem *) {
+        updateChangesToolbarState();
+        if (cur) {
+            onStatusItemSelected(cur);
+        }
+    });
+    connect(m_statusTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item) {
+        if (!item) {
+            return;
+        }
+        const QString rel = item->data(0, kRoleItemPath).toString();
+        if (!rel.isEmpty() && !m_repoRoot.isEmpty()) {
+            Q_EMIT openFileRequested(QDir(m_repoRoot).filePath(rel));
+        }
+    });
+    connect(m_statusTree, &QWidget::customContextMenuRequested, this, &GitLensWidget::showStatusContextMenu);
+
+    m_statusDiff = new GitDiffWidget(true, statusSplit);
+    connect(m_statusDiff, &GitDiffWidget::openInFullTabRequested, this, &GitLensWidget::openDiffTabRequested);
+
+    statusSplit->addWidget(m_statusTree);
+    statusSplit->addWidget(m_statusDiff);
+    statusSplit->setStretchFactor(0, 2);
+    statusSplit->setStretchFactor(1, 3);
+    statusLayout->addWidget(statusSplit, 1);
+
+    m_tabs->addTab(statusTab, QIcon::fromTheme(QStringLiteral("vcs-locally-modified")), QStringLiteral("Changes"));
+
     // ── Tab 2: File & Line History ───────────────────────────────────────────
     auto *historyTab = new QWidget(m_tabs);
     auto *histLayout = new QVBoxLayout(historyTab);
@@ -514,6 +688,13 @@ void GitLensWidget::setupUi()
     histBar->addWidget(m_lineModeBtn);
     histLayout->addLayout(histBar);
 
+    m_historyEmptyLbl = new QLabel(historyTab);
+    m_historyEmptyLbl->setWordWrap(true);
+    m_historyEmptyLbl->setAlignment(Qt::AlignCenter);
+    m_historyEmptyLbl->setContentsMargins(14, 16, 14, 16);
+    m_historyEmptyLbl->setVisible(false);
+    histLayout->addWidget(m_historyEmptyLbl);
+
     auto *histSplit = new QSplitter(Qt::Vertical, historyTab);
     m_historyList = new QListWidget(histSplit);
     m_historyList->setFrameShape(QFrame::NoFrame);
@@ -532,66 +713,7 @@ void GitLensWidget::setupUi()
 
     m_tabs->addTab(historyTab, QIcon::fromTheme(QStringLiteral("view-history")), QStringLiteral("History"));
 
-    // ── Tab 3: Working Changes (Stage / Unstage / Commit) ────────────────────
-    auto *statusTab = new QWidget(m_tabs);
-    auto *statusLayout = new QVBoxLayout(statusTab);
-    statusLayout->setContentsMargins(0, 4, 0, 0);
-    statusLayout->setSpacing(4);
-
-    auto *commitBox = new QHBoxLayout();
-    commitBox->setContentsMargins(6, 0, 6, 0);
-    commitBox->setSpacing(4);
-
-    m_commitMsgEdit = new QLineEdit(statusTab);
-    m_commitMsgEdit->setPlaceholderText(QStringLiteral("Commit message (Enter to commit staged)…"));
-    connect(m_commitMsgEdit, &QLineEdit::returnPressed, this, &GitLensWidget::doCommit);
-    commitBox->addWidget(m_commitMsgEdit, 1);
-
-    m_stageAllBtn = new QToolButton(statusTab);
-    m_stageAllBtn->setAutoRaise(true);
-    m_stageAllBtn->setIcon(QIcon::fromTheme(QStringLiteral("list-add")));
-    m_stageAllBtn->setToolTip(QStringLiteral("Stage all changes"));
-    connect(m_stageAllBtn, &QToolButton::clicked, this, &GitLensWidget::doStageAll);
-    commitBox->addWidget(m_stageAllBtn);
-
-    m_commitBtn = new QPushButton(QStringLiteral("Commit"), statusTab);
-    connect(m_commitBtn, &QPushButton::clicked, this, &GitLensWidget::doCommit);
-    commitBox->addWidget(m_commitBtn);
-    statusLayout->addLayout(commitBox);
-
-    auto *statusSplit = new QSplitter(Qt::Vertical, statusTab);
-    m_statusTree = new QTreeWidget(statusSplit);
-    m_statusTree->setHeaderHidden(true);
-    m_statusTree->setColumnCount(2);
-    m_statusTree->header()->setStretchLastSection(false);
-    m_statusTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_statusTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    m_statusTree->setFrameShape(QFrame::NoFrame);
-    m_statusTree->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_statusTree, &QTreeWidget::itemClicked, this, &GitLensWidget::onStatusItemSelected);
-    connect(m_statusTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item) {
-        if (!item) {
-            return;
-        }
-        const QString rel = item->data(0, kRoleItemPath).toString();
-        if (!rel.isEmpty() && !m_repoRoot.isEmpty()) {
-            Q_EMIT openFileRequested(QDir(m_repoRoot).filePath(rel));
-        }
-    });
-    connect(m_statusTree, &QWidget::customContextMenuRequested, this, &GitLensWidget::showStatusContextMenu);
-
-    m_statusDiff = new GitDiffWidget(true, statusSplit);
-    connect(m_statusDiff, &GitDiffWidget::openInFullTabRequested, this, &GitLensWidget::openDiffTabRequested);
-
-    statusSplit->addWidget(m_statusTree);
-    statusSplit->addWidget(m_statusDiff);
-    statusSplit->setStretchFactor(0, 2);
-    statusSplit->setStretchFactor(1, 3);
-    statusLayout->addWidget(statusSplit, 1);
-
-    m_tabs->addTab(statusTab, QIcon::fromTheme(QStringLiteral("vcs-locally-modified")), QStringLiteral("Changes"));
-
-    // ── Tab 4: Branches, Tags & Stashes ──────────────────────────────────────
+    // ── Tab 3: Branches, Tags & Stashes ──────────────────────────────────────
     auto *refsTab = new QWidget(m_tabs);
     auto *refsLayout = new QVBoxLayout(refsTab);
     refsLayout->setContentsMargins(0, 4, 0, 0);
@@ -625,6 +747,42 @@ void GitLensWidget::setupUi()
     m_tabs->addTab(refsTab, QIcon::fromTheme(QStringLiteral("vcs-branch")), QStringLiteral("Refs"));
 
     root->addWidget(m_tabs, 1);
+
+    updateChangesToolbarState();
+}
+
+void GitLensWidget::openRepoDialog()
+{
+    const QString startDir = !m_repoRoot.isEmpty() ? m_repoRoot : QDir::homePath();
+    const QString picked = QFileDialog::getExistingDirectory(this, QStringLiteral("Select Git Repository Folder"), startDir);
+    if (picked.isEmpty()) {
+        return;
+    }
+    const QString root = GitEngine::findRepoRoot(picked);
+    if (root.isEmpty()) {
+        showToast(QStringLiteral("'%1' is not inside a Git repository.").arg(QFileInfo(picked).fileName()), true);
+        return;
+    }
+    setRepositoryRoot(root, true);
+}
+
+void GitLensWidget::setRepositoryRoot(const QString &repoRoot, bool userPinned)
+{
+    const QString cleaned = repoRoot.isEmpty() ? QString() : QDir::cleanPath(repoRoot);
+    if (userPinned) {
+        m_userPinned = !cleaned.isEmpty();
+    }
+    const bool changed = (cleaned != m_repoRoot);
+    m_repoRoot = cleaned;
+    if (!m_activeAbsFile.isEmpty() && !m_repoRoot.isEmpty()) {
+        m_activeRelFile = GitEngine::relativePathInRepo(m_repoRoot, m_activeAbsFile);
+    } else if (m_repoRoot.isEmpty()) {
+        m_activeRelFile.clear();
+    }
+    if (changed) {
+        watchGitDir(m_repoRoot);
+        refreshAll();
+    }
 }
 
 void GitLensWidget::setActiveDocument(const QString &absFilePath, int zeroBasedLine)
@@ -632,19 +790,31 @@ void GitLensWidget::setActiveDocument(const QString &absFilePath, int zeroBasedL
     m_activeAbsFile = absFilePath;
     m_activeLine = std::max(0, zeroBasedLine);
 
-    const QString foundRoot = GitEngine::findRepoRoot(absFilePath);
-    const bool rootChanged = (foundRoot != m_repoRoot);
-    m_repoRoot = foundRoot;
-    m_activeRelFile = m_repoRoot.isEmpty() ? QString() : GitEngine::relativePathInRepo(m_repoRoot, absFilePath);
+    const QString foundRoot = absFilePath.isEmpty() ? QString() : GitEngine::findRepoRoot(absFilePath);
+    if (!m_userPinned && !foundRoot.isEmpty()) {
+        const bool rootChanged = (foundRoot != m_repoRoot);
+        m_repoRoot = foundRoot;
+        m_activeRelFile = GitEngine::relativePathInRepo(m_repoRoot, absFilePath);
+        if (m_historyFileLbl) {
+            m_historyFileLbl->setText(m_activeRelFile.isEmpty() ? QStringLiteral("No tracked file") : QFileInfo(m_activeRelFile).fileName());
+            m_historyFileLbl->setToolTip(m_activeRelFile);
+        }
+        if (rootChanged) {
+            watchGitDir(m_repoRoot);
+            refreshAll();
+        } else if (m_tabs->currentIndex() == 2) {
+            refreshFileHistory();
+        }
+        return;
+    }
 
+    // Keep current repoRoot if user pinned or active file is outside git, just update relative path
+    m_activeRelFile = (!m_repoRoot.isEmpty() && !absFilePath.isEmpty()) ? GitEngine::relativePathInRepo(m_repoRoot, absFilePath) : QString();
     if (m_historyFileLbl) {
         m_historyFileLbl->setText(m_activeRelFile.isEmpty() ? QStringLiteral("No tracked file") : QFileInfo(m_activeRelFile).fileName());
         m_historyFileLbl->setToolTip(m_activeRelFile);
     }
-
-    if (rootChanged) {
-        refreshAll();
-    } else if (m_tabs->currentIndex() == 1) {
+    if (m_tabs->currentIndex() == 2) {
         refreshFileHistory();
     }
 }
@@ -678,24 +848,22 @@ void GitLensWidget::refreshAll()
         m_fileHistory.clear();
         updateHeaderBadges();
         populateCommitsList();
-        populateFileHistoryList();
         populateStatusTree();
+        populateFileHistoryList();
         m_refsTree->clear();
         return;
     }
     refreshStatus();
     refreshCommits();
-    if (m_tabs->currentIndex() == 1) {
-        refreshFileHistory();
-    }
-    if (m_tabs->currentIndex() == 3) {
-        refreshRefs();
-    }
+    refreshFileHistory();
+    refreshRefs();
 }
 
 void GitLensWidget::refreshStatus()
 {
     if (m_repoRoot.isEmpty()) {
+        updateHeaderBadges();
+        populateStatusTree();
         return;
     }
     const quint64 gen = ++m_repoGen;
@@ -713,10 +881,15 @@ void GitLensWidget::refreshStatus()
                 if (!self || gen != self->m_repoGen) {
                     return;
                 }
+                const bool wasEmpty = !self->m_summary.valid;
                 self->m_summary = summary;
                 self->m_statusEntries = entries;
                 self->updateHeaderBadges();
                 self->populateStatusTree();
+                // On an initial/unborn repo with 0 commits but pending files, focus the Changes tab automatically!
+                if (wasEmpty && summary.valid && summary.unbornHead && !entries.isEmpty()) {
+                    self->m_tabs->setCurrentIndex(1);
+                }
             },
             Qt::QueuedConnection);
     });
@@ -725,6 +898,9 @@ void GitLensWidget::refreshStatus()
 void GitLensWidget::refreshCommits()
 {
     if (m_repoRoot.isEmpty()) {
+        m_commits.clear();
+        m_graphRows.clear();
+        populateCommitsList();
         return;
     }
     const quint64 gen = ++m_commitGen;
@@ -802,6 +978,7 @@ void GitLensWidget::refreshFileHistory()
 void GitLensWidget::refreshRefs()
 {
     if (m_repoRoot.isEmpty()) {
+        m_refsTree->clear();
         return;
     }
     const QString root = m_repoRoot;
@@ -832,14 +1009,17 @@ void GitLensWidget::refreshRefs()
 void GitLensWidget::updateHeaderBadges()
 {
     if (!m_summary.valid) {
-        m_branchPill->setText(QStringLiteral("No Git repo"));
+        m_repoBranchBtn->setText(QStringLiteral("Open Git Repo…"));
+        m_repoBranchBtn->setToolTip(QStringLiteral("No Git repository detected — click to select a Git folder"));
         m_aheadBehindPill->setVisible(false);
         m_dirtyPill->setVisible(false);
+        m_tabs->setTabText(1, QStringLiteral("Changes"));
         return;
     }
     const QString br = m_summary.branch.isEmpty() ? QStringLiteral("HEAD") : m_summary.branch;
-    m_branchPill->setText(QStringLiteral("⎇ %1").arg(br));
-    m_branchPill->setToolTip(m_summary.repoRoot);
+    const QString repoName = m_summary.repoName.isEmpty() ? QFileInfo(m_summary.repoRoot).fileName() : m_summary.repoName;
+    m_repoBranchBtn->setText(QStringLiteral("%1 · ⎇ %2").arg(repoName, br));
+    m_repoBranchBtn->setToolTip(QStringLiteral("%1\nClick to switch repository").arg(m_summary.repoRoot));
 
     if (m_summary.ahead > 0 || m_summary.behind > 0) {
         QStringList parts;
@@ -867,8 +1047,7 @@ void GitLensWidget::updateHeaderBadges()
         m_dirtyPill->setVisible(false);
     }
 
-    // Update Changes tab badge count
-    m_tabs->setTabText(2, dirty > 0 ? QStringLiteral("Changes (%1)").arg(dirty) : QStringLiteral("Changes"));
+    m_tabs->setTabText(1, dirty > 0 ? QStringLiteral("Changes (%1)").arg(dirty) : QStringLiteral("Changes"));
 }
 
 void GitLensWidget::populateCommitsList()
@@ -884,6 +1063,25 @@ void GitLensWidget::populateCommitsList()
                                   m_commits.at(i).dateTime,
                                   m_commits.at(i).hash));
     }
+
+    if (m_commits.isEmpty()) {
+        if (m_repoRoot.isEmpty()) {
+            m_commitsEmptyLbl->setText(QStringLiteral("No Git repository detected.\nOpen a file inside a Git repository or click \"Open Git Repo…\" above."));
+        } else if (!m_commitFilter->text().trimmed().isEmpty()) {
+            m_commitsEmptyLbl->setText(QStringLiteral("No commits matching \"%1\".").arg(m_commitFilter->text().trimmed()));
+        } else {
+            m_commitsEmptyLbl->setText(QStringLiteral("No commits yet on branch '%1'.\nSwitch to the Changes tab to stage and create your first commit.")
+                                           .arg(m_summary.branch.isEmpty() ? QStringLiteral("main") : m_summary.branch));
+        }
+        m_commitsEmptyLbl->setVisible(true);
+        m_commitFilesTree->clear();
+        m_commitDiff->clearDiff(m_commitsEmptyLbl->text());
+    } else {
+        m_commitsEmptyLbl->setVisible(false);
+        // Auto-select the latest commit so the inspector & diff are immediately useful
+        m_commitsList->setCurrentRow(0);
+        onCommitSelected(0);
+    }
 }
 
 void GitLensWidget::populateFileHistoryList()
@@ -898,14 +1096,36 @@ void GitLensWidget::populateFileHistoryList()
         item->setData(kRoleCommitIndex, i);
         item->setToolTip(QStringLiteral("%1\n%2 <%3>\n%4\n%5").arg(c.summary, c.author, c.email, c.dateTime, c.hash));
     }
+
+    if (m_fileHistory.isEmpty()) {
+        if (m_repoRoot.isEmpty()) {
+            m_historyEmptyLbl->setText(QStringLiteral("No Git repository detected."));
+        } else if (m_activeRelFile.isEmpty()) {
+            m_historyEmptyLbl->setText(QStringLiteral("Open a file inside '%1' to view its commit history.").arg(QFileInfo(m_repoRoot).fileName()));
+        } else {
+            m_historyEmptyLbl->setText(QStringLiteral("No commits found for '%1' yet (untracked or uncommitted file).").arg(QFileInfo(m_activeRelFile).fileName()));
+        }
+        m_historyEmptyLbl->setVisible(true);
+        m_historyDiff->clearDiff(m_historyEmptyLbl->text());
+    } else {
+        m_historyEmptyLbl->setVisible(false);
+    }
 }
 
 void GitLensWidget::populateStatusTree()
 {
     m_statusTree->clear();
 
-    auto *stagedRoot = new QTreeWidgetItem(m_statusTree, {QStringLiteral("Staged Changes"), QString()});
-    auto *unstagedRoot = new QTreeWidgetItem(m_statusTree, {QStringLiteral("Changes"), QString()});
+    if (m_repoRoot.isEmpty()) {
+        m_statusEmptyLbl->setText(QStringLiteral("No Git repository detected.\nOpen a file inside a Git repo or click \"Open Git Repo…\"."));
+        m_statusEmptyLbl->setVisible(true);
+        m_statusDiff->clearDiff(m_statusEmptyLbl->text());
+        updateChangesToolbarState();
+        return;
+    }
+
+    auto *stagedRoot = new QTreeWidgetItem(m_statusTree, {QStringLiteral("Staged"), QString()});
+    auto *unstagedRoot = new QTreeWidgetItem(m_statusTree, {QStringLiteral("Unstaged"), QString()});
     auto *untrackedRoot = new QTreeWidgetItem(m_statusTree, {QStringLiteral("Untracked"), QString()});
 
     QFont bold = font();
@@ -949,11 +1169,48 @@ void GitLensWidget::populateStatusTree()
     unstagedRoot->setHidden(nUnstaged == 0);
     untrackedRoot->setHidden(nUntracked == 0);
     m_statusTree->expandAll();
+
+    const bool clean = (nStaged + nUnstaged + nUntracked == 0);
+    m_statusEmptyLbl->setText(QStringLiteral("Working tree is clean on branch '%1'.").arg(m_summary.branch));
+    m_statusEmptyLbl->setVisible(clean);
+    if (clean) {
+        m_statusDiff->clearDiff(m_statusEmptyLbl->text());
+    }
+    updateChangesToolbarState();
+}
+
+void GitLensWidget::updateChangesToolbarState()
+{
+    QTreeWidgetItem *cur = m_statusTree ? m_statusTree->currentItem() : nullptr;
+    const bool hasFile = cur && !cur->data(0, kRoleItemPath).toString().isEmpty();
+    const bool staged = hasFile && cur->data(0, kRoleItemStaged).toBool();
+
+    if (m_stageSelBtn) {
+        m_stageSelBtn->setEnabled(hasFile && !staged);
+    }
+    if (m_unstageSelBtn) {
+        m_unstageSelBtn->setEnabled(hasFile && staged);
+    }
+    if (m_discardSelBtn) {
+        m_discardSelBtn->setEnabled(hasFile && !staged);
+    }
+    if (m_stageAllBtn) {
+        m_stageAllBtn->setEnabled(!m_repoRoot.isEmpty() && (m_summary.unstagedCount + m_summary.untrackedCount > 0));
+    }
+    if (m_stashPushBtn) {
+        m_stashPushBtn->setEnabled(!m_repoRoot.isEmpty() && !m_summary.unbornHead && (m_summary.stagedCount + m_summary.unstagedCount > 0));
+    }
+    if (m_commitBtn) {
+        m_commitBtn->setEnabled(!m_repoRoot.isEmpty());
+    }
 }
 
 void GitLensWidget::populateRefsTree()
 {
     m_refsTree->clear();
+    if (m_repoRoot.isEmpty()) {
+        return;
+    }
     QFont bold = font();
     bold.setBold(true);
 
@@ -1174,7 +1431,7 @@ void GitLensWidget::compareCommitWithWorking(const QString &hash, const QString 
 
 void GitLensWidget::showFileHistoryTab(bool lineHistoryMode)
 {
-    m_tabs->setCurrentIndex(1);
+    m_tabs->setCurrentIndex(2);
     m_fileModeBtn->setChecked(!lineHistoryMode);
     m_lineModeBtn->setChecked(lineHistoryMode);
     refreshFileHistory();
@@ -1192,6 +1449,121 @@ void GitLensWidget::openFileAtRevision(const QString &hash, const QString &relPa
         return;
     }
     Q_EMIT openRevisionContentRequested(QStringLiteral("%1@%2").arg(QFileInfo(relPath).fileName(), hash.left(7)), content);
+}
+
+void GitLensWidget::doStageSelected()
+{
+    QTreeWidgetItem *cur = m_statusTree->currentItem();
+    if (!cur || m_repoRoot.isEmpty()) {
+        return;
+    }
+    const QString rel = cur->data(0, kRoleItemPath).toString();
+    if (rel.isEmpty()) {
+        return;
+    }
+    QString err;
+    if (GitEngine::stageFile(m_repoRoot, rel, &err)) {
+        refreshStatus();
+        Q_EMIT repoMutated();
+    } else {
+        showToast(err, true);
+    }
+}
+
+void GitLensWidget::doUnstageSelected()
+{
+    QTreeWidgetItem *cur = m_statusTree->currentItem();
+    if (!cur || m_repoRoot.isEmpty()) {
+        return;
+    }
+    const QString rel = cur->data(0, kRoleItemPath).toString();
+    if (rel.isEmpty()) {
+        return;
+    }
+    QString err;
+    if (GitEngine::unstageFile(m_repoRoot, rel, &err)) {
+        refreshStatus();
+        Q_EMIT repoMutated();
+    } else {
+        showToast(err, true);
+    }
+}
+
+void GitLensWidget::doDiscardSelected()
+{
+    QTreeWidgetItem *cur = m_statusTree->currentItem();
+    if (!cur || m_repoRoot.isEmpty()) {
+        return;
+    }
+    const QString rel = cur->data(0, kRoleItemPath).toString();
+    if (rel.isEmpty()) {
+        return;
+    }
+    const bool untracked = cur->data(0, kRoleItemUntracked).toBool();
+    if (QMessageBox::question(this, QStringLiteral("Discard Changes"), QStringLiteral("Discard local changes to '%1'? This cannot be undone.").arg(rel))
+        != QMessageBox::Yes) {
+        return;
+    }
+    QString err;
+    if (GitEngine::discardFile(m_repoRoot, rel, untracked, &err)) {
+        refreshStatus();
+        Q_EMIT repoMutated();
+    } else {
+        showToast(err, true);
+    }
+}
+
+void GitLensWidget::doStashPush()
+{
+    if (m_repoRoot.isEmpty()) {
+        return;
+    }
+    bool ok = false;
+    const QString msg = QInputDialog::getText(this, QStringLiteral("Stash Changes"), QStringLiteral("Optional stash message:"), QLineEdit::Normal, {}, &ok);
+    if (!ok) {
+        return;
+    }
+    QString err;
+    if (GitEngine::stashPush(m_repoRoot, msg, &err)) {
+        showToast(QStringLiteral("Stashed working changes"));
+        refreshAll();
+        Q_EMIT repoMutated();
+    } else {
+        showToast(err, true);
+    }
+}
+
+void GitLensWidget::doRemoteOp(const QString &op)
+{
+    if (m_repoRoot.isEmpty()) {
+        showToast(QStringLiteral("No Git repository detected."), true);
+        return;
+    }
+    showToast(QStringLiteral("Running git %1…").arg(op));
+    const QString root = m_repoRoot;
+    QPointer<GitLensWidget> self(this);
+    (void)QtConcurrent::run(&m_pool, [self, root, op]() {
+        QString out, err;
+        const bool ok = GitEngine::runRemoteOp(root, op, &out, &err);
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            self,
+            [self, op, ok, out, err]() {
+                if (!self) {
+                    return;
+                }
+                if (ok) {
+                    self->showToast(out.isEmpty() ? QStringLiteral("git %1 completed").arg(op) : out.section(QLatin1Char('\n'), 0, 0));
+                    self->refreshAll();
+                    Q_EMIT self->repoMutated();
+                } else {
+                    self->showToast(err.isEmpty() ? QStringLiteral("git %1 failed").arg(op) : err, true);
+                }
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 void GitLensWidget::showCommitContextMenu(const QPoint &pos)
@@ -1282,45 +1654,15 @@ void GitLensWidget::showStatusContextMenu(const QPoint &pos)
     if (rel.isEmpty()) {
         return;
     }
+    m_statusTree->setCurrentItem(item);
     const bool staged = item->data(0, kRoleItemStaged).toBool();
-    const bool untracked = item->data(0, kRoleItemUntracked).toBool();
 
     QMenu menu(this);
     if (staged) {
-        menu.addAction(QIcon::fromTheme(QStringLiteral("list-remove")), QStringLiteral("Unstage File"), this, [this, rel]() {
-            QString err;
-            if (GitEngine::unstageFile(m_repoRoot, rel, &err)) {
-                refreshStatus();
-                Q_EMIT repoMutated();
-            } else {
-                showToast(err, true);
-            }
-        });
+        menu.addAction(QIcon::fromTheme(QStringLiteral("list-remove")), QStringLiteral("Unstage File"), this, &GitLensWidget::doUnstageSelected);
     } else {
-        menu.addAction(QIcon::fromTheme(QStringLiteral("list-add")), QStringLiteral("Stage File"), this, [this, rel]() {
-            QString err;
-            if (GitEngine::stageFile(m_repoRoot, rel, &err)) {
-                refreshStatus();
-                Q_EMIT repoMutated();
-            } else {
-                showToast(err, true);
-            }
-        });
-        menu.addAction(QIcon::fromTheme(QStringLiteral("edit-undo")), QStringLiteral("Discard Changes…"), this, [this, rel, untracked]() {
-            const auto ans = QMessageBox::question(this,
-                                                   QStringLiteral("Discard Changes"),
-                                                   QStringLiteral("Discard local changes to '%1'? This cannot be undone.").arg(rel));
-            if (ans != QMessageBox::Yes) {
-                return;
-            }
-            QString err;
-            if (GitEngine::discardFile(m_repoRoot, rel, untracked, &err)) {
-                refreshStatus();
-                Q_EMIT repoMutated();
-            } else {
-                showToast(err, true);
-            }
-        });
+        menu.addAction(QIcon::fromTheme(QStringLiteral("list-add")), QStringLiteral("Stage File"), this, &GitLensWidget::doStageSelected);
+        menu.addAction(QIcon::fromTheme(QStringLiteral("edit-undo")), QStringLiteral("Discard Changes…"), this, &GitLensWidget::doDiscardSelected);
     }
     menu.addSeparator();
     menu.addAction(QIcon::fromTheme(QStringLiteral("vcs-diff")), QStringLiteral("Open Diff in Tab"), this, [this, rel, staged]() {
@@ -1507,6 +1849,7 @@ void GitLensWidget::applyStylesheet()
     setStyleSheet(QStringLiteral(
                       "#GitLensHeader { background-color: %1; border-bottom: 1px solid %2; color: %3; }"
                       "#GitBranchPill { background-color: rgba(%5,%6,%7,0.22); color: %4; border: 1px solid rgba(%5,%6,%7,0.45); border-radius: 10px; padding: 2px 8px; }"
+                      "#GitBranchPill:hover { background-color: rgba(%5,%6,%7,0.34); }"
                       "#GitAheadBehindPill { background-color: rgba(167,139,250,0.20); color: #c4b5fd; border-radius: 9px; padding: 1px 6px; font-weight: 600; }"
                       "#GitDirtyPill { background-color: rgba(251,191,36,0.20); color: #fbbf24; border-radius: 9px; padding: 1px 6px; font-weight: 600; }"
                       "#GitLensHeader QToolButton { color: %3; border: 1px solid transparent; border-radius: 4px; padding: 2px 6px; }"

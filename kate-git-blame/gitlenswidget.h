@@ -5,6 +5,7 @@
 
 #include <KSyntaxHighlighting/Theme>
 #include <QColor>
+#include <QFileSystemWatcher>
 #include <QList>
 #include <QThreadPool>
 #include <QTimer>
@@ -28,6 +29,7 @@ public:
     ~GitLensWidget() override;
 
     void setActiveDocument(const QString &absFilePath, int zeroBasedLine = 0);
+    void setRepositoryRoot(const QString &repoRoot, bool userPinned = false);
     void setActiveCursorLine(int zeroBasedLine);
     void setBlameGutterChecked(bool checked);
     void refreshAll();
@@ -40,18 +42,25 @@ public:
 
     // Exposed for tests
     QString repoRoot() const { return m_repoRoot; }
+    bool isUserPinned() const { return m_userPinned; }
     int commitCount() const { return m_commits.size(); }
+    int statusCount() const { return m_statusEntries.size(); }
 
 Q_SIGNALS:
+    void detectRepoRequested();
     void toggleBlameGutterRequested();
     void openFileRequested(const QString &absPath);
     void openDiffTabRequested(const QString &title, const QString &subtitle, const QString &diffText, const QString &commitHash);
     void openRevisionContentRequested(const QString &suggestedName, const QString &content);
     void repoMutated();
 
+protected:
+    void showEvent(QShowEvent *event) override;
+
 private:
     void setupUi();
     void applyStylesheet();
+    void watchGitDir(const QString &repoRoot);
 
     void refreshStatus();
     void refreshCommits();
@@ -63,6 +72,7 @@ private:
     void populateStatusTree();
     void populateRefsTree();
     void updateHeaderBadges();
+    void updateChangesToolbarState();
 
     void onCommitSelected(int row);
     void onCommitFileSelected(QTreeWidgetItem *item);
@@ -73,12 +83,19 @@ private:
     void showCommitContextMenu(const QPoint &pos);
     void showHistoryContextMenu(const QPoint &pos);
 
+    void openRepoDialog();
     void doCommit();
     void doStageAll();
+    void doStageSelected();
+    void doUnstageSelected();
+    void doDiscardSelected();
+    void doStashPush();
+    void doRemoteOp(const QString &op);
     void openFileAtRevision(const QString &hash, const QString &relPath);
     void showToast(const QString &msg, bool isError = false);
 
     QString m_repoRoot;
+    bool m_userPinned = false;
     QString m_activeAbsFile;
     QString m_activeRelFile;
     int m_activeLine = 0;
@@ -99,15 +116,18 @@ private:
     quint64 m_detailGen = 0;
 
     QThreadPool m_pool;
+    QFileSystemWatcher m_gitWatcher;
+    QTimer m_gitWatchDebounce;
     QTimer m_filterDebounce;
     QTimer m_lineHistoryDebounce;
     QTimer m_toastTimer;
 
     // Header
     QWidget *m_headerBar = nullptr;
-    QLabel *m_branchPill = nullptr;
+    QToolButton *m_repoBranchBtn = nullptr;
     QLabel *m_aheadBehindPill = nullptr;
     QLabel *m_dirtyPill = nullptr;
+    QToolButton *m_syncBtn = nullptr;
     QToolButton *m_blameGutterBtn = nullptr;
     QToolButton *m_refreshBtn = nullptr;
     QLabel *m_toastLbl = nullptr;
@@ -117,23 +137,30 @@ private:
     // Tab 1: Commits (Graph)
     QLineEdit *m_commitFilter = nullptr;
     QCheckBox *m_allBranchesChk = nullptr;
+    QLabel *m_commitsEmptyLbl = nullptr;
     QListWidget *m_commitsList = nullptr;
     QTreeWidget *m_commitFilesTree = nullptr;
     GitDiffWidget *m_commitDiff = nullptr;
 
-    // Tab 2: File & Line History
+    // Tab 2: Changes (Working Tree)
+    QLineEdit *m_commitMsgEdit = nullptr;
+    QPushButton *m_commitBtn = nullptr;
+    QToolButton *m_stageSelBtn = nullptr;
+    QToolButton *m_unstageSelBtn = nullptr;
+    QToolButton *m_discardSelBtn = nullptr;
+    QToolButton *m_stageAllBtn = nullptr;
+    QToolButton *m_stashPushBtn = nullptr;
+    QLabel *m_statusEmptyLbl = nullptr;
+    QTreeWidget *m_statusTree = nullptr;
+    GitDiffWidget *m_statusDiff = nullptr;
+
+    // Tab 3: File & Line History
     QLabel *m_historyFileLbl = nullptr;
     QToolButton *m_fileModeBtn = nullptr;
     QToolButton *m_lineModeBtn = nullptr;
+    QLabel *m_historyEmptyLbl = nullptr;
     QListWidget *m_historyList = nullptr;
     GitDiffWidget *m_historyDiff = nullptr;
-
-    // Tab 3: Working Changes
-    QLineEdit *m_commitMsgEdit = nullptr;
-    QPushButton *m_commitBtn = nullptr;
-    QToolButton *m_stageAllBtn = nullptr;
-    QTreeWidget *m_statusTree = nullptr;
-    GitDiffWidget *m_statusDiff = nullptr;
 
     // Tab 4: Refs (Branches / Tags / Stashes)
     QTreeWidget *m_refsTree = nullptr;

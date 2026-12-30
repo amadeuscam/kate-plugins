@@ -169,6 +169,7 @@ GitRepoSummary GitEngine::parsePorcelainV2(const QByteArray &output, const QStri
     GitRepoSummary s;
     s.valid = true;
     s.repoRoot = repoRoot;
+    s.repoName = QFileInfo(repoRoot).fileName();
     if (entriesOut) {
         entriesOut->clear();
     }
@@ -178,7 +179,12 @@ GitRepoSummary GitEngine::parsePorcelainV2(const QByteArray &output, const QStri
         if (line.isEmpty()) {
             continue;
         }
-        if (line.startsWith(QLatin1String("# branch.head "))) {
+        if (line.startsWith(QLatin1String("# branch.oid "))) {
+            const QString oid = line.mid(13).trimmed();
+            if (oid == QLatin1String("(initial)")) {
+                s.unbornHead = true;
+            }
+        } else if (line.startsWith(QLatin1String("# branch.head "))) {
             s.branch = line.mid(14).trimmed();
         } else if (line.startsWith(QLatin1String("# branch.upstream "))) {
             s.upstream = line.mid(18).trimmed();
@@ -351,7 +357,12 @@ GitRepoSummary GitEngine::loadStatus(const QString &repoRoot, QList<GitStatusEnt
         return s;
     }
     QByteArray out;
-    if (!runGit(repoRoot, {QStringLiteral("status"), QStringLiteral("--porcelain=v2"), QStringLiteral("--branch")}, &out)) {
+    if (!runGit(repoRoot,
+                {QStringLiteral("status"),
+                 QStringLiteral("--porcelain=v2"),
+                 QStringLiteral("--branch"),
+                 QStringLiteral("--untracked-files=all")},
+                &out)) {
         return s;
     }
     return parsePorcelainV2(out, repoRoot, entriesOut);
@@ -544,9 +555,16 @@ QString GitEngine::loadWorkingDiff(const QString &repoRoot, const QString &relFi
     if (out.isEmpty()) {
         // Untracked file: generate a synthetic added-file diff
         const QString abs = QDir(repoRoot).filePath(relFilePath);
+        const QFileInfo fi(abs);
+        if (fi.isDir()) {
+            return QStringLiteral("(Untracked directory: %1)").arg(relFilePath);
+        }
         QFile f(abs);
         if (f.open(QIODevice::ReadOnly)) {
             const QByteArray data = f.read(200000);
+            if (data.contains('\0')) {
+                return QStringLiteral("(Binary untracked file: %1, %2 bytes)").arg(relFilePath).arg(fi.size());
+            }
             QString synthetic = QStringLiteral("diff --git a/%1 b/%1\nnew file\n--- /dev/null\n+++ b/%1\n").arg(relFilePath);
             const QStringList lines = QString::fromUtf8(data).split(QLatin1Char('\n'));
             synthetic += QStringLiteral("@@ -0,0 +1,%1 @@\n").arg(lines.size());
@@ -649,7 +667,18 @@ bool GitEngine::stageFile(const QString &repoRoot, const QString &relPath, QStri
 
 bool GitEngine::unstageFile(const QString &repoRoot, const QString &relPath, QString *errorOut)
 {
-    return runGit(repoRoot, {QStringLiteral("reset"), QStringLiteral("HEAD"), QStringLiteral("--"), relPath}, nullptr, errorOut, false);
+    // If HEAD exists, reset HEAD; on unborn initial branch (no commits yet), fall back to git rm --cached.
+    QString err;
+    if (runGit(repoRoot, {QStringLiteral("reset"), QStringLiteral("HEAD"), QStringLiteral("--"), relPath}, nullptr, &err, false)) {
+        return true;
+    }
+    if (runGit(repoRoot, {QStringLiteral("rm"), QStringLiteral("--cached"), QStringLiteral("--"), relPath}, nullptr, errorOut, false)) {
+        return true;
+    }
+    if (errorOut && errorOut->isEmpty()) {
+        *errorOut = err;
+    }
+    return false;
 }
 
 bool GitEngine::stageAll(const QString &repoRoot, QString *errorOut)
@@ -693,4 +722,29 @@ bool GitEngine::createBranch(const QString &repoRoot, const QString &newBranchNa
 bool GitEngine::stashAction(const QString &repoRoot, const QString &subcmd, const QString &stashRef, QString *errorOut)
 {
     return runGit(repoRoot, {QStringLiteral("stash"), subcmd, stashRef}, nullptr, errorOut, false);
+}
+
+bool GitEngine::stashPush(const QString &repoRoot, const QString &message, QString *errorOut)
+{
+    QStringList args = {QStringLiteral("stash"), QStringLiteral("push")};
+    if (!message.trimmed().isEmpty()) {
+        args << QStringLiteral("-m") << message.trimmed();
+    }
+    return runGit(repoRoot, args, nullptr, errorOut, false);
+}
+
+bool GitEngine::runRemoteOp(const QString &repoRoot, const QString &op, QString *outputOut, QString *errorOut)
+{
+    if (op != QLatin1String("fetch") && op != QLatin1String("pull") && op != QLatin1String("push")) {
+        if (errorOut) {
+            *errorOut = QStringLiteral("Unsupported git operation: %1").arg(op);
+        }
+        return false;
+    }
+    QByteArray out;
+    const bool ok = runGit(repoRoot, {op}, &out, errorOut, false, 60000);
+    if (outputOut) {
+        *outputOut = QString::fromUtf8(out).trimmed();
+    }
+    return ok;
 }

@@ -6,6 +6,7 @@
 
 #include <KActionCollection>
 #include <KPluginFactory>
+#include <KTextEditor/Application>
 #include <KTextEditor/Document>
 #include <KTextEditor/Editor>
 #include <KTextEditor/InlineNoteProvider>
@@ -18,6 +19,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QDir>
 #include <QDynamicPropertyChangeEvent>
 #include <QEvent>
 #include <QFileInfo>
@@ -405,7 +407,10 @@ public:
 
         auto *doc = view->document();
         connect(doc, &KTextEditor::Document::textChanged, this, [this] { schedule(); });
-        connect(doc, &KTextEditor::Document::documentUrlChanged, this, [this] { schedule(); });
+        connect(doc, &KTextEditor::Document::documentUrlChanged, this, [this] {
+            schedule();
+            Q_EMIT documentUrlUpdated(m_view);
+        });
         connect(doc, &KTextEditor::Document::documentSavedOrUploaded, this, [this] {
             schedule();
             Q_EMIT documentSaved(m_view);
@@ -558,6 +563,7 @@ Q_SIGNALS:
     void compareWithWorkingRequested(KTextEditor::View *view, const QString &hash);
     void fileHistoryRequested(KTextEditor::View *view);
     void cursorLineChanged(KTextEditor::View *view, int line);
+    void documentUrlUpdated(KTextEditor::View *view);
     void documentSaved(KTextEditor::View *view);
 
 private:
@@ -788,6 +794,7 @@ public:
                     });
                 }
 
+                connect(m_gitLens, &GitLensWidget::detectRepoRequested, this, &BlameWindow::detectAndSyncRepository);
                 connect(m_gitLens, &GitLensWidget::toggleBlameGutterRequested, this, &BlameWindow::toggleActiveBlameGutter);
                 connect(m_gitLens, &GitLensWidget::openFileRequested, this, [this](const QString &absPath) {
                     if (m_window && !absPath.isEmpty()) {
@@ -912,6 +919,14 @@ public:
                         m_gitLens->setActiveCursorLine(line);
                     }
                 });
+                connect(bv, &BlameView::documentUrlUpdated, this, [this](KTextEditor::View *v) {
+                    if (!m_gitLens || !v) {
+                        return;
+                    }
+                    if (m_window && (m_window->activeView() == v || m_gitLens->repoRoot().isEmpty())) {
+                        syncActiveViewToGitLens(v);
+                    }
+                });
                 connect(bv, &BlameView::documentSaved, this, [this](KTextEditor::View *v) {
                     if (m_gitLens && m_window && m_window->activeView() == v) {
                         m_gitLens->refreshAll();
@@ -924,9 +939,33 @@ public:
             for (auto *view : m_window->views()) {
                 addView(view);
             }
-            if (auto *active = m_window->activeView()) {
-                onActiveViewChanged(active);
+            if (auto *ed = KTextEditor::Editor::instance()) {
+                if (auto *app = ed->application()) {
+                    connect(app, &KTextEditor::Application::documentCreated, this, [this](KTextEditor::Document *doc) {
+                        if (!doc) {
+                            return;
+                        }
+                        connect(doc, &KTextEditor::Document::documentUrlChanged, this, [this]() {
+                            if (m_gitLens && m_gitLens->repoRoot().isEmpty()) {
+                                detectAndSyncRepository();
+                            }
+                        });
+                    });
+                }
             }
+            connectToKateProjectPlugin();
+            detectAndSyncRepository();
+            // Retry briefly after startup in case Kate restores session documents or kateprojectplugin right after us
+            QTimer::singleShot(300, this, [this]() {
+                connectToKateProjectPlugin();
+                detectAndSyncRepository();
+            });
+            QTimer::singleShot(1200, this, [this]() {
+                connectToKateProjectPlugin();
+                if (m_gitLens && m_gitLens->repoRoot().isEmpty()) {
+                    detectAndSyncRepository();
+                }
+            });
         }
     }
 
@@ -945,14 +984,140 @@ public:
         delete m_toolView.data();
     }
 
+private Q_SLOTS:
+    void onKateProjectChanged()
+    {
+        connectToKateProjectPlugin();
+        const QString projBase = activeKateProjectBaseDir();
+        if (!projBase.isEmpty() && m_gitLens && !m_gitLens->isUserPinned()) {
+            const QString root = GitEngine::findRepoRoot(projBase);
+            if (!root.isEmpty()) {
+                m_gitLens->setRepositoryRoot(root, false);
+                return;
+            }
+        }
+        detectAndSyncRepository();
+    }
+
 private:
+    void connectToKateProjectPlugin()
+    {
+        if (!m_window || m_kateProjectView) {
+            return;
+        }
+        QObject *projView = m_window->pluginView(QStringLiteral("kateprojectplugin"));
+        if (!projView) {
+            return;
+        }
+        m_kateProjectView = projView;
+        const QMetaObject *mo = projView->metaObject();
+        if (mo->indexOfSignal("projectFileNameChanged()") >= 0) {
+            connect(projView, SIGNAL(projectFileNameChanged()), this, SLOT(onKateProjectChanged()));
+        }
+        if (mo->indexOfSignal("projectMapChanged()") >= 0) {
+            connect(projView, SIGNAL(projectMapChanged()), this, SLOT(onKateProjectChanged()));
+        }
+        if (mo->indexOfSignal("pluginProjectAdded(QString,QString)") >= 0) {
+            connect(projView, SIGNAL(pluginProjectAdded(QString, QString)), this, SLOT(onKateProjectChanged()));
+        }
+    }
+
+    QString activeKateProjectBaseDir() const
+    {
+        if (!m_kateProjectView) {
+            return {};
+        }
+        const QString baseDir = QDir::cleanPath(m_kateProjectView->property("projectBaseDir").toString());
+        if (!baseDir.isEmpty() && QFileInfo(baseDir).isDir()) {
+            return baseDir;
+        }
+        return {};
+    }
+
+    void detectAndSyncRepository()
+    {
+        if (!m_gitLens) {
+            return;
+        }
+        connectToKateProjectPlugin();
+
+        // 1. Active view local file
+        if (m_window) {
+            if (KTextEditor::View *v = m_window->activeView()) {
+                if (v->document() && v->document()->url().isLocalFile()) {
+                    const QString abs = v->document()->url().toLocalFile();
+                    const QString root = GitEngine::findRepoRoot(abs);
+                    if (!root.isEmpty()) {
+                        m_gitLens->setActiveDocument(abs, v->cursorPosition().line());
+                        if (BlameView *bv = m_blameViews.value(v).data()) {
+                            m_gitLens->setBlameGutterChecked(bv->isGutterEnabled());
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+
+        // 2. Active Kate project plugin base directory
+        const QString projBase = activeKateProjectBaseDir();
+        if (!projBase.isEmpty()) {
+            const QString root = GitEngine::findRepoRoot(projBase);
+            if (!root.isEmpty()) {
+                m_gitLens->setRepositoryRoot(root, false);
+                return;
+            }
+        }
+
+        // 3. Any open view in this window
+        if (m_window) {
+            for (KTextEditor::View *v : m_window->views()) {
+                if (v && v->document() && v->document()->url().isLocalFile()) {
+                    const QString abs = v->document()->url().toLocalFile();
+                    const QString root = GitEngine::findRepoRoot(abs);
+                    if (!root.isEmpty()) {
+                        m_gitLens->setActiveDocument(abs, v->cursorPosition().line());
+                        return;
+                    }
+                }
+            }
+        }
+
+        // 4. Any open document in Kate's application (includes .ipynb / hidden raw documents)
+        if (auto *ed = KTextEditor::Editor::instance()) {
+            if (auto *app = ed->application()) {
+                for (KTextEditor::Document *doc : app->documents()) {
+                    if (doc && doc->url().isLocalFile()) {
+                        const QString abs = doc->url().toLocalFile();
+                        const QString root = GitEngine::findRepoRoot(abs);
+                        if (!root.isEmpty()) {
+                            m_gitLens->setActiveDocument(abs, 0);
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. Working directory fallback
+        const QString cwdRoot = GitEngine::findRepoRoot(QDir::currentPath());
+        if (!cwdRoot.isEmpty()) {
+            m_gitLens->setRepositoryRoot(cwdRoot, false);
+        }
+    }
+
     void syncActiveViewToGitLens(KTextEditor::View *view)
     {
         if (!m_gitLens || !view || !view->document()) {
             return;
         }
         if (view->document()->url().isLocalFile()) {
-            m_gitLens->setActiveDocument(view->document()->url().toLocalFile(), view->cursorPosition().line());
+            const QString abs = view->document()->url().toLocalFile();
+            m_gitLens->setActiveDocument(abs, view->cursorPosition().line());
+            if (m_gitLens->repoRoot().isEmpty()) {
+                detectAndSyncRepository();
+            }
+        } else if (m_gitLens->repoRoot().isEmpty()) {
+            detectAndSyncRepository();
         }
         if (BlameView *bv = m_blameViews.value(view).data()) {
             m_gitLens->setBlameGutterChecked(bv->isGutterEnabled());
@@ -961,7 +1126,11 @@ private:
 
     void onActiveViewChanged(KTextEditor::View *view)
     {
-        syncActiveViewToGitLens(view);
+        if (view) {
+            syncActiveViewToGitLens(view);
+        } else if (m_gitLens && m_gitLens->repoRoot().isEmpty()) {
+            detectAndSyncRepository();
+        }
     }
 
     void toggleActiveBlameGutter()
@@ -1016,6 +1185,7 @@ private:
     }
 
     QPointer<KTextEditor::MainWindow> m_window;
+    QPointer<QObject> m_kateProjectView;
     QPointer<QWidget> m_toolView;
     QPointer<GitLensWidget> m_gitLens;
     QHash<KTextEditor::View *, QPointer<BlameView>> m_blameViews;
