@@ -118,7 +118,7 @@ public:
         m_gitIcon->setObjectName(QStringLiteral("blameGitIcon"));
         m_gitIcon->setFixedSize(20, 20);
         headingLayout->addWidget(m_gitIcon);
-        m_heading = new QLabel(QStringLiteral("GITLENS BLAME"), this);
+        m_heading = new QLabel(QStringLiteral("GITSTUDIO BLAME"), this);
         QFont headingFont = m_heading->font();
         headingFont.setBold(true);
         m_heading->setFont(headingFont);

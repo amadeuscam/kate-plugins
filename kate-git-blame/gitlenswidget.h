@@ -74,6 +74,7 @@ private:
     void refreshRefs();
 
     void populateCommitsList();
+    void populateCommitFilesTree();
     void populateFileHistoryList();
     void populateStatusTree();
     void populateRefsTree();
@@ -154,6 +155,13 @@ private:
     QCheckBox *m_allBranchesChk = nullptr;
     QLabel *m_commitsEmptyLbl = nullptr;
     QListWidget *m_commitsList = nullptr;
+    QLabel *m_commitFilesCountLbl = nullptr;
+    QLineEdit *m_commitFilesFilterEdit = nullptr;
+    QToolButton *m_commitFilesFullDiffBtn = nullptr;
+    QToolButton *m_commitFilesCollapseBtn = nullptr;
+    QToolButton *m_commitFilesTreeModeBtn = nullptr;
+    bool m_commitFilesTreeMode = true;
+    bool m_commitFilesAllExpanded = true;
     QTreeWidget *m_commitFilesTree = nullptr;
     GitDiffWidget *m_commitDiff = nullptr;
 

@@ -253,6 +253,7 @@ public:
         int fileDel = 0;
         bool isNewFile = false;
         bool isDeletedFile = false;
+        bool isCollapsed = false;
 
         // HunkHeader / MessageRow
         QString label;
@@ -272,6 +273,7 @@ public:
         , m_owner(owner)
     {
         setFocusPolicy(Qt::StrongFocus);
+        setMouseTracking(true);
         setContextMenuPolicy(Qt::CustomContextMenu);
         connect(this, &QWidget::customContextMenuRequested, this, [this](const QPoint &pt) {
             QMenu menu(this);
@@ -344,6 +346,12 @@ protected:
     {
         if (event->button() == Qt::LeftButton) {
             const int row = rowAtY(static_cast<int>(event->position().y()));
+            if (row >= 0 && row < m_rows.size() && m_rows.at(row).type == RowType::FileBanner) {
+                const QString path = m_rows.at(row).filePath;
+                m_owner->toggleFileCollapsed(path);
+                event->accept();
+                return;
+            }
             m_dragging = (row >= 0);
             m_selStartRow = row;
             m_selEndRow = row;
@@ -354,12 +362,13 @@ protected:
 
     void mouseMoveEvent(QMouseEvent *event) override
     {
-        if (m_dragging) {
-            const int row = rowAtY(static_cast<int>(event->position().y()));
-            if (row >= 0 && row != m_selEndRow) {
-                m_selEndRow = row;
-                update();
-            }
+        const int row = rowAtY(static_cast<int>(event->position().y()));
+        if (!m_dragging) {
+            const bool overBanner = (row >= 0 && row < m_rows.size() && m_rows.at(row).type == RowType::FileBanner);
+            setCursor(overBanner ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        } else if (row >= 0 && row != m_selEndRow) {
+            m_selEndRow = row;
+            update();
         }
         QWidget::mouseMoveEvent(event);
     }
@@ -450,8 +459,25 @@ private:
         p.fillRect(QRect(0, r.top(), width(), 1), m_owner->m_borderCol);
         p.fillRect(QRect(0, r.bottom(), width(), 1), m_owner->m_borderCol);
 
+        // Crisp vector collapse/expand chevron on the left edge
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QColor chevCol = m_owner->m_fgCol;
+        chevCol.setAlpha(190);
+        p.setPen(QPen(chevCol, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        const qreal cx = 14.0;
+        const qreal cy = r.top() + r.height() * 0.5;
+        if (row.isCollapsed) {
+            p.drawLine(QPointF(cx - 2.0, cy - 4.0), QPointF(cx + 2.5, cy));
+            p.drawLine(QPointF(cx + 2.5, cy), QPointF(cx - 2.0, cy + 4.0));
+        } else {
+            p.drawLine(QPointF(cx - 4.0, cy - 2.0), QPointF(cx, cy + 2.5));
+            p.drawLine(QPointF(cx, cy + 2.5), QPointF(cx + 4.0, cy - 2.0));
+        }
+        p.restore();
+
         const int iconSize = 16;
-        iconForDiffPath(row.filePath).paint(&p, QRect(12, r.top() + (r.height() - iconSize) / 2, iconSize, iconSize));
+        iconForDiffPath(row.filePath).paint(&p, QRect(26, r.top() + (r.height() - iconSize) / 2, iconSize, iconSize));
 
         const QFileInfo fi(row.filePath);
         const QString name = fi.fileName();
@@ -462,7 +488,7 @@ private:
         const QFontMetrics bfm(bf);
         p.setFont(bf);
         p.setPen(m_owner->m_fgCol);
-        const int nameX = 34;
+        const int nameX = 48;
         const int nameW = bfm.horizontalAdvance(name);
         p.drawText(QRect(nameX, r.top(), nameW + 4, r.height()), Qt::AlignLeft | Qt::AlignVCenter, name);
 
@@ -472,7 +498,7 @@ private:
             muted.setAlpha(130);
             p.setFont(df);
             p.setPen(muted);
-            p.drawText(QRect(nameX + nameW + 8, r.top(), width() - nameX - nameW - 140, r.height()),
+            p.drawText(QRect(nameX + nameW + 8, r.top(), std::max(0, width() - nameX - nameW - 140), r.height()),
                        Qt::AlignLeft | Qt::AlignVCenter,
                        dir);
         }
@@ -944,6 +970,16 @@ GitDiffWidget::GitDiffWidget(bool compactMode, QWidget *parent)
         m_splitBtn->hide();
     }
 
+    // Collapse / Expand all file banners (shown on multi-file diffs)
+    m_collapseFilesBtn = new QToolButton(m_header);
+    m_collapseFilesBtn->setAutoRaise(true);
+    m_collapseFilesBtn->setIcon(QIcon::fromTheme(QStringLiteral("collapse-all")));
+    m_collapseFilesBtn->setToolTip(QStringLiteral("Collapse all files in diff"));
+    m_collapseFilesBtn->setCursor(Qt::PointingHandCursor);
+    m_collapseFilesBtn->setVisible(false);
+    connect(m_collapseFilesBtn, &QToolButton::clicked, this, &GitDiffWidget::toggleCollapseAllFiles);
+    hb->addWidget(m_collapseFilesBtn);
+
     // Hunk navigation (↑ 1/3 ↓)
     m_prevHunkBtn = new QToolButton(m_header);
     m_prevHunkBtn->setAutoRaise(true);
@@ -1053,6 +1089,7 @@ void GitDiffWidget::setDiffContent(const QString &title,
     }
 
     m_files = GitDiffParser::parse(diffText);
+    m_collapsedFiles.clear();
     m_totalIns = 0;
     m_totalDel = 0;
     for (const DiffFile &f : m_files) {
@@ -1104,6 +1141,7 @@ void GitDiffWidget::clearDiff(const QString &placeholder)
     m_rawDiffText.clear();
     m_placeholder = placeholder;
     m_files.clear();
+    m_collapsedFiles.clear();
     m_totalIns = 0;
     m_totalDel = 0;
     m_hunkRowY.clear();
@@ -1234,9 +1272,10 @@ void GitDiffWidget::rebuildVisualRows()
     const bool showFileBanners = (m_files.size() > 1) || m_files.first().isBinary;
 
     for (const DiffFile &file : m_files) {
+        const bool collapsed = showFileBanners && m_collapsedFiles.contains(file.displayPath);
         if (showFileBanners) {
-            if (y > 0) {
-                y += 10;
+            if (y > 4) {
+                y += collapsed ? 2 : 10;
             }
             DiffCanvasWidget::VisualRow fb;
             fb.type = DiffCanvasWidget::RowType::FileBanner;
@@ -1247,8 +1286,13 @@ void GitDiffWidget::rebuildVisualRows()
             fb.fileDel = file.deletions;
             fb.isNewFile = file.isNewFile;
             fb.isDeletedFile = file.isDeletedFile;
+            fb.isCollapsed = collapsed;
             rows.append(std::move(fb));
             y += fileRowH;
+        }
+
+        if (collapsed) {
+            continue;
         }
 
         if (file.isBinary) {
@@ -1353,6 +1397,51 @@ void GitDiffWidget::rebuildVisualRows()
     }
     m_canvas->setRows(std::move(rows), y, maxWidthPx);
     updateHunkCounter();
+    updateCollapseAllButton();
+}
+
+void GitDiffWidget::toggleFileCollapsed(const QString &filePath)
+{
+    if (filePath.isEmpty()) {
+        return;
+    }
+    if (m_collapsedFiles.contains(filePath)) {
+        m_collapsedFiles.remove(filePath);
+    } else {
+        m_collapsedFiles.insert(filePath);
+    }
+    rebuildVisualRows();
+}
+
+void GitDiffWidget::toggleCollapseAllFiles()
+{
+    if (m_files.size() <= 1) {
+        return;
+    }
+    const bool allCollapsed = (m_collapsedFiles.size() >= m_files.size());
+    m_collapsedFiles.clear();
+    if (!allCollapsed) {
+        for (const DiffFile &f : m_files) {
+            m_collapsedFiles.insert(f.displayPath);
+        }
+    }
+    rebuildVisualRows();
+}
+
+void GitDiffWidget::updateCollapseAllButton()
+{
+    if (!m_collapseFilesBtn) {
+        return;
+    }
+    const bool multiFile = (m_files.size() > 1);
+    m_collapseFilesBtn->setVisible(multiFile);
+    if (!multiFile) {
+        return;
+    }
+    const bool allCollapsed = (m_collapsedFiles.size() >= m_files.size());
+    m_collapseFilesBtn->setIcon(QIcon::fromTheme(allCollapsed ? QStringLiteral("expand-all") : QStringLiteral("collapse-all")));
+    m_collapseFilesBtn->setToolTip(allCollapsed ? QStringLiteral("Expand all %1 files").arg(m_files.size())
+                                                : QStringLiteral("Collapse all %1 files").arg(m_files.size()));
 }
 
 void GitDiffWidget::setEditorFont(const QFont &font)

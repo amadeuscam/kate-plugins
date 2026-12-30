@@ -117,6 +117,9 @@ struct CompactTreeNode {
         QString status;
         bool staged = false;
         bool untracked = false;
+        int insertions = 0;
+        int deletions = 0;
+        QString oldPath;
     };
     QList<FileLeaf> files;
 
@@ -134,7 +137,10 @@ void insertIntoCompactTree(CompactTreeNode &root,
                            const QString &relPath,
                            const QString &status,
                            bool staged,
-                           bool untracked)
+                           bool untracked,
+                           int insertions = 0,
+                           int deletions = 0,
+                           const QString &oldPath = {})
 {
     const QStringList parts = relPath.split(QLatin1Char('/'), Qt::SkipEmptyParts);
     if (parts.isEmpty()) {
@@ -152,10 +158,10 @@ void insertIntoCompactTree(CompactTreeNode &root,
             cur = it->second.get();
         }
     }
-    cur->files.append({relPath, parts.last(), status, staged, untracked});
+    cur->files.append({relPath, parts.last(), status, staged, untracked, insertions, deletions, oldPath});
 }
 
-void populateCompactTreeItems(QTreeWidgetItem *parent, const CompactTreeNode &node)
+void populateCompactTreeItems(QTreeWidgetItem *parent, const CompactTreeNode &node, QTreeWidget *topTree = nullptr)
 {
     for (const auto &kv : node.dirs) {
         // Compact single-child intermediate folders (VS Code explorer.compactFolders)
@@ -165,7 +171,7 @@ void populateCompactTreeItems(QTreeWidgetItem *parent, const CompactTreeNode &no
             cur = cur->dirs.cbegin()->second.get();
             compactLabel += QLatin1Char('/') + cur->name;
         }
-        auto *folderItem = new QTreeWidgetItem(parent);
+        auto *folderItem = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(topTree);
         folderItem->setData(0, ItemKind, QStringLiteral("folder"));
         folderItem->setData(0, ItemDisplay, compactLabel);
         folderItem->setData(0, ItemCount, cur->totalFiles());
@@ -174,7 +180,7 @@ void populateCompactTreeItems(QTreeWidgetItem *parent, const CompactTreeNode &no
     }
 
     for (const auto &f : node.files) {
-        auto *fileItem = new QTreeWidgetItem(parent);
+        auto *fileItem = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem(topTree);
         fileItem->setData(0, ItemKind, QStringLiteral("file"));
         fileItem->setData(0, ItemPath, f.relPath);
         fileItem->setData(0, ItemDisplay, f.fileName);
@@ -182,7 +188,13 @@ void populateCompactTreeItems(QTreeWidgetItem *parent, const CompactTreeNode &no
         fileItem->setData(0, ItemStatus, f.status);
         fileItem->setData(0, ItemStaged, f.staged);
         fileItem->setData(0, ItemUntracked, f.untracked);
-        fileItem->setToolTip(0, f.relPath);
+        if (f.insertions > 0) {
+            fileItem->setData(0, ItemIns, f.insertions);
+        }
+        if (f.deletions > 0) {
+            fileItem->setData(0, ItemDel, f.deletions);
+        }
+        fileItem->setToolTip(0, f.oldPath.isEmpty() ? f.relPath : QStringLiteral("%1 → %2").arg(f.oldPath, f.relPath));
     }
 }
 
@@ -712,18 +724,105 @@ void GitLensWidget::setupUi()
 
     auto *inspectorSplit = new QSplitter(Qt::Vertical, commitSplit);
 
-    m_commitFilesTree = new QTreeWidget(inspectorSplit);
+    // Commit Changed Files container with compact toolbar (count, filter, Full Diff, Collapse All, Tree/List)
+    auto *commitFilesBox = new QWidget(inspectorSplit);
+    auto *commitFilesLay = new QVBoxLayout(commitFilesBox);
+    commitFilesLay->setContentsMargins(0, 0, 0, 0);
+    commitFilesLay->setSpacing(2);
+
+    auto *cfBar = new QHBoxLayout();
+    cfBar->setContentsMargins(6, 3, 6, 2);
+    cfBar->setSpacing(4);
+
+    m_commitFilesCountLbl = new QLabel(QStringLiteral("Files"), commitFilesBox);
+    QFont cfFont = m_commitFilesCountLbl->font();
+    cfFont.setBold(true);
+    m_commitFilesCountLbl->setFont(cfFont);
+    cfBar->addWidget(m_commitFilesCountLbl);
+
+    m_commitFilesFilterEdit = new QLineEdit(commitFilesBox);
+    m_commitFilesFilterEdit->setPlaceholderText(QStringLiteral("Filter commit files…"));
+    m_commitFilesFilterEdit->setClearButtonEnabled(true);
+    connect(m_commitFilesFilterEdit, &QLineEdit::textChanged, this, &GitLensWidget::populateCommitFilesTree);
+    cfBar->addWidget(m_commitFilesFilterEdit, 1);
+
+    m_commitFilesFullDiffBtn = new QToolButton(commitFilesBox);
+    m_commitFilesFullDiffBtn->setAutoRaise(true);
+    m_commitFilesFullDiffBtn->setIcon(QIcon::fromTheme(QStringLiteral("vcs-diff")));
+    m_commitFilesFullDiffBtn->setText(QStringLiteral("All"));
+    m_commitFilesFullDiffBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_commitFilesFullDiffBtn->setToolTip(QStringLiteral("Show full commit diff (all files)"));
+    m_commitFilesFullDiffBtn->setVisible(false);
+    connect(m_commitFilesFullDiffBtn, &QToolButton::clicked, this, [this]() {
+        if (!m_currentCommitDetails.commit.hash.isEmpty()) {
+            m_commitFilesFullDiffBtn->setVisible(false);
+            m_commitFilesTree->clearSelection();
+            m_commitDiff->setCommitDetails(m_currentCommitDetails);
+        }
+    });
+    cfBar->addWidget(m_commitFilesFullDiffBtn);
+
+    m_commitFilesCollapseBtn = new QToolButton(commitFilesBox);
+    m_commitFilesCollapseBtn->setAutoRaise(true);
+    m_commitFilesCollapseBtn->setIcon(QIcon::fromTheme(QStringLiteral("collapse-all")));
+    m_commitFilesCollapseBtn->setToolTip(QStringLiteral("Collapse all folders"));
+    connect(m_commitFilesCollapseBtn, &QToolButton::clicked, this, [this]() {
+        if (!m_commitFilesTree) {
+            return;
+        }
+        m_commitFilesAllExpanded = !m_commitFilesAllExpanded;
+        if (m_commitFilesAllExpanded) {
+            m_commitFilesTree->expandAll();
+            m_commitFilesCollapseBtn->setIcon(QIcon::fromTheme(QStringLiteral("collapse-all")));
+            m_commitFilesCollapseBtn->setToolTip(QStringLiteral("Collapse all folders"));
+        } else {
+            m_commitFilesTree->collapseAll();
+            m_commitFilesCollapseBtn->setIcon(QIcon::fromTheme(QStringLiteral("expand-all")));
+            m_commitFilesCollapseBtn->setToolTip(QStringLiteral("Expand all folders"));
+        }
+    });
+    cfBar->addWidget(m_commitFilesCollapseBtn);
+
+    m_commitFilesTreeModeBtn = new QToolButton(commitFilesBox);
+    m_commitFilesTreeModeBtn->setAutoRaise(true);
+    m_commitFilesTreeModeBtn->setCheckable(true);
+    m_commitFilesTreeModeBtn->setChecked(m_commitFilesTreeMode);
+    m_commitFilesTreeModeBtn->setIcon(QIcon::fromTheme(QStringLiteral("view-list-tree")));
+    m_commitFilesTreeModeBtn->setToolTip(QStringLiteral("Toggle Folder Tree / Flat List view"));
+    connect(m_commitFilesTreeModeBtn, &QToolButton::toggled, this, [this](bool treeMode) {
+        m_commitFilesTreeMode = treeMode;
+        m_commitFilesTreeModeBtn->setIcon(QIcon::fromTheme(treeMode ? QStringLiteral("view-list-tree") : QStringLiteral("view-list-details")));
+        m_commitFilesCollapseBtn->setVisible(treeMode);
+        populateCommitFilesTree();
+    });
+    cfBar->addWidget(m_commitFilesTreeModeBtn);
+    commitFilesLay->addLayout(cfBar);
+
+    m_commitFilesTree = new QTreeWidget(commitFilesBox);
     m_commitFilesTree->setObjectName(QStringLiteral("GitFilesTree"));
     m_commitFilesTree->setHeaderHidden(true);
     m_commitFilesTree->setRootIsDecorated(false);
     m_commitFilesTree->setColumnCount(1);
+    m_commitFilesTree->setIndentation(14);
     m_commitFilesTree->setMouseTracking(true);
+    m_commitFilesTree->setAnimated(true);
     m_commitFilesTree->setUniformRowHeights(false);
     m_commitFilesTree->setFrameShape(QFrame::NoFrame);
     m_commitFilesDelegate = new GitFileRowDelegate(false, m_commitFilesTree);
     m_commitFilesTree->setItemDelegate(m_commitFilesDelegate);
     m_commitFilesTree->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_commitFilesTree, &QTreeWidget::itemClicked, this, &GitLensWidget::onCommitFileSelected);
+    connect(m_commitFilesTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item) {
+        if (!item) {
+            return;
+        }
+        const QString kind = item->data(0, ItemKind).toString();
+        if (kind == QLatin1String("folder")) {
+            item->setExpanded(!item->isExpanded());
+            return;
+        }
+        onCommitFileSelected(item);
+    });
+    commitFilesLay->addWidget(m_commitFilesTree, 1);
     connect(m_commitFilesTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item) {
         if (!item) {
             return;
@@ -766,7 +865,7 @@ void GitLensWidget::setupUi()
     m_commitDiff = new GitDiffWidget(true, inspectorSplit);
     connect(m_commitDiff, &GitDiffWidget::openInFullTabRequested, this, &GitLensWidget::openDiffTabRequested);
 
-    inspectorSplit->addWidget(m_commitFilesTree);
+    inspectorSplit->addWidget(commitFilesBox);
     inspectorSplit->addWidget(m_commitDiff);
     inspectorSplit->setStretchFactor(0, 1);
     inspectorSplit->setStretchFactor(1, 2);
@@ -1722,24 +1821,66 @@ void GitLensWidget::inspectCommit(const QString &hash, const QString &focusedRel
                     return;
                 }
                 self->m_currentCommitDetails = details;
-                self->m_commitFilesTree->clear();
-                for (const GitFileChange &fc : details.files) {
-                    const QFileInfo fi(fc.path);
-                    const QString dirPath = (fi.path() == QLatin1String(".")) ? QString() : fi.path();
-                    auto *it = new QTreeWidgetItem(self->m_commitFilesTree);
-                    it->setData(0, ItemKind, QStringLiteral("file"));
-                    it->setData(0, ItemPath, fc.path);
-                    it->setData(0, ItemDisplay, fi.fileName());
-                    it->setData(0, ItemSubtext, dirPath);
-                    it->setData(0, ItemStatus, fc.status);
-                    it->setData(0, ItemIns, fc.insertions);
-                    it->setData(0, ItemDel, fc.deletions);
-                    it->setToolTip(0, fc.oldPath.isEmpty() ? fc.path : QStringLiteral("%1 → %2").arg(fc.oldPath, fc.path));
+                self->populateCommitFilesTree();
+                if (self->m_commitFilesFullDiffBtn) {
+                    self->m_commitFilesFullDiffBtn->setVisible(!focusedRelPath.isEmpty() && details.files.size() > 1);
                 }
                 self->m_commitDiff->setCommitDetails(details, focusedRelPath);
             },
             Qt::QueuedConnection);
     });
+}
+
+void GitLensWidget::populateCommitFilesTree()
+{
+    if (!m_commitFilesTree) {
+        return;
+    }
+    m_commitFilesTree->clear();
+
+    const QList<GitFileChange> &files = m_currentCommitDetails.files;
+    const QString filter = m_commitFilesFilterEdit ? m_commitFilesFilterEdit->text().trimmed() : QString();
+
+    if (m_commitFilesCountLbl) {
+        m_commitFilesCountLbl->setText(files.isEmpty() ? QStringLiteral("Files")
+                                                       : QStringLiteral("Files (%1)").arg(files.size()));
+    }
+
+    QList<GitFileChange> matched;
+    matched.reserve(files.size());
+    for (const GitFileChange &fc : files) {
+        if (filter.isEmpty() || fc.path.contains(filter, Qt::CaseInsensitive)) {
+            matched.append(fc);
+        }
+    }
+
+    if (m_commitFilesTreeMode) {
+        CompactTreeNode root;
+        for (const GitFileChange &fc : matched) {
+            insertIntoCompactTree(root, fc.path, fc.status, false, false, fc.insertions, fc.deletions, fc.oldPath);
+        }
+        populateCompactTreeItems(nullptr, root, m_commitFilesTree);
+        m_commitFilesAllExpanded = true;
+        m_commitFilesTree->expandAll();
+        if (m_commitFilesCollapseBtn) {
+            m_commitFilesCollapseBtn->setIcon(QIcon::fromTheme(QStringLiteral("collapse-all")));
+            m_commitFilesCollapseBtn->setToolTip(QStringLiteral("Collapse all folders"));
+        }
+    } else {
+        for (const GitFileChange &fc : matched) {
+            const QFileInfo fi(fc.path);
+            const QString dirPath = (fi.path() == QLatin1String(".")) ? QString() : fi.path();
+            auto *it = new QTreeWidgetItem(m_commitFilesTree);
+            it->setData(0, ItemKind, QStringLiteral("file"));
+            it->setData(0, ItemPath, fc.path);
+            it->setData(0, ItemDisplay, fi.fileName());
+            it->setData(0, ItemSubtext, dirPath);
+            it->setData(0, ItemStatus, fc.status);
+            it->setData(0, ItemIns, fc.insertions);
+            it->setData(0, ItemDel, fc.deletions);
+            it->setToolTip(0, fc.oldPath.isEmpty() ? fc.path : QStringLiteral("%1 → %2").arg(fc.oldPath, fc.path));
+        }
+    }
 }
 
 void GitLensWidget::onCommitFileSelected(QTreeWidgetItem *item)
@@ -1750,6 +1891,9 @@ void GitLensWidget::onCommitFileSelected(QTreeWidgetItem *item)
     const QString rel = item->data(0, ItemPath).toString();
     if (rel.isEmpty()) {
         return;
+    }
+    if (m_commitFilesFullDiffBtn) {
+        m_commitFilesFullDiffBtn->setVisible(m_currentCommitDetails.files.size() > 1);
     }
     const quint64 gen = ++m_detailGen;
     const QString root = m_repoRoot;

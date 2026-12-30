@@ -7,6 +7,7 @@
 #include <QColor>
 #include <QFont>
 #include <QList>
+#include <QSet>
 #include <QWidget>
 
 class DiffCanvasWidget;
@@ -47,6 +48,9 @@ private:
     friend class DiffCanvasWidget;
 
     void rebuildVisualRows();
+    void toggleFileCollapsed(const QString &filePath);
+    void toggleCollapseAllFiles();
+    void updateCollapseAllButton();
     void jumpToHunk(int hunkIdx);
     void updateHunkCounter();
     void updateStatBadges();
@@ -62,6 +66,7 @@ private:
     QString m_placeholder;
 
     QList<DiffFile> m_files;
+    QSet<QString> m_collapsedFiles;
     int m_totalIns = 0;
     int m_totalDel = 0;
     int m_currentHunk = -1;
@@ -79,6 +84,7 @@ private:
     QWidget *m_statBlocks = nullptr;
     QToolButton *m_unifiedBtn = nullptr;
     QToolButton *m_splitBtn = nullptr;
+    QToolButton *m_collapseFilesBtn = nullptr;
     QToolButton *m_prevHunkBtn = nullptr;
     QLabel *m_hunkCountLbl = nullptr;
     QToolButton *m_nextHunkBtn = nullptr;
