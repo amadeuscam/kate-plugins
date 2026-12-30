@@ -52,6 +52,34 @@ bool runGit(const QString &workingDir,
     return true;
 }
 
+QString unquoteGitPath(const QString &raw)
+{
+    if (raw.size() >= 2 && raw.startsWith(QLatin1Char('"')) && raw.endsWith(QLatin1Char('"'))) {
+        QByteArray bytes;
+        const QByteArray utf8 = raw.mid(1, raw.size() - 2).toUtf8();
+        for (int i = 0; i < utf8.size(); ++i) {
+            if (utf8[i] == '\\' && i + 1 < utf8.size()) {
+                const char next = utf8[++i];
+                if (next >= '0' && next <= '7' && i + 2 < utf8.size()) {
+                    const int val = ((next - '0') << 6) | ((utf8[i + 1] - '0') << 3) | (utf8[i + 2] - '0');
+                    bytes.append(static_cast<char>(val));
+                    i += 2;
+                } else if (next == 'n') {
+                    bytes.append('\n');
+                } else if (next == 't') {
+                    bytes.append('\t');
+                } else {
+                    bytes.append(next);
+                }
+            } else {
+                bytes.append(utf8[i]);
+            }
+        }
+        return QString::fromUtf8(bytes);
+    }
+    return raw;
+}
+
 const QString kCommitLogFormat = QStringLiteral("%H%x1f%h%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%D%x1e");
 
 } // namespace
@@ -220,10 +248,10 @@ GitRepoSummary GitEngine::parsePorcelainV2(const QByteArray &output, const QStri
             e.isUnstaged = (y != QLatin1Char('.'));
             const int tabIdx = rest.indexOf(QLatin1Char('\t'));
             if (tabIdx >= 0) {
-                e.path = rest.left(tabIdx);
-                e.origPath = rest.mid(tabIdx + 1);
+                e.path = unquoteGitPath(rest.left(tabIdx));
+                e.origPath = unquoteGitPath(rest.mid(tabIdx + 1));
             } else {
-                e.path = rest;
+                e.path = unquoteGitPath(rest);
             }
             if (e.isStaged) {
                 ++s.stagedCount;
@@ -238,7 +266,7 @@ GitRepoSummary GitEngine::parsePorcelainV2(const QByteArray &output, const QStri
             GitStatusEntry e;
             e.indexStatus = QLatin1Char('?');
             e.workTreeStatus = QLatin1Char('?');
-            e.path = line.mid(2).trimmed();
+            e.path = unquoteGitPath(line.mid(2).trimmed());
             e.isUntracked = true;
             ++s.untrackedCount;
             if (entriesOut) {

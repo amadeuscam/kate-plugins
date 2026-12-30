@@ -428,11 +428,15 @@ void GitLensWidget::setupUi()
     root->setContentsMargins(0, 0, 0, 0);
     root->setSpacing(0);
 
-    // ── Repository Header ────────────────────────────────────────────────────
+    // ── Repository Header (2 clean compact rows: Repo/Branch + Direct Fetch/Pull/Push/Blame) ──
     m_headerBar = new QWidget(this);
     m_headerBar->setObjectName(QStringLiteral("GitLensHeader"));
-    auto *hb = new QHBoxLayout(m_headerBar);
-    hb->setContentsMargins(8, 6, 8, 6);
+    auto *hdrVBox = new QVBoxLayout(m_headerBar);
+    hdrVBox->setContentsMargins(8, 6, 8, 5);
+    hdrVBox->setSpacing(5);
+
+    auto *hb = new QHBoxLayout();
+    hb->setContentsMargins(0, 0, 0, 0);
     hb->setSpacing(5);
 
     m_repoBranchBtn = new QToolButton(m_headerBar);
@@ -458,19 +462,6 @@ void GitLensWidget::setupUi()
 
     hb->addStretch(1);
 
-    // Fetch / Pull / Push dropdown button
-    m_syncBtn = new QToolButton(m_headerBar);
-    m_syncBtn->setAutoRaise(true);
-    m_syncBtn->setIcon(QIcon::fromTheme(QStringLiteral("vcs-pull")));
-    m_syncBtn->setToolTip(QStringLiteral("Remote sync (Fetch / Pull / Push)"));
-    m_syncBtn->setPopupMode(QToolButton::InstantPopup);
-    auto *syncMenu = new QMenu(m_syncBtn);
-    syncMenu->addAction(QIcon::fromTheme(QStringLiteral("vcs-update-required")), QStringLiteral("Fetch"), this, [this]() { doRemoteOp(QStringLiteral("fetch")); });
-    syncMenu->addAction(QIcon::fromTheme(QStringLiteral("vcs-pull")), QStringLiteral("Pull"), this, [this]() { doRemoteOp(QStringLiteral("pull")); });
-    syncMenu->addAction(QIcon::fromTheme(QStringLiteral("vcs-push")), QStringLiteral("Push"), this, [this]() { doRemoteOp(QStringLiteral("push")); });
-    m_syncBtn->setMenu(syncMenu);
-    hb->addWidget(m_syncBtn);
-
     m_blameGutterBtn = new QToolButton(m_headerBar);
     m_blameGutterBtn->setAutoRaise(true);
     m_blameGutterBtn->setCheckable(true);
@@ -491,6 +482,36 @@ void GitLensWidget::setupUi()
         refreshAll();
     });
     hb->addWidget(m_refreshBtn);
+    hdrVBox->addLayout(hb);
+
+    // Direct one-click Fetch / Pull / Push bar (always visible)
+    auto *remoteBar = new QHBoxLayout();
+    remoteBar->setContentsMargins(0, 0, 0, 0);
+    remoteBar->setSpacing(4);
+    auto makeRemoteBtn = [this](const QString &icon, const QString &label, const QString &tip) {
+        auto *b = new QToolButton(m_headerBar);
+        b->setObjectName(QStringLiteral("GitRemoteBtn"));
+        b->setAutoRaise(false);
+        b->setIcon(QIcon::fromTheme(icon));
+        b->setText(label);
+        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        b->setToolTip(tip);
+        b->setCursor(Qt::PointingHandCursor);
+        return b;
+    };
+
+    m_fetchBtn = makeRemoteBtn(QStringLiteral("vcs-update-required"), QStringLiteral("Fetch"), QStringLiteral("Fetch from remote (git fetch)"));
+    connect(m_fetchBtn, &QToolButton::clicked, this, [this]() { doRemoteOp(QStringLiteral("fetch")); });
+    remoteBar->addWidget(m_fetchBtn, 1);
+
+    m_pullBtn = makeRemoteBtn(QStringLiteral("vcs-pull"), QStringLiteral("Pull"), QStringLiteral("Pull from remote (git pull)"));
+    connect(m_pullBtn, &QToolButton::clicked, this, [this]() { doRemoteOp(QStringLiteral("pull")); });
+    remoteBar->addWidget(m_pullBtn, 1);
+
+    m_pushBtn = makeRemoteBtn(QStringLiteral("vcs-push"), QStringLiteral("Push"), QStringLiteral("Push to remote (git push)"));
+    connect(m_pushBtn, &QToolButton::clicked, this, [this]() { doRemoteOp(QStringLiteral("push")); });
+    remoteBar->addWidget(m_pushBtn, 1);
+    hdrVBox->addLayout(remoteBar);
 
     root->addWidget(m_headerBar);
 
@@ -689,6 +710,34 @@ void GitLensWidget::setupUi()
     connect(m_statusFilterEdit, &QLineEdit::textChanged, this, [this]() { populateStatusTree(); });
     statusFilterRow->addWidget(m_statusFilterEdit, 1);
 
+    m_collapseBtn = new QToolButton(statusTab);
+    m_collapseBtn->setAutoRaise(true);
+    m_collapseBtn->setIcon(QIcon::fromTheme(QStringLiteral("collapse-all")));
+    m_collapseBtn->setToolTip(QStringLiteral("Collapse all folders"));
+    connect(m_collapseBtn, &QToolButton::clicked, this, [this]() {
+        if (!m_statusTree) {
+            return;
+        }
+        m_allExpanded = !m_allExpanded;
+        if (m_allExpanded) {
+            m_statusTree->expandAll();
+            m_collapseBtn->setIcon(QIcon::fromTheme(QStringLiteral("collapse-all")));
+            m_collapseBtn->setToolTip(QStringLiteral("Collapse all folders"));
+        } else {
+            // Keep top-level section groups expanded, collapse all folders inside them
+            for (int i = 0; i < m_statusTree->topLevelItemCount(); ++i) {
+                QTreeWidgetItem *group = m_statusTree->topLevelItem(i);
+                group->setExpanded(true);
+                for (int j = 0; j < group->childCount(); ++j) {
+                    group->child(j)->setExpanded(false);
+                }
+            }
+            m_collapseBtn->setIcon(QIcon::fromTheme(QStringLiteral("expand-all")));
+            m_collapseBtn->setToolTip(QStringLiteral("Expand all folders"));
+        }
+    });
+    statusFilterRow->addWidget(m_collapseBtn);
+
     m_treeModeBtn = new QToolButton(statusTab);
     m_treeModeBtn->setAutoRaise(true);
     m_treeModeBtn->setCheckable(true);
@@ -698,6 +747,7 @@ void GitLensWidget::setupUi()
     connect(m_treeModeBtn, &QToolButton::toggled, this, [this](bool treeMode) {
         m_treeViewMode = treeMode;
         m_treeModeBtn->setIcon(QIcon::fromTheme(treeMode ? QStringLiteral("view-list-tree") : QStringLiteral("view-list-details")));
+        m_collapseBtn->setVisible(treeMode);
         populateStatusTree();
     });
     statusFilterRow->addWidget(m_treeModeBtn);
@@ -714,6 +764,7 @@ void GitLensWidget::setupUi()
     m_statusTree = new QTreeWidget(statusSplit);
     m_statusTree->setObjectName(QStringLiteral("GitFilesTree"));
     m_statusTree->setHeaderHidden(true);
+    m_statusTree->setRootIsDecorated(false);
     m_statusTree->setColumnCount(1);
     m_statusTree->setIndentation(14);
     m_statusTree->setMouseTracking(true);
@@ -721,6 +772,17 @@ void GitLensWidget::setupUi()
     m_statusTree->setFrameShape(QFrame::NoFrame);
     m_statusDelegate = new GitFileRowDelegate(true, m_statusTree);
     m_statusTree->setItemDelegate(m_statusDelegate);
+    connect(m_statusTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item) {
+        if (!item) {
+            return;
+        }
+        const QString kind = item->data(0, ItemKind).toString();
+        if (kind == QLatin1String("folder") || kind == QLatin1String("group")) {
+            item->setExpanded(!item->isExpanded());
+            return;
+        }
+        onStatusItemSelected(item);
+    });
     connect(m_statusDelegate, &GitFileRowDelegate::stageClicked, this, [this](const QString &rel) {
         QString err;
         if (GitEngine::stageFile(m_repoRoot, rel, &err)) {
@@ -753,7 +815,6 @@ void GitLensWidget::setupUi()
         }
     });
     m_statusTree->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(m_statusTree, &QTreeWidget::itemClicked, this, &GitLensWidget::onStatusItemSelected);
     connect(m_statusTree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *cur, QTreeWidgetItem *) {
         updateChangesToolbarState();
         if (cur) {
@@ -1159,6 +1220,12 @@ void GitLensWidget::updateHeaderBadges()
         m_repoBranchBtn->setToolTip(QStringLiteral("No Git repository detected — click to select a Git folder"));
         m_aheadBehindPill->setVisible(false);
         m_dirtyPill->setVisible(false);
+        if (m_pullBtn) {
+            m_pullBtn->setText(QStringLiteral("Pull"));
+        }
+        if (m_pushBtn) {
+            m_pushBtn->setText(QStringLiteral("Push"));
+        }
         m_tabs->setTabText(1, QStringLiteral("Changes"));
         return;
     }
@@ -1166,6 +1233,13 @@ void GitLensWidget::updateHeaderBadges()
     const QString repoName = m_summary.repoName.isEmpty() ? QFileInfo(m_summary.repoRoot).fileName() : m_summary.repoName;
     m_repoBranchBtn->setText(QStringLiteral("%1 · ⎇ %2").arg(repoName, br));
     m_repoBranchBtn->setToolTip(QStringLiteral("%1\nClick to switch repository").arg(m_summary.repoRoot));
+
+    if (m_pullBtn) {
+        m_pullBtn->setText(m_summary.behind > 0 ? QStringLiteral("Pull ↓%1").arg(m_summary.behind) : QStringLiteral("Pull"));
+    }
+    if (m_pushBtn) {
+        m_pushBtn->setText(m_summary.ahead > 0 ? QStringLiteral("Push ↑%1").arg(m_summary.ahead) : QStringLiteral("Push"));
+    }
 
     if (m_summary.ahead > 0 || m_summary.behind > 0) {
         QStringList parts;
@@ -1345,26 +1419,12 @@ void GitLensWidget::populateStatusTree()
     unstagedRoot->setHidden(nUnstaged == 0);
     untrackedRoot->setHidden(nUntracked == 0);
 
-    // Expand group headers; for very large untracked trees (>35 files), expand top level cleanly
-    stagedRoot->setExpanded(true);
-    unstagedRoot->setExpanded(true);
-    untrackedRoot->setExpanded(true);
-    if (m_treeViewMode) {
-        if (nStaged <= 40) {
-            for (int i = 0; i < stagedRoot->childCount(); ++i) {
-                stagedRoot->child(i)->setExpanded(true);
-            }
-        }
-        if (nUnstaged <= 40) {
-            for (int i = 0; i < unstagedRoot->childCount(); ++i) {
-                unstagedRoot->child(i)->setExpanded(true);
-            }
-        }
-        if (nUntracked <= 25) {
-            for (int i = 0; i < untrackedRoot->childCount(); ++i) {
-                untrackedRoot->child(i)->setExpanded(true);
-            }
-        }
+    // Expand all folders by default so every file is immediately visible; user can collapse anytime via button
+    m_statusTree->expandAll();
+    m_allExpanded = true;
+    if (m_collapseBtn) {
+        m_collapseBtn->setIcon(QIcon::fromTheme(QStringLiteral("collapse-all")));
+        m_collapseBtn->setToolTip(QStringLiteral("Collapse all folders"));
     }
 
     const bool clean = (nStaged + nUnstaged + nUntracked == 0);
@@ -2029,16 +2089,19 @@ void GitLensWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
         return;
     }
     const QColor bg(theme.editorColor(KSyntaxHighlighting::Theme::BackgroundColor));
+    const QColor iconBg(theme.editorColor(KSyntaxHighlighting::Theme::IconBorder));
     const QColor cur(theme.editorColor(KSyntaxHighlighting::Theme::CurrentLine));
     const QColor fg(theme.textColor(KSyntaxHighlighting::Theme::Normal));
-    const QColor acc(theme.textColor(KSyntaxHighlighting::Theme::Keyword));
+    // Match Kate's window/UI accent (QPalette::Highlight) instead of syntax Keyword purple
+    const QColor winAccent = QApplication::palette().color(QPalette::Highlight);
+    const QColor themeSel(theme.editorColor(KSyntaxHighlighting::Theme::TextSelection));
 
     m_isDark = bg.isValid() ? (bg.lightness() < 128) : true;
     m_bgCol = bg.isValid() ? bg : m_bgCol;
-    m_panelCol = cur.isValid() ? cur : (m_isDark ? QColor(QStringLiteral("#171d26")) : QColor(QStringLiteral("#eef2f6")));
-    m_borderCol = m_isDark ? m_panelCol.lighter(145) : m_panelCol.darker(120);
+    m_panelCol = iconBg.isValid() ? iconBg : (cur.isValid() ? cur : (m_isDark ? QColor(QStringLiteral("#171d26")) : QColor(QStringLiteral("#eef2f6"))));
+    m_borderCol = m_isDark ? m_panelCol.lighter(140) : m_panelCol.darker(120);
     m_fgCol = fg.isValid() ? fg : m_fgCol;
-    m_accentCol = acc.isValid() ? acc : m_accentCol;
+    m_accentCol = winAccent.isValid() ? winAccent : (themeSel.isValid() ? themeSel : m_accentCol);
 
     if (auto *del = dynamic_cast<CommitGraphDelegate *>(m_commitsList->itemDelegate())) {
         del->setThemeColors(m_fgCol, m_bgCol, m_accentCol, m_isDark);
@@ -2075,6 +2138,8 @@ void GitLensWidget::applyStylesheet()
                       "#GitAheadBehindPill { background-color: rgba(167,139,250,0.20); color: #c4b5fd; border-radius: 9px; padding: 1px 6px; font-weight: 600; }"
                       "#GitDirtyPill { background-color: rgba(251,191,36,0.20); color: #fbbf24; border-radius: 9px; padding: 1px 6px; font-weight: 600; }"
                       "#GitLensHeader QToolButton { color: %3; border: 1px solid transparent; border-radius: 5px; padding: 2px 6px; }"
+                      "#GitLensHeader QToolButton#GitRemoteBtn { background-color: rgba(128,128,128,0.12); border: 1px solid %2; border-radius: 5px; padding: 3px 8px; font-weight: 500; }"
+                      "#GitLensHeader QToolButton#GitRemoteBtn:hover { background-color: rgba(%5,%6,%7,0.22); border-color: %4; }"
                       "#GitLensHeader QToolButton:hover { background-color: rgba(128,128,128,0.18); }"
                       "#GitLensHeader QToolButton:checked { background-color: rgba(%5,%6,%7,0.26); border-color: %4; }"
                       "QTabWidget::pane { border: 0; background-color: %8; }"

@@ -129,7 +129,9 @@ private:
     QToolButton *m_repoBranchBtn = nullptr;
     QLabel *m_aheadBehindPill = nullptr;
     QLabel *m_dirtyPill = nullptr;
-    QToolButton *m_syncBtn = nullptr;
+    QToolButton *m_fetchBtn = nullptr;
+    QToolButton *m_pullBtn = nullptr;
+    QToolButton *m_pushBtn = nullptr;
     QToolButton *m_blameGutterBtn = nullptr;
     QToolButton *m_refreshBtn = nullptr;
     QLabel *m_toastLbl = nullptr;
@@ -148,7 +150,9 @@ private:
     QLineEdit *m_commitMsgEdit = nullptr;
     QPushButton *m_commitBtn = nullptr;
     QLineEdit *m_statusFilterEdit = nullptr;
+    QToolButton *m_collapseBtn = nullptr;
     QToolButton *m_treeModeBtn = nullptr;
+    bool m_allExpanded = true;
     QToolButton *m_stageSelBtn = nullptr;
     QToolButton *m_unstageSelBtn = nullptr;
     QToolButton *m_discardSelBtn = nullptr;

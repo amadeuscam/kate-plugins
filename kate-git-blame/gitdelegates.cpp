@@ -125,6 +125,7 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
 
     // ── Section Group Header (STAGED / CHANGES / UNTRACKED) ─────────────────
     if (kind == QLatin1String("group")) {
+        const bool expanded = option.state.testFlag(QStyle::State_Open);
         QColor hdrBg = m_panel;
         hdrBg.setAlpha(m_isDark ? 190 : 210);
         painter->fillRect(r.adjusted(-100, 0, 0, 0), hdrBg);
@@ -132,6 +133,15 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
         QColor sep = m_border;
         sep.setAlpha(140);
         painter->fillRect(QRect(r.left() - 100, r.bottom(), r.width() + 100, 1), sep);
+
+        // Crisp expand/collapse chevron
+        QColor chevCol = m_fg;
+        chevCol.setAlpha(175);
+        painter->setPen(chevCol);
+        painter->setFont(option.font);
+        painter->drawText(QRect(r.left() + 4, r.top(), 14, r.height()),
+                          Qt::AlignCenter,
+                          expanded ? QStringLiteral("▾") : QStringLiteral("▸"));
 
         QFont hf = option.font;
         hf.setBold(true);
@@ -149,7 +159,7 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
         QColor titleCol = m_fg;
         titleCol.setAlpha(210);
         painter->setPen(titleCol);
-        painter->drawText(r.adjusted(4, 0, -44, 0), Qt::AlignLeft | Qt::AlignVCenter, title);
+        painter->drawText(r.adjusted(20, 0, -44, 0), Qt::AlignLeft | Qt::AlignVCenter, title);
 
         // Rounded count pill on the right
         QFont cf = option.font;
@@ -194,12 +204,22 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
 
     // ── Compact Folder Row ──────────────────────────────────────────────────
     if (kind == QLatin1String("folder")) {
+        const bool expanded = option.state.testFlag(QStyle::State_Open);
         const QString folderName = index.data(GitLensRoles::ItemDisplay).toString();
         const int count = index.data(GitLensRoles::ItemCount).toInt();
 
+        // Crisp chevron arrow
+        QColor chevCol = m_fg;
+        chevCol.setAlpha(165);
+        painter->setPen(chevCol);
+        painter->setFont(option.font);
+        painter->drawText(QRect(r.left() + 2, r.top(), 14, r.height()),
+                          Qt::AlignCenter,
+                          expanded ? QStringLiteral("▾") : QStringLiteral("▸"));
+
         const int iconSize = 15;
-        const QIcon folderIcon = QIcon::fromTheme(QStringLiteral("folder"));
-        const int ix = r.left() + 4;
+        const QIcon folderIcon = QIcon::fromTheme(expanded ? QStringLiteral("folder-open") : QStringLiteral("folder"));
+        const int ix = r.left() + 17;
         const int iy = r.top() + (r.height() - iconSize) / 2;
         if (!folderIcon.isNull()) {
             folderIcon.paint(painter, QRect(ix, iy, iconSize, iconSize));

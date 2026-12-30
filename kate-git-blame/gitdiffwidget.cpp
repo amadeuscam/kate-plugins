@@ -1263,18 +1263,19 @@ void GitDiffWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
     }
 
     const QColor bg(theme.editorColor(KSyntaxHighlighting::Theme::BackgroundColor));
-    const QColor cur(theme.editorColor(KSyntaxHighlighting::Theme::CurrentLine));
     const QColor iconBg(theme.editorColor(KSyntaxHighlighting::Theme::IconBorder));
+    const QColor cur(theme.editorColor(KSyntaxHighlighting::Theme::CurrentLine));
     const QColor fg(theme.textColor(KSyntaxHighlighting::Theme::Normal));
-    const QColor acc(theme.textColor(KSyntaxHighlighting::Theme::Keyword));
+    const QColor winAccent = QApplication::palette().color(QPalette::Highlight);
+    const QColor themeSel(theme.editorColor(KSyntaxHighlighting::Theme::TextSelection));
 
     m_isDark = bg.isValid() ? (bg.lightness() < 128) : true;
     m_bgCol = bg.isValid() ? bg : m_bgCol;
-    m_panelCol = cur.isValid() ? cur : (m_isDark ? QColor(QStringLiteral("#171d26")) : QColor(QStringLiteral("#eef2f6")));
+    m_panelCol = iconBg.isValid() ? iconBg : (cur.isValid() ? cur : (m_isDark ? QColor(QStringLiteral("#171d26")) : QColor(QStringLiteral("#eef2f6"))));
     m_gutterCol = iconBg.isValid() ? iconBg : (m_isDark ? m_bgCol.lighter(112) : m_bgCol.darker(104));
-    m_borderCol = m_isDark ? m_panelCol.lighter(145) : m_panelCol.darker(120);
+    m_borderCol = m_isDark ? m_panelCol.lighter(140) : m_panelCol.darker(120);
     m_fgCol = fg.isValid() ? fg : m_fgCol;
-    m_accentCol = acc.isValid() ? acc : m_accentCol;
+    m_accentCol = winAccent.isValid() ? winAccent : (themeSel.isValid() ? themeSel : m_accentCol);
 
     applyStylesheet();
     rebuildVisualRows();
