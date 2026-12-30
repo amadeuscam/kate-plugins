@@ -30,7 +30,7 @@ constexpr int RefHash = Qt::UserRole + 31;
 // - Compact folder rows with folder icon & file count
 // - File rows with MIME file icon, bright filename, muted directory path,
 //   colored status badge pill (U/M/A/D/R), optional +ins/-del stat chips,
-//   and interactive hover quick-action buttons (+ Stage, - Unstage, ↶ Discard).
+//   and interactive hover quick-action buttons (👁 View Diff, + Stage, - Unstage, ↶ Discard).
 class GitFileRowDelegate : public QStyledItemDelegate {
     Q_OBJECT
 public:
@@ -41,8 +41,10 @@ public:
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override;
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
     bool editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option, const QModelIndex &index) override;
+    bool helpEvent(QHelpEvent *event, QAbstractItemView *view, const QStyleOptionViewItem &option, const QModelIndex &index) override;
 
 Q_SIGNALS:
+    void viewDiffClicked(const QString &relPath, bool staged);
     void stageClicked(const QString &relPath);
     void unstageClicked(const QString &relPath);
     void discardClicked(const QString &relPath, bool isUntracked);
@@ -52,6 +54,7 @@ private:
     static QColor colorForStatus(const QString &status);
     QRect primaryActionRect(const QRect &rowRect) const;
     QRect secondaryActionRect(const QRect &rowRect) const;
+    QRect viewDiffActionRect(const QRect &rowRect, bool staged) const;
 
     bool m_enableStagingActions = false;
     mutable QMimeDatabase m_mimeDb;

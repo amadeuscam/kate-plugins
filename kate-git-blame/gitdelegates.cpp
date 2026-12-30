@@ -2,12 +2,15 @@
 
 #include "blameparser.h"
 
+#include <QAbstractItemView>
 #include <QEvent>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QHelpEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QToolTip>
 #include <algorithm>
 
 namespace {
@@ -130,6 +133,13 @@ QRect GitFileRowDelegate::secondaryActionRect(const QRect &rowRect) const
     // Second hover button (left of primaryActionRect, for Discard on unstaged/untracked)
     const QRect p = primaryActionRect(rowRect);
     return QRect(p.left() - p.width() - 4, p.top(), p.width(), p.height());
+}
+
+QRect GitFileRowDelegate::viewDiffActionRect(const QRect &rowRect, bool staged) const
+{
+    // Eye button to open diff in editor tab (immediately left of the leftmost staging button)
+    const QRect anchor = staged ? primaryActionRect(rowRect) : secondaryActionRect(rowRect);
+    return QRect(anchor.left() - anchor.width() - 4, anchor.top(), anchor.width(), anchor.height());
 }
 
 QSize GitFileRowDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const
@@ -314,7 +324,7 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
         rightEdge = static_cast<int>(badgeR.left()) - 6;
     }
 
-    // 3. Optional hover quick-action buttons (+ Stage / - Unstage / ↶ Discard) OR +ins -del stat chips
+    // 3. Optional hover quick-action buttons (👁 View Diff, + Stage / - Unstage / ↶ Discard) OR +ins -del stat chips
     if (m_enableStagingActions && (hovered || selected)) {
         auto paintMiniBtn = [&](const QRect &br, const QString &glyph, const QColor &col) {
             QColor bg = col;
@@ -328,16 +338,40 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
             painter->setPen(m_isDark ? col.lighter(135) : col.darker(140));
             painter->drawText(br, Qt::AlignCenter, glyph);
         };
+        auto paintEyeBtn = [&](const QRect &br, const QColor &col) {
+            QColor bg = col;
+            bg.setAlpha(m_isDark ? 36 : 28);
+            painter->setBrush(bg);
+            painter->setPen(QPen(col, 1.0));
+            painter->drawRoundedRect(br, 4.0, 4.0);
+
+            const qreal cx = br.center().x() + 0.5;
+            const qreal cy = br.center().y() + 0.5;
+            QPainterPath eye;
+            eye.moveTo(cx - 5.6, cy);
+            eye.cubicTo(cx - 3.0, cy - 3.8, cx + 3.0, cy - 3.8, cx + 5.6, cy);
+            eye.cubicTo(cx + 3.0, cy + 3.8, cx - 3.0, cy + 3.8, cx - 5.6, cy);
+
+            const QColor glyphCol = m_isDark ? col.lighter(135) : col.darker(140);
+            painter->setPen(QPen(glyphCol, 1.25, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawPath(eye);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(glyphCol);
+            painter->drawEllipse(QPointF(cx, cy), 1.75, 1.75);
+        };
+
         const QRect pBtn = primaryActionRect(r);
+        const QRect eyeBtn = viewDiffActionRect(r, staged);
         if (staged) {
             paintMiniBtn(pBtn, QStringLiteral("−"), QColor(QStringLiteral("#fbbf24")));
-            rightEdge = std::min(rightEdge, pBtn.left() - 6);
         } else {
             paintMiniBtn(pBtn, QStringLiteral("+"), QColor(QStringLiteral("#4ade80")));
             const QRect sBtn = secondaryActionRect(r);
             paintMiniBtn(sBtn, QStringLiteral("↶"), QColor(QStringLiteral("#f87171")));
-            rightEdge = std::min(rightEdge, sBtn.left() - 6);
         }
+        paintEyeBtn(eyeBtn, m_accent);
+        rightEdge = std::min(rightEdge, eyeBtn.left() - 6);
     } else if (!m_enableStagingActions && (ins > 0 || del > 0)) {
         QFont sf = QFontDatabase::systemFont(QFontDatabase::FixedFont);
         if (option.font.pointSizeF() > 2.0) {
@@ -416,6 +450,10 @@ bool GitFileRowDelegate::editorEvent(QEvent *event,
             const bool staged = index.data(GitLensRoles::ItemStaged).toBool();
             const bool untracked = index.data(GitLensRoles::ItemUntracked).toBool();
             if (!rel.isEmpty()) {
+                if (viewDiffActionRect(option.rect, staged).contains(me->pos())) {
+                    Q_EMIT viewDiffClicked(rel, staged);
+                    return true;
+                }
                 if (primaryActionRect(option.rect).contains(me->pos())) {
                     if (staged) {
                         Q_EMIT unstageClicked(rel);
@@ -432,6 +470,31 @@ bool GitFileRowDelegate::editorEvent(QEvent *event,
         }
     }
     return QStyledItemDelegate::editorEvent(event, model, option, index);
+}
+
+bool GitFileRowDelegate::helpEvent(QHelpEvent *event,
+                                   QAbstractItemView *view,
+                                   const QStyleOptionViewItem &option,
+                                   const QModelIndex &index)
+{
+    if (m_enableStagingActions && event && event->type() == QEvent::ToolTip
+        && index.data(GitLensRoles::ItemKind).toString() == QLatin1String("file")) {
+        const bool staged = index.data(GitLensRoles::ItemStaged).toBool();
+        const QPoint pos = event->pos();
+        if (viewDiffActionRect(option.rect, staged).contains(pos)) {
+            QToolTip::showText(event->globalPos(), QStringLiteral("Open diff in editor tab"), view);
+            return true;
+        }
+        if (primaryActionRect(option.rect).contains(pos)) {
+            QToolTip::showText(event->globalPos(), staged ? QStringLiteral("Unstage file") : QStringLiteral("Stage file"), view);
+            return true;
+        }
+        if (!staged && secondaryActionRect(option.rect).contains(pos)) {
+            QToolTip::showText(event->globalPos(), QStringLiteral("Discard local changes"), view);
+            return true;
+        }
+    }
+    return QStyledItemDelegate::helpEvent(event, view, option, index);
 }
 
 // ── GitHistoryDelegate ───────────────────────────────────────────────────────

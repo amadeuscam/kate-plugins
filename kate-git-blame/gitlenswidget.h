@@ -85,7 +85,7 @@ private:
     void onCommitSelected(int row);
     void onCommitFileSelected(QTreeWidgetItem *item);
     void onHistoryCommitSelected(int row);
-    void onStatusItemSelected(QTreeWidgetItem *item);
+    void openStatusDiffInTab(const QString &relPath, bool staged);
     void showStatusContextMenu(const QPoint &pos);
     void showRefsContextMenu(const QPoint &pos);
     void showCommitContextMenu(const QPoint &pos);
@@ -165,7 +165,7 @@ private:
     bool m_commitFilesAllExpanded = true;
     QTreeWidget *m_commitFilesTree = nullptr;
 
-    // Tab 2: Changes (Working Tree)
+    // Tab 0: Changes (Working Tree)
     QFrame *m_commitInputFrame = nullptr;
     QLineEdit *m_commitMsgEdit = nullptr;
     QToolButton *m_aiCommitBtn = nullptr;
@@ -181,7 +181,6 @@ private:
     QToolButton *m_stashPushBtn = nullptr;
     QLabel *m_statusEmptyLbl = nullptr;
     QTreeWidget *m_statusTree = nullptr;
-    GitDiffWidget *m_statusDiff = nullptr;
     bool m_treeViewMode = true;
 
     GitFileRowDelegate *m_statusDelegate = nullptr;
