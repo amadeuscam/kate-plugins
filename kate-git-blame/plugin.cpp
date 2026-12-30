@@ -37,6 +37,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSet>
+#include <QSettings>
 #include <QTextLayout>
 #include <QTimer>
 #include <QUrl>
@@ -954,14 +955,17 @@ public:
                 }
             }
             connectToKateProjectPlugin();
+            connectToFileExplorerPlugin();
             detectAndSyncRepository();
-            // Retry briefly after startup in case Kate restores session documents or kateprojectplugin right after us
+            // Retry briefly after startup in case Kate restores session documents, kateprojectplugin, or file explorer right after us
             QTimer::singleShot(300, this, [this]() {
                 connectToKateProjectPlugin();
+                connectToFileExplorerPlugin();
                 detectAndSyncRepository();
             });
             QTimer::singleShot(1200, this, [this]() {
                 connectToKateProjectPlugin();
+                connectToFileExplorerPlugin();
                 if (m_gitLens && m_gitLens->repoRoot().isEmpty()) {
                     detectAndSyncRepository();
                 }
@@ -999,7 +1003,49 @@ private Q_SLOTS:
         detectAndSyncRepository();
     }
 
+    void onFileExplorerRootChanged(const QString &explorerRoot)
+    {
+        if (!m_gitLens || explorerRoot.isEmpty()) {
+            return;
+        }
+        const QString root = GitEngine::findRepoRoot(explorerRoot);
+        if (!root.isEmpty()) {
+            m_gitLens->setRepositoryRoot(root, false);
+        }
+    }
+
 private:
+    void connectToFileExplorerPlugin()
+    {
+        if (!m_window || m_fileExplorerView) {
+            return;
+        }
+        QObject *feView = m_window->pluginView(QStringLiteral("katefileexplorerplugin"));
+        if (!feView) {
+            return;
+        }
+        m_fileExplorerView = feView;
+        if (feView->metaObject()->indexOfSignal("rootPathChanged(QString)") >= 0) {
+            connect(feView, SIGNAL(rootPathChanged(QString)), this, SLOT(onFileExplorerRootChanged(QString)));
+        }
+    }
+
+    QString activeFileExplorerRoot() const
+    {
+        if (m_fileExplorerView) {
+            const QString p = QDir::cleanPath(m_fileExplorerView->property("rootPath").toString());
+            if (!p.isEmpty() && QFileInfo(p).isDir()) {
+                return p;
+            }
+        }
+        QSettings feCfg(QStringLiteral("kate-plugins"), QStringLiteral("kate-file-explorer"));
+        const QString saved = QDir::cleanPath(feCfg.value(QStringLiteral("lastRoot")).toString());
+        if (!saved.isEmpty() && QFileInfo(saved).isDir()) {
+            return saved;
+        }
+        return {};
+    }
+
     void connectToKateProjectPlugin()
     {
         if (!m_window || m_kateProjectView) {
@@ -1098,7 +1144,31 @@ private:
             }
         }
 
-        // 5. Working directory fallback
+        // 5. File Explorer's active or last-opened folder (covers Welcome tab startup!)
+        connectToFileExplorerPlugin();
+        const QString feRoot = activeFileExplorerRoot();
+        if (!feRoot.isEmpty()) {
+            const QString root = GitEngine::findRepoRoot(feRoot);
+            if (!root.isEmpty()) {
+                m_gitLens->setRepositoryRoot(root, false);
+                return;
+            }
+        }
+
+        // 6. GitLens's own last opened repository
+        {
+            QSettings glCfg(QStringLiteral("kate-plugins"), QStringLiteral("kate-git-blame"));
+            const QString lastRepo = QDir::cleanPath(glCfg.value(QStringLiteral("lastRepoRoot")).toString());
+            if (!lastRepo.isEmpty() && QFileInfo(lastRepo).isDir()) {
+                const QString root = GitEngine::findRepoRoot(lastRepo);
+                if (!root.isEmpty()) {
+                    m_gitLens->setRepositoryRoot(root, false);
+                    return;
+                }
+            }
+        }
+
+        // 7. Working directory fallback
         const QString cwdRoot = GitEngine::findRepoRoot(QDir::currentPath());
         if (!cwdRoot.isEmpty()) {
             m_gitLens->setRepositoryRoot(cwdRoot, false);
@@ -1186,6 +1256,7 @@ private:
 
     QPointer<KTextEditor::MainWindow> m_window;
     QPointer<QObject> m_kateProjectView;
+    QPointer<QObject> m_fileExplorerView;
     QPointer<QWidget> m_toolView;
     QPointer<GitLensWidget> m_gitLens;
     QHash<KTextEditor::View *, QPointer<BlameView>> m_blameViews;

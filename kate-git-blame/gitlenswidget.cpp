@@ -24,6 +24,7 @@
 #include <QPainterPath>
 #include <QPointer>
 #include <QPushButton>
+#include <QSettings>
 #include <QShowEvent>
 #include <QSignalBlocker>
 #include <QSplitter>
@@ -917,6 +918,10 @@ void GitLensWidget::setRepositoryRoot(const QString &repoRoot, bool userPinned)
         m_activeRelFile.clear();
     }
     if (changed) {
+        if (!m_repoRoot.isEmpty()) {
+            QSettings cfg(QStringLiteral("kate-plugins"), QStringLiteral("kate-git-blame"));
+            cfg.setValue(QStringLiteral("lastRepoRoot"), m_repoRoot);
+        }
         watchGitDir(m_repoRoot);
         refreshAll();
     }
@@ -937,6 +942,10 @@ void GitLensWidget::setActiveDocument(const QString &absFilePath, int zeroBasedL
             m_historyFileLbl->setToolTip(m_activeRelFile);
         }
         if (rootChanged) {
+            if (!m_repoRoot.isEmpty()) {
+                QSettings cfg(QStringLiteral("kate-plugins"), QStringLiteral("kate-git-blame"));
+                cfg.setValue(QStringLiteral("lastRepoRoot"), m_repoRoot);
+            }
             watchGitDir(m_repoRoot);
             refreshAll();
         } else if (m_tabs->currentIndex() == 2) {

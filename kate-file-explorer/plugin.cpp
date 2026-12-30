@@ -62,6 +62,7 @@ private:
 class FileExplorerPluginView : public QObject, public KXMLGUIClient
 {
     Q_OBJECT
+    Q_PROPERTY(QString rootPath READ rootPath NOTIFY rootPathChanged)
 
 public:
     FileExplorerPluginView(FileExplorerPlugin *plugin, KTextEditor::MainWindow *mainWindow);
@@ -73,6 +74,11 @@ public:
             m_explorer->applyStyleSettings(s);
         }
     }
+
+    QString rootPath() const { return m_explorer ? m_explorer->rootPath() : QString(); }
+
+Q_SIGNALS:
+    void rootPathChanged(const QString &path);
 
 private:
     FileExplorerPlugin *m_plugin = nullptr;
@@ -141,6 +147,7 @@ FileExplorerPluginView::FileExplorerPluginView(FileExplorerPlugin *plugin, KText
                 m_mainWindow->showPluginConfigPage(m_plugin, 0);
             }
         });
+        connect(m_explorer, &ExplorerWidget::rootPathChanged, this, &FileExplorerPluginView::rootPathChanged);
         if (m_toolView->layout()) {
             m_toolView->layout()->addWidget(m_explorer);
         } else {

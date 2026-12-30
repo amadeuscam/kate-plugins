@@ -501,6 +501,7 @@ void ExplorerWidget::setRootPath(const QString &path, bool userPinned)
         QSettings settings(QStringLiteral("kate-plugins"), QStringLiteral("kate-file-explorer"));
         settings.setValue(QStringLiteral("lastRoot"), m_rootPath);
     }
+    Q_EMIT rootPathChanged(m_rootPath);
 }
 
 void ExplorerWidget::syncRootWithActiveDocument(bool force)

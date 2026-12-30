@@ -43,6 +43,7 @@ public:
 
 Q_SIGNALS:
     void configureRequested();
+    void rootPathChanged(const QString &path);
 
 private Q_SLOTS:
     void onItemActivated(const QModelIndex &proxyIndex);
