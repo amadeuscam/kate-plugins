@@ -461,13 +461,13 @@ void CursorOverlay::paintEvent(QPaintEvent *event)
     for (const CaretTarget &t : carets) {
         // 1. Mask Kate's native 2px vertical caret cleanly so it never peeks through
         //    during fade-out / blink-off phases or smooth-glide transitions.
+        //    Empirically in KTextEditor, the native caret occupies [pt.x()+1 .. pt.x()+2] (and [0..1] at col 0).
         if (!overwriteMode) {
             const QColor maskColor = backgroundForCursor(t.cursor, primaryLine);
             if (maskColor.isValid()) {
                 p.save();
                 p.setRenderHint(QPainter::Antialiasing, false);
-                const int maskX = std::max(0, t.pos.x() - 1);
-                p.fillRect(QRect(maskX, t.pos.y(), 3, lineHeight), maskColor);
+                p.fillRect(QRect(t.pos.x(), t.pos.y(), 3, lineHeight + 2), maskColor);
                 p.restore();
             }
         }
@@ -488,7 +488,10 @@ void CursorOverlay::paintEvent(QPaintEvent *event)
             const qreal w = static_cast<qreal>(qBound(1, m_settings.widthPx, 6));
             const qreal h = std::max<qreal>(2.0, static_cast<qreal>(lineHeight) * frame.heightScale);
             const qreal top = drawPos.y() + (static_cast<qreal>(lineHeight) - h) * 0.5;
-            const qreal left = std::max<qreal>(0.0, drawPos.x() - (w - 1.0) * 0.5);
+            // Align directly over Kate's native caret center (drawPos.x() + 1.5..2.0)
+            const qreal left = (w <= 2.0)
+                ? (drawPos.x() + 1.0)
+                : std::max<qreal>(0.0, drawPos.x() + 2.0 - w * 0.5);
             caretRect = QRectF(left, top, w, h);
             radius = (m_settings.roundedCaps && w >= 2.0) ? std::min<qreal>(w * 0.45, 2.0) : 0.0;
             break;
