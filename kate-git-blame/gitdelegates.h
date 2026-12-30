@@ -42,6 +42,7 @@ public:
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
     bool editorEvent(QEvent *event, QAbstractItemModel *model, const QStyleOptionViewItem &option, const QModelIndex &index) override;
     bool helpEvent(QHelpEvent *event, QAbstractItemView *view, const QStyleOptionViewItem &option, const QModelIndex &index) override;
+    bool consumeHandledClick();
 
 Q_SIGNALS:
     void viewDiffClicked(const QString &relPath, bool staged);
@@ -57,6 +58,7 @@ private:
     QRect viewDiffActionRect(const QRect &rowRect, bool staged) const;
 
     bool m_enableStagingActions = false;
+    bool m_handledActionClick = false;
     mutable QMimeDatabase m_mimeDb;
     QColor m_fg = QColor(QStringLiteral("#dbe4f0"));
     QColor m_bg = QColor(QStringLiteral("#0f1419"));

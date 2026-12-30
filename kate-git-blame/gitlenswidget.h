@@ -136,6 +136,11 @@ private:
     QTimer m_filterDebounce;
     QTimer m_lineHistoryDebounce;
     QTimer m_toastTimer;
+    QTimer m_statusClickTimer;
+    QString m_pendingStatusDiffRel;
+    bool m_pendingStatusDiffStaged = false;
+    QTimer m_commitFileClickTimer;
+    QString m_pendingCommitFileRel;
 
     // Header
     QWidget *m_headerBar = nullptr;

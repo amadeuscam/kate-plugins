@@ -887,6 +887,14 @@ void GitLensWidget::setupUi()
     m_commitFilesDelegate = new GitFileRowDelegate(false, m_commitFilesTree);
     m_commitFilesTree->setItemDelegate(m_commitFilesDelegate);
     m_commitFilesTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_commitFileClickTimer.setSingleShot(true);
+    connect(&m_commitFileClickTimer, &QTimer::timeout, this, [this]() {
+        if (!m_pendingCommitFileRel.isEmpty() && !m_currentCommitDetails.commit.hash.isEmpty()) {
+            const QString rel = m_pendingCommitFileRel;
+            m_pendingCommitFileRel.clear();
+            openCommitDiffInTab(m_currentCommitDetails.commit.hash, rel);
+        }
+    });
     connect(m_commitFilesTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item) {
         if (!item) {
             return;
@@ -896,21 +904,28 @@ void GitLensWidget::setupUi()
             item->setExpanded(!item->isExpanded());
             return;
         }
-        onCommitFileSelected(item);
+        const QString rel = item->data(0, ItemPath).toString();
+        if (!rel.isEmpty() && !m_currentCommitDetails.commit.hash.isEmpty()) {
+            m_pendingCommitFileRel = rel;
+            m_commitFileClickTimer.start(std::min(220, QApplication::doubleClickInterval()));
+        }
     });
     commitFilesLay->addWidget(m_commitFilesTree, 1);
     connect(m_commitFilesTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item) {
+        m_commitFileClickTimer.stop();
+        m_pendingCommitFileRel.clear();
         if (!item) {
             return;
         }
         const QString rel = item->data(0, ItemPath).toString();
-        if (!rel.isEmpty() && !m_currentCommitDetails.commit.hash.isEmpty()) {
-            const QString diff = GitEngine::loadCommitDetails(m_repoRoot, m_currentCommitDetails.commit.hash, rel).diffText;
-            Q_EMIT openDiffTabRequested(
-                QStringLiteral("%1 @ %2").arg(QFileInfo(rel).fileName(), m_currentCommitDetails.commit.shortHash),
-                QStringLiteral("%1 · %2").arg(m_currentCommitDetails.commit.author, m_currentCommitDetails.commit.summary),
-                diff,
-                m_currentCommitDetails.commit.hash);
+        if (rel.isEmpty() || m_repoRoot.isEmpty()) {
+            return;
+        }
+        const QString absPath = QDir(m_repoRoot).filePath(rel);
+        if (QFileInfo::exists(absPath)) {
+            Q_EMIT openFileRequested(absPath);
+        } else if (!m_currentCommitDetails.commit.hash.isEmpty()) {
+            openFileAtRevision(m_currentCommitDetails.commit.hash, rel);
         }
     });
     connect(m_commitFilesTree, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
@@ -1092,17 +1107,44 @@ void GitLensWidget::setupUi()
     m_statusTree->setFrameShape(QFrame::NoFrame);
     m_statusDelegate = new GitFileRowDelegate(true, m_statusTree);
     m_statusTree->setItemDelegate(m_statusDelegate);
+    m_statusClickTimer.setSingleShot(true);
+    connect(&m_statusClickTimer, &QTimer::timeout, this, [this]() {
+        if (!m_pendingStatusDiffRel.isEmpty()) {
+            const QString rel = m_pendingStatusDiffRel;
+            const bool staged = m_pendingStatusDiffStaged;
+            m_pendingStatusDiffRel.clear();
+            openStatusDiffInTab(rel, staged);
+        }
+    });
     connect(m_statusTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item) {
         if (!item) {
+            return;
+        }
+        if (m_statusDelegate && m_statusDelegate->consumeHandledClick()) {
+            m_statusClickTimer.stop();
+            m_pendingStatusDiffRel.clear();
             return;
         }
         const QString kind = item->data(0, ItemKind).toString();
         if (kind == QLatin1String("folder") || kind == QLatin1String("group")) {
             item->setExpanded(!item->isExpanded());
+            return;
+        }
+        const QString rel = item->data(0, ItemPath).toString();
+        if (!rel.isEmpty()) {
+            m_pendingStatusDiffRel = rel;
+            m_pendingStatusDiffStaged = item->data(0, ItemStaged).toBool();
+            m_statusClickTimer.start(std::min(220, QApplication::doubleClickInterval()));
         }
     });
-    connect(m_statusDelegate, &GitFileRowDelegate::viewDiffClicked, this, &GitLensWidget::openStatusDiffInTab);
+    connect(m_statusDelegate, &GitFileRowDelegate::viewDiffClicked, this, [this](const QString &rel, bool staged) {
+        m_statusClickTimer.stop();
+        m_pendingStatusDiffRel.clear();
+        openStatusDiffInTab(rel, staged);
+    });
     connect(m_statusDelegate, &GitFileRowDelegate::stageClicked, this, [this](const QString &rel) {
+        m_statusClickTimer.stop();
+        m_pendingStatusDiffRel.clear();
         QString err;
         if (GitEngine::stageFile(m_repoRoot, rel, &err)) {
             refreshStatus();
@@ -1112,6 +1154,8 @@ void GitLensWidget::setupUi()
         }
     });
     connect(m_statusDelegate, &GitFileRowDelegate::unstageClicked, this, [this](const QString &rel) {
+        m_statusClickTimer.stop();
+        m_pendingStatusDiffRel.clear();
         QString err;
         if (GitEngine::unstageFile(m_repoRoot, rel, &err)) {
             refreshStatus();
@@ -1121,6 +1165,8 @@ void GitLensWidget::setupUi()
         }
     });
     connect(m_statusDelegate, &GitFileRowDelegate::discardClicked, this, [this](const QString &rel, bool untracked) {
+        m_statusClickTimer.stop();
+        m_pendingStatusDiffRel.clear();
         if (QMessageBox::question(this, QStringLiteral("Discard Changes"), QStringLiteral("Discard local changes to '%1'? This cannot be undone.").arg(rel))
             != QMessageBox::Yes) {
             return;
@@ -1138,6 +1184,8 @@ void GitLensWidget::setupUi()
         updateChangesToolbarState();
     });
     connect(m_statusTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item) {
+        m_statusClickTimer.stop();
+        m_pendingStatusDiffRel.clear();
         if (!item) {
             return;
         }

@@ -438,11 +438,23 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
     painter->restore();
 }
 
+bool GitFileRowDelegate::consumeHandledClick()
+{
+    if (!m_handledActionClick) {
+        return false;
+    }
+    m_handledActionClick = false;
+    return true;
+}
+
 bool GitFileRowDelegate::editorEvent(QEvent *event,
                                      QAbstractItemModel *model,
                                      const QStyleOptionViewItem &option,
                                      const QModelIndex &index)
 {
+    if (m_enableStagingActions && event && event->type() == QEvent::MouseButtonPress) {
+        m_handledActionClick = false;
+    }
     if (m_enableStagingActions && event && event->type() == QEvent::MouseButtonRelease) {
         auto *me = static_cast<QMouseEvent *>(event);
         if (me->button() == Qt::LeftButton && index.data(GitLensRoles::ItemKind).toString() == QLatin1String("file")) {
@@ -451,10 +463,12 @@ bool GitFileRowDelegate::editorEvent(QEvent *event,
             const bool untracked = index.data(GitLensRoles::ItemUntracked).toBool();
             if (!rel.isEmpty()) {
                 if (viewDiffActionRect(option.rect, staged).contains(me->pos())) {
+                    m_handledActionClick = true;
                     Q_EMIT viewDiffClicked(rel, staged);
                     return true;
                 }
                 if (primaryActionRect(option.rect).contains(me->pos())) {
+                    m_handledActionClick = true;
                     if (staged) {
                         Q_EMIT unstageClicked(rel);
                     } else {
@@ -463,6 +477,7 @@ bool GitFileRowDelegate::editorEvent(QEvent *event,
                     return true;
                 }
                 if (!staged && secondaryActionRect(option.rect).contains(me->pos())) {
+                    m_handledActionClick = true;
                     Q_EMIT discardClicked(rel, untracked);
                     return true;
                 }
