@@ -2226,6 +2226,14 @@ void GitLensWidget::doCommit()
         showToast(QStringLiteral("Enter a commit message first."), true);
         return;
     }
+    if (m_summary.stagedCount <= 0) {
+        if (m_summary.unstagedCount + m_summary.untrackedCount > 0) {
+            showToast(QStringLiteral("No staged files to commit. Stage changes first (or click Stage All)."), true);
+        } else {
+            showToast(QStringLiteral("Nothing to commit — working tree is clean."), true);
+        }
+        return;
+    }
     QString err;
     if (GitEngine::commitStaged(m_repoRoot, msg, &err)) {
         m_commitMsgEdit->clear();

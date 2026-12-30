@@ -41,7 +41,15 @@ bool runGit(const QString &workingDir,
     }
     if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
         if (errorOut) {
-            const QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+            QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+            if (err.isEmpty()) {
+                const QString outText = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+                if (!outText.isEmpty()) {
+                    const QStringList lines = outText.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+                    // Prefer the final summary line (e.g. "nothing added to commit...")
+                    err = lines.isEmpty() ? outText : lines.last().trimmed();
+                }
+            }
             *errorOut = err.isEmpty() ? QStringLiteral("git exited with code %1").arg(proc.exitCode()) : err;
         }
         return false;
