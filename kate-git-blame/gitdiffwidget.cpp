@@ -1104,6 +1104,11 @@ void GitDiffWidget::setDiffContent(const QString &title,
 
     m_files = GitDiffParser::parse(diffText);
     m_collapsedFiles.clear();
+    if (m_files.size() > 1) {
+        for (const DiffFile &f : m_files) {
+            m_collapsedFiles.insert(f.displayPath);
+        }
+    }
     m_splitScrollX = 0;
     if (m_splitHScrollBar) {
         m_splitHScrollBar->setValue(0);
@@ -1562,8 +1567,8 @@ void GitDiffWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
 
 void GitDiffWidget::applyStylesheet()
 {
-    const QString scrollThumb = m_isDark ? QStringLiteral("rgba(148,163,184,0.28)") : QStringLiteral("rgba(71,85,105,0.26)");
-    const QString scrollHover = m_isDark ? QStringLiteral("rgba(148,163,184,0.48)") : QStringLiteral("rgba(71,85,105,0.44)");
+    const QString scrollThumb = m_isDark ? QStringLiteral("rgba(148,163,184,0.42)") : QStringLiteral("rgba(71,85,105,0.38)");
+    const QString scrollHover = m_isDark ? QStringLiteral("rgba(148,163,184,0.68)") : QStringLiteral("rgba(71,85,105,0.62)");
 
     setStyleSheet(QStringLiteral(
                       "#GitDiffHeader { background-color: %1; border-bottom: 1px solid %2; color: %3; }"
@@ -1578,14 +1583,16 @@ void GitDiffWidget::applyStylesheet()
                       "#GitDiffHeader QToolButton:hover { background-color: rgba(128,128,128,0.18); border-color: %2; }"
                       "#GitDiffHeader QToolButton:checked { background-color: rgba(%5,%6,%7,0.24); color: %4; border-color: %4; font-weight: 600; }"
                       "QScrollArea { background-color: %8; }"
-                      "QScrollBar:vertical { background: transparent; width: 9px; margin: 2px; }"
-                      "QScrollBar::handle:vertical { background: %9; border-radius: 4px; min-height: 24px; }"
+                      "QScrollBar:vertical { background: %1; width: 14px; margin: 0px; border-left: 1px solid %2; }"
+                      "QScrollBar::handle:vertical { background: %9; border-radius: 5px; min-height: 32px; margin: 3px 2px; }"
                       "QScrollBar::handle:vertical:hover { background: %10; }"
                       "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
-                      "QScrollBar:horizontal { background: transparent; height: 9px; margin: 2px; }"
-                      "QScrollBar::handle:horizontal { background: %9; border-radius: 4px; min-width: 24px; }"
+                      "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }"
+                      "QScrollBar:horizontal { background: %1; height: 15px; margin: 0px; border-top: 1px solid %2; }"
+                      "QScrollBar::handle:horizontal { background: %9; border-radius: 5px; min-width: 40px; margin: 2px 4px; }"
                       "QScrollBar::handle:horizontal:hover { background: %10; }"
-                      "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }")
+                      "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }"
+                      "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; }")
                       .arg(m_panelCol.name(),
                            m_borderCol.name(),
                            m_fgCol.name(),
