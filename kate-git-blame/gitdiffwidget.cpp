@@ -843,8 +843,14 @@ GitDiffWidget::GitDiffWidget(bool compactMode, QWidget *parent)
     m_header = new QWidget(this);
     m_header->setObjectName(QStringLiteral("GitDiffHeader"));
     auto *hb = new QHBoxLayout(m_header);
-    hb->setContentsMargins(10, 6, 10, 6);
+    hb->setContentsMargins(10, 7, 10, 7);
     hb->setSpacing(8);
+
+    m_fileIconLbl = new QLabel(m_header);
+    m_fileIconLbl->setFixedSize(18, 18);
+    m_fileIconLbl->setAlignment(Qt::AlignCenter);
+    m_fileIconLbl->setVisible(false);
+    hb->addWidget(m_fileIconLbl, 0, Qt::AlignVCenter);
 
     auto *titleBox = new QVBoxLayout();
     titleBox->setContentsMargins(0, 0, 0, 0);
@@ -860,14 +866,15 @@ GitDiffWidget::GitDiffWidget(bool compactMode, QWidget *parent)
     m_subtitleLbl = new QLabel(m_header);
     QFont sf = m_subtitleLbl->font();
     if (sf.pointSizeF() > 2.0) {
-        sf.setPointSizeF(sf.pointSizeF() - 1.0);
+        sf.setPointSizeF(std::max(8.0, sf.pointSizeF() * 0.90));
     }
     m_subtitleLbl->setFont(sf);
+    m_subtitleLbl->setObjectName(QStringLiteral("GitDiffSubtitle"));
     m_subtitleLbl->setTextInteractionFlags(Qt::TextSelectableByMouse);
     titleBox->addWidget(m_subtitleLbl);
     hb->addLayout(titleBox, 1);
 
-    // Stat badges (+147 -34 ■■■□□)
+    // Stat badges (+147 -34, plus 5 stat squares in full-tab mode only)
     m_statInsLbl = new QLabel(m_header);
     m_statInsLbl->setObjectName(QStringLiteral("GitStatIns"));
     m_statInsLbl->setVisible(false);
@@ -878,10 +885,10 @@ GitDiffWidget::GitDiffWidget(bool compactMode, QWidget *parent)
     m_statDelLbl->setVisible(false);
     hb->addWidget(m_statDelLbl);
 
-    auto *blocks = new DiffStatBlocksWidget(m_header);
-    blocks->setVisible(false);
-    m_statBlocks = blocks;
     if (!m_compactMode) {
+        auto *blocks = new DiffStatBlocksWidget(m_header);
+        blocks->setVisible(false);
+        m_statBlocks = blocks;
         hb->addWidget(m_statBlocks);
     }
 
@@ -961,9 +968,20 @@ GitDiffWidget::GitDiffWidget(bool compactMode, QWidget *parent)
 
     if (m_compactMode) {
         m_openTabBtn = new QToolButton(m_header);
-        m_openTabBtn->setAutoRaise(true);
-        m_openTabBtn->setIcon(QIcon::fromTheme(QStringLiteral("window-new")));
-        m_openTabBtn->setToolTip(QStringLiteral("Open rich side-by-side diff in full editor tab"));
+        m_openTabBtn->setObjectName(QStringLiteral("GitDiffViewBtn"));
+        m_openTabBtn->setAutoRaise(false);
+        QIcon eyeIcon = QIcon::fromTheme(QStringLiteral("view-preview"));
+        if (eyeIcon.isNull()) {
+            eyeIcon = QIcon::fromTheme(QStringLiteral("visibility"));
+        }
+        if (eyeIcon.isNull()) {
+            eyeIcon = QIcon::fromTheme(QStringLiteral("document-preview"));
+        }
+        m_openTabBtn->setIcon(eyeIcon);
+        m_openTabBtn->setIconSize(QSize(16, 16));
+        m_openTabBtn->setFixedSize(26, 26);
+        m_openTabBtn->setCursor(Qt::PointingHandCursor);
+        m_openTabBtn->setToolTip(QStringLiteral("View full diff in editor tab (Side-by-Side / Unified)"));
         connect(m_openTabBtn, &QToolButton::clicked, this, [this]() {
             Q_EMIT openInFullTabRequested(m_title, m_subtitle, m_rawDiffText, m_commitHash);
         });
@@ -1022,6 +1040,16 @@ void GitDiffWidget::setDiffContent(const QString &title,
         m_totalDel += f.deletions;
     }
 
+    if (m_fileIconLbl) {
+        const QString iconPath = !m_files.isEmpty() ? m_files.first().displayPath : subtitle;
+        if (!iconPath.isEmpty()) {
+            m_fileIconLbl->setPixmap(iconForDiffPath(iconPath).pixmap(16, 16));
+            m_fileIconLbl->setVisible(true);
+        } else {
+            m_fileIconLbl->setVisible(false);
+        }
+    }
+
     updateStatBadges();
     rebuildVisualRows();
     m_scrollArea->verticalScrollBar()->setValue(0);
@@ -1064,6 +1092,9 @@ void GitDiffWidget::clearDiff(const QString &placeholder)
     m_titleLbl->setText(QStringLiteral("Diff"));
     m_subtitleLbl->clear();
     m_subtitleLbl->setVisible(false);
+    if (m_fileIconLbl) {
+        m_fileIconLbl->setVisible(false);
+    }
     m_copyShaBtn->setVisible(false);
     if (m_openTabBtn) {
         m_openTabBtn->setEnabled(false);
@@ -1093,8 +1124,10 @@ void GitDiffWidget::updateStatBadges()
     m_statInsLbl->setText(QStringLiteral("+%1").arg(m_totalIns));
     m_statDelLbl->setVisible(m_totalDel > 0);
     m_statDelLbl->setText(QStringLiteral("−%1").arg(m_totalDel));
-    if (auto *blocks = static_cast<DiffStatBlocksWidget *>(m_statBlocks)) {
-        blocks->setStats(m_totalIns, m_totalDel);
+    if (m_statBlocks) {
+        if (auto *blocks = static_cast<DiffStatBlocksWidget *>(m_statBlocks)) {
+            blocks->setStats(m_totalIns, m_totalDel);
+        }
     }
 }
 
@@ -1162,7 +1195,7 @@ void GitDiffWidget::rebuildVisualRows()
     m_oldNumW = m_hasOldLines ? (nfm.horizontalAdvance(QString(oldDigits, QLatin1Char('9'))) + 10) : 0;
     m_newNumW = nfm.horizontalAdvance(QString(newDigits, QLatin1Char('9'))) + 10;
 
-    int y = 0;
+    int y = 4;
     int maxWidthPx = 640;
 
     if (m_files.isEmpty()) {
@@ -1377,10 +1410,13 @@ void GitDiffWidget::applyStylesheet()
     setStyleSheet(QStringLiteral(
                       "#GitDiffHeader { background-color: %1; border-bottom: 1px solid %2; color: %3; }"
                       "#GitDiffHeader QLabel { color: %3; background: transparent; }"
+                      "#GitDiffHeader QLabel#GitDiffSubtitle { color: rgba(%11,%12,%13,0.62); }"
                       "#GitStatIns { color: #4ade80; font-weight: 700; background-color: rgba(34,197,94,0.16); border-radius: 4px; padding: 1px 6px; }"
                       "#GitStatDel { color: #f87171; font-weight: 700; background-color: rgba(239,68,68,0.16); border-radius: 4px; padding: 1px 6px; }"
                       "#GitDiffShaBtn { background-color: rgba(%5,%6,%7,0.18); color: %4; border: 1px solid rgba(%5,%6,%7,0.40); border-radius: 5px; padding: 2px 7px; font-weight: 600; }"
-                      "#GitDiffHeader QToolButton { color: %3; border: 1px solid transparent; border-radius: 5px; padding: 2px 7px; }"
+                      "#GitDiffHeader QToolButton#GitDiffViewBtn { background-color: rgba(%5,%6,%7,0.16); border: 1px solid rgba(%5,%6,%7,0.42); border-radius: 5px; padding: 3px; }"
+                      "#GitDiffHeader QToolButton#GitDiffViewBtn:hover { background-color: rgba(%5,%6,%7,0.30); border-color: %4; }"
+                      "#GitDiffHeader QToolButton { color: %3; border: 1px solid transparent; border-radius: 5px; padding: 2px 5px; }"
                       "#GitDiffHeader QToolButton:hover { background-color: rgba(128,128,128,0.18); border-color: %2; }"
                       "#GitDiffHeader QToolButton:checked { background-color: rgba(%5,%6,%7,0.24); color: %4; border-color: %4; font-weight: 600; }"
                       "QScrollArea { background-color: %8; }"
@@ -1401,7 +1437,10 @@ void GitDiffWidget::applyStylesheet()
                            QString::number(m_accentCol.blue()),
                            m_bgCol.name(),
                            scrollThumb,
-                           scrollHover));
+                           scrollHover,
+                           QString::number(m_fgCol.red()),
+                           QString::number(m_fgCol.green()),
+                           QString::number(m_fgCol.blue())));
 }
 
 void GitDiffWidget::keyPressEvent(QKeyEvent *event)

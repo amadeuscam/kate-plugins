@@ -71,6 +71,7 @@ private:
     int m_newNumW = 36;
 
     QWidget *m_header = nullptr;
+    QLabel *m_fileIconLbl = nullptr;
     QLabel *m_titleLbl = nullptr;
     QLabel *m_subtitleLbl = nullptr;
     QLabel *m_statInsLbl = nullptr;
