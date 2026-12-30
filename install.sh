@@ -81,7 +81,7 @@ if [[ ${#SELECTED[@]} -eq 0 ]]; then
 else
     for item in "${SELECTED[@]}"; do
         case "$item" in
-            theme|themes|cobalt2|Cobalt2|aurora|Aurora)
+            theme|themes|cobalt2|Cobalt2|aurora|Aurora|kintsugi|Kintsugi)
                 INSTALL_THEMES=1
                 INSTALL_COLOR_SCHEMES=1
                 ;;
@@ -303,5 +303,5 @@ if [[ ${#INSTALLED_ICONS[@]} -gt 0 ]]; then
 fi
 echo ""
 echo "Restart Kate and enable the plugins under: Settings -> Configure Kate -> Plugins"
-echo "Window theme: Settings -> Window Color Scheme -> Aurora Obsidian / Aurora Daylight"
-echo "Editor syntax theme: Settings -> Editor Color Theme -> Aurora Obsidian / Aurora Daylight"
+echo "Window theme: Settings -> Window Color Scheme -> Kintsugi Basalt / Aurora Obsidian / Aurora Daylight"
+echo "Editor syntax theme: Settings -> Editor Color Theme -> Kintsugi Basalt / Aurora Obsidian / Aurora Daylight"

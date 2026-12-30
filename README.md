@@ -75,8 +75,8 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 | `kate-pdf-viewer` | `KTextEditor::Plugin` | Fast native `.pdf` viewer tab inside Kate: async HiDPI rendering, continuous scroll, zoom/fit modes, thumbnails sidebar, rotation, dark reading mode, full-text search with highlight boxes, text selection/copy, and live auto-reload (LaTeX/Typst friendly) | Qt 6 (`Concurrent`), KF6 (`SyntaxHighlighting`, `XmlGui`), `poppler-utils` |
 | `kate-welcome` | `KTextEditor::Plugin` | **100% local, zero-telemetry Welcome Dashboard** replacing Kate's default Welcome page when enabled (`Alt+Shift+H`): Top 5 frecency & pinned projects with live Git branch/dirty badges, idle-aware coding time & language breakdown chart, filterable recent files, Quick Notes scratchpad, Clone Repo, optional AI & Dev RSS News card, and local Copilot/Containers status pills | Qt 6 (`Concurrent`, `Network`), KF6 (`XmlGui`) |
 | `kate-sqlite-viewer` | `KTextEditor::Plugin` | Native **SQLite3 Viewer & SQL Console** tab for `.sqlite`/`.sqlite3`/`.db` files: schema sidebar with row counts, fast paginated & sortable data grid, JSON/BLOB cell inspector, syntax-highlighted SQL console (`Ctrl+Enter`), Read-Only/Read-Write toggle, CSV/JSON export & live auto-reload | Qt 6 (`Sql`), KF6 (`SyntaxHighlighting`, `XmlGui`) |
-| `themes/` (`AuroraObsidian`, `AuroraDaylight`, `MonokaiPro`, `Cobalt2`) | `KSyntaxHighlighting` Themes | Dark & light syntax color themes for Kate | None (JSON `.theme`) |
-| `color-schemes/` (`AuroraObsidian`, `AuroraDaylight`) | KDE/Kate Window Color Schemes | Full Kate UI chrome themes (sidebars, tabs, trees, toolbars) matching Aurora Obsidian & Aurora Daylight | None (`.colors`) |
+| `themes/` (`KintsugiBasalt`, `AuroraObsidian`, `AuroraDaylight`, `MonokaiPro`, `Cobalt2`) | `KSyntaxHighlighting` Themes | Dark & light syntax color themes for Kate | None (JSON `.theme`) |
+| `color-schemes/` (`KintsugiBasalt`, `AuroraObsidian`, `AuroraDaylight`) | KDE/Kate Window Color Schemes | Full Kate UI chrome themes (sidebars, tabs, trees, toolbars) matching Kintsugi Basalt, Aurora Obsidian & Aurora Daylight | None (`.colors`) |
 | `icons/` (`AuroraIcons`, `AuroraIconsLight`) | XDG Icon Themes | Modern duotone Aurora icon packs for Kate & KDE (inherits Breeze) | None (SVG) |
 
 ---
@@ -278,6 +278,7 @@ Full details: [`kate-sqlite-viewer/README.md`](kate-sqlite-viewer/README.md).
 
 Complete dark & light visual suite for Kate:
 
+- **Kintsugi Basalt (Original Dark)**: bespoke mineral palette built from scratch — paired editor syntax theme (`themes/KintsugiBasalt.theme`) + full Kate window color scheme (`color-schemes/KintsugiBasalt.colors`) featuring honed volcanic basalt (`#161614`), warm limestone text (`#e6e2d8`), oxidized verdigris accent & functions (`#4db8a3` / `#58c9b5`), kiln-fired terracotta keywords (`#e58267`), brushed kintsugi gold types (`#dfb468`), and botanical sage strings (`#9fc478`).
 - **Aurora Obsidian (Dark)**: paired editor syntax theme (`themes/AuroraObsidian.theme`) + full Kate window color scheme (`color-schemes/AuroraObsidian.colors`) with deep obsidian canvas (`#0f131a`), cobalt selection (`#233b63`), and jewel Aurora syntax highlights.
 - **Aurora Daylight (Light)**: paired alabaster light syntax theme (`themes/AuroraDaylight.theme`) + light Kate window color scheme (`color-schemes/AuroraDaylight.colors`).
 - **Monokai Pro & Cobalt2**: classic syntax themes (`themes/MonokaiPro.theme`, `themes/Cobalt2.theme`).
@@ -358,7 +359,7 @@ chmod +x install.sh
 ```sh
 ./install.sh
 ```
-Builds and runs all unit/integration tests, installs `.so` plugins into `~/.local/lib64/plugins/kf6/ktexteditor` (or `~/.local/lib/plugins/kf6/ktexteditor`), configures `QT_PLUGIN_PATH` via `~/.config/environment.d/qt-local-plugins.conf` and `systemctl --user`, installs the `kate-copilot` Python backend into `~/.local/share/kate-copilot/backend/`, installs all syntax themes (`AuroraObsidian`, `AuroraDaylight`, `MonokaiPro`, `Cobalt2`) into `~/.local/share/org.kde.syntax-highlighting/themes/`, window color schemes into `~/.local/share/color-schemes/`, and Aurora icon packs into `~/.local/share/icons/`.
+Builds and runs all unit/integration tests, installs `.so` plugins into `~/.local/lib64/plugins/kf6/ktexteditor` (or `~/.local/lib/plugins/kf6/ktexteditor`), configures `QT_PLUGIN_PATH` via `~/.config/environment.d/qt-local-plugins.conf` and `systemctl --user`, installs the `kate-copilot` Python backend into `~/.local/share/kate-copilot/backend/`, installs all syntax themes (`KintsugiBasalt`, `AuroraObsidian`, `AuroraDaylight`, `MonokaiPro`, `Cobalt2`) into `~/.local/share/org.kde.syntax-highlighting/themes/`, window color schemes into `~/.local/share/color-schemes/`, and Aurora icon packs into `~/.local/share/icons/`.
 
 **Option 2 — System-wide install (no `QT_PLUGIN_PATH` needed):**
 ```sh
