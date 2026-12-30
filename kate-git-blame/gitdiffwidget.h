@@ -64,6 +64,9 @@ private:
     int m_totalDel = 0;
     int m_currentHunk = -1;
     QList<int> m_hunkRowY;
+    bool m_hasOldLines = true;
+    int m_oldNumW = 36;
+    int m_newNumW = 36;
 
     QWidget *m_header = nullptr;
     QLabel *m_titleLbl = nullptr;

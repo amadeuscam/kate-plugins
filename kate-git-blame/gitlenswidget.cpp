@@ -43,6 +43,33 @@ namespace {
 
 using namespace GitLensRoles;
 
+QColor blendColors(const QColor &a, const QColor &b, qreal t)
+{
+    const qreal k = qBound<qreal>(0.0, t, 1.0);
+    return QColor::fromRgbF(a.redF() * (1.0 - k) + b.redF() * k,
+                            a.greenF() * (1.0 - k) + b.greenF() * k,
+                            a.blueF() * (1.0 - k) + b.blueF() * k);
+}
+
+QColor editorThemeAccent(const KSyntaxHighlighting::Theme &theme, const QColor &fallback)
+{
+    if (theme.isValid()) {
+        const QColor fnCol(theme.textColor(KSyntaxHighlighting::Theme::Function));
+        const QColor infoCol(theme.textColor(KSyntaxHighlighting::Theme::Information));
+        const QColor kwCol(theme.textColor(KSyntaxHighlighting::Theme::Keyword));
+        if (fnCol.isValid() && fnCol.saturation() >= 45) {
+            return fnCol;
+        }
+        if (infoCol.isValid() && infoCol.saturation() >= 45) {
+            return infoCol;
+        }
+        if (kwCol.isValid() && kwCol.saturation() >= 45) {
+            return kwCol;
+        }
+    }
+    return fallback;
+}
+
 struct CompactTreeNode {
     QString name;
     std::map<QString, std::unique_ptr<CompactTreeNode>> dirs;
@@ -484,15 +511,24 @@ void GitLensWidget::setupUi()
     hb->addWidget(m_refreshBtn);
     hdrVBox->addLayout(hb);
 
-    // Direct one-click Fetch / Pull / Push bar (always visible)
-    auto *remoteBar = new QHBoxLayout();
+    // Direct unified segmented Fetch | Pull | Push bar (full width, monochrome icons, zero floating gaps)
+    auto *syncFrame = new QFrame(m_headerBar);
+    syncFrame->setObjectName(QStringLiteral("GitSyncBar"));
+    auto *remoteBar = new QHBoxLayout(syncFrame);
     remoteBar->setContentsMargins(0, 0, 0, 0);
-    remoteBar->setSpacing(4);
-    auto makeRemoteBtn = [this](const QString &icon, const QString &label, const QString &tip) {
-        auto *b = new QToolButton(m_headerBar);
-        b->setObjectName(QStringLiteral("GitRemoteBtn"));
+    remoteBar->setSpacing(0);
+    auto makeRemoteBtn = [syncFrame](const QString &icon, const QString &fallbackIcon, const QString &label, const QString &tip, const QString &objName) {
+        auto *b = new QToolButton(syncFrame);
+        b->setObjectName(objName);
         b->setAutoRaise(false);
-        b->setIcon(QIcon::fromTheme(icon));
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        b->setFixedHeight(25);
+        QIcon ic = QIcon::fromTheme(icon);
+        if (ic.isNull()) {
+            ic = QIcon::fromTheme(fallbackIcon);
+        }
+        b->setIcon(ic);
+        b->setIconSize(QSize(14, 14));
         b->setText(label);
         b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         b->setToolTip(tip);
@@ -500,18 +536,18 @@ void GitLensWidget::setupUi()
         return b;
     };
 
-    m_fetchBtn = makeRemoteBtn(QStringLiteral("vcs-update-required"), QStringLiteral("Fetch"), QStringLiteral("Fetch from remote (git fetch)"));
+    m_fetchBtn = makeRemoteBtn(QStringLiteral("download"), QStringLiteral("view-refresh"), QStringLiteral("Fetch"), QStringLiteral("Fetch from remote (git fetch)"), QStringLiteral("GitSyncLeft"));
     connect(m_fetchBtn, &QToolButton::clicked, this, [this]() { doRemoteOp(QStringLiteral("fetch")); });
     remoteBar->addWidget(m_fetchBtn, 1);
 
-    m_pullBtn = makeRemoteBtn(QStringLiteral("vcs-pull"), QStringLiteral("Pull"), QStringLiteral("Pull from remote (git pull)"));
+    m_pullBtn = makeRemoteBtn(QStringLiteral("vcs-pull"), QStringLiteral("go-down"), QStringLiteral("Pull"), QStringLiteral("Pull from remote (git pull)"), QStringLiteral("GitSyncMid"));
     connect(m_pullBtn, &QToolButton::clicked, this, [this]() { doRemoteOp(QStringLiteral("pull")); });
     remoteBar->addWidget(m_pullBtn, 1);
 
-    m_pushBtn = makeRemoteBtn(QStringLiteral("vcs-push"), QStringLiteral("Push"), QStringLiteral("Push to remote (git push)"));
+    m_pushBtn = makeRemoteBtn(QStringLiteral("vcs-push"), QStringLiteral("go-up"), QStringLiteral("Push"), QStringLiteral("Push to remote (git push)"), QStringLiteral("GitSyncRight"));
     connect(m_pushBtn, &QToolButton::clicked, this, [this]() { doRemoteOp(QStringLiteral("push")); });
     remoteBar->addWidget(m_pushBtn, 1);
-    hdrVBox->addLayout(remoteBar);
+    hdrVBox->addWidget(syncFrame);
 
     root->addWidget(m_headerBar);
 
@@ -2092,16 +2128,17 @@ void GitLensWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
     const QColor iconBg(theme.editorColor(KSyntaxHighlighting::Theme::IconBorder));
     const QColor cur(theme.editorColor(KSyntaxHighlighting::Theme::CurrentLine));
     const QColor fg(theme.textColor(KSyntaxHighlighting::Theme::Normal));
-    // Match Kate's window/UI accent (QPalette::Highlight) instead of syntax Keyword purple
-    const QColor winAccent = QApplication::palette().color(QPalette::Highlight);
-    const QColor themeSel(theme.editorColor(KSyntaxHighlighting::Theme::TextSelection));
 
     m_isDark = bg.isValid() ? (bg.lightness() < 128) : true;
     m_bgCol = bg.isValid() ? bg : m_bgCol;
-    m_panelCol = iconBg.isValid() ? iconBg : (cur.isValid() ? cur : (m_isDark ? QColor(QStringLiteral("#171d26")) : QColor(QStringLiteral("#eef2f6"))));
-    m_borderCol = m_isDark ? m_panelCol.lighter(140) : m_panelCol.darker(120);
+    const QColor lift = m_isDark ? QColor(Qt::white) : QColor(Qt::black);
+    m_panelCol = (iconBg.isValid() && iconBg != m_bgCol)
+        ? blendColors(m_bgCol, iconBg, 0.55)
+        : ((cur.isValid() && cur != m_bgCol) ? blendColors(m_bgCol, cur, 0.65)
+                                             : blendColors(m_bgCol, lift, m_isDark ? 0.035 : 0.03));
     m_fgCol = fg.isValid() ? fg : m_fgCol;
-    m_accentCol = winAccent.isValid() ? winAccent : (themeSel.isValid() ? themeSel : m_accentCol);
+    m_borderCol = blendColors(m_bgCol, m_fgCol, m_isDark ? 0.14 : 0.16);
+    m_accentCol = editorThemeAccent(theme, QApplication::palette().color(QPalette::Highlight));
 
     if (auto *del = dynamic_cast<CommitGraphDelegate *>(m_commitsList->itemDelegate())) {
         del->setThemeColors(m_fgCol, m_bgCol, m_accentCol, m_isDark);
@@ -2138,8 +2175,10 @@ void GitLensWidget::applyStylesheet()
                       "#GitAheadBehindPill { background-color: rgba(167,139,250,0.20); color: #c4b5fd; border-radius: 9px; padding: 1px 6px; font-weight: 600; }"
                       "#GitDirtyPill { background-color: rgba(251,191,36,0.20); color: #fbbf24; border-radius: 9px; padding: 1px 6px; font-weight: 600; }"
                       "#GitLensHeader QToolButton { color: %3; border: 1px solid transparent; border-radius: 5px; padding: 2px 6px; }"
-                      "#GitLensHeader QToolButton#GitRemoteBtn { background-color: rgba(128,128,128,0.12); border: 1px solid %2; border-radius: 5px; padding: 3px 8px; font-weight: 500; }"
-                      "#GitLensHeader QToolButton#GitRemoteBtn:hover { background-color: rgba(%5,%6,%7,0.22); border-color: %4; }"
+                      "#GitSyncBar { background-color: %8; border: 1px solid %2; border-radius: 6px; }"
+                      "#GitSyncBar QToolButton { background: transparent; color: %3; border: 0; border-radius: 0px; padding: 2px 6px; font-weight: 500; }"
+                      "#GitSyncBar QToolButton#GitSyncMid { border-left: 1px solid %2; border-right: 1px solid %2; }"
+                      "#GitSyncBar QToolButton:hover { background-color: rgba(%5,%6,%7,0.18); color: %4; }"
                       "#GitLensHeader QToolButton:hover { background-color: rgba(128,128,128,0.18); }"
                       "#GitLensHeader QToolButton:checked { background-color: rgba(%5,%6,%7,0.26); border-color: %4; }"
                       "QTabWidget::pane { border: 0; background-color: %8; }"

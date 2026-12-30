@@ -30,6 +30,33 @@
 
 namespace {
 
+QColor blendCols(const QColor &a, const QColor &b, qreal t)
+{
+    const qreal k = qBound<qreal>(0.0, t, 1.0);
+    return QColor::fromRgbF(a.redF() * (1.0 - k) + b.redF() * k,
+                            a.greenF() * (1.0 - k) + b.greenF() * k,
+                            a.blueF() * (1.0 - k) + b.blueF() * k);
+}
+
+QColor editorThemeAccent(const KSyntaxHighlighting::Theme &theme, const QColor &fallback)
+{
+    if (theme.isValid()) {
+        const QColor fnCol(theme.textColor(KSyntaxHighlighting::Theme::Function));
+        const QColor infoCol(theme.textColor(KSyntaxHighlighting::Theme::Information));
+        const QColor kwCol(theme.textColor(KSyntaxHighlighting::Theme::Keyword));
+        if (fnCol.isValid() && fnCol.saturation() >= 45) {
+            return fnCol;
+        }
+        if (infoCol.isValid() && infoCol.saturation() >= 45) {
+            return infoCol;
+        }
+        if (kwCol.isValid() && kwCol.saturation() >= 45) {
+            return kwCol;
+        }
+    }
+    return fallback;
+}
+
 KSyntaxHighlighting::Repository &sharedSyntaxRepo()
 {
     static KSyntaxHighlighting::Repository repo;
@@ -616,9 +643,11 @@ private:
                           qreal baselineOffset,
                           bool selected) const
     {
-        const int numW = 44;
-        const int signW = 20;
-        const int gutterW = numW * 2 + 6;
+        const bool showOld = m_owner->m_hasOldLines;
+        const int oldW = showOld ? m_owner->m_oldNumW : 0;
+        const int newW = m_owner->m_newNumW;
+        const int signW = 16;
+        const int gutterW = oldW + newW + 6;
         const int codeX = gutterW + signW + 4;
 
         // Gutter background
@@ -647,20 +676,20 @@ private:
             p.fillRect(QRect(gutterW, row.y, 3, row.height), QColor(QStringLiteral("#ef4444")));
         }
 
-        // Dual line numbers
+        // Dynamic line numbers (compact single column for new/untracked files, tight dual column otherwise)
         QFont numFont = codeFont;
         if (numFont.pointSizeF() > 2.0) {
             numFont.setPointSizeF(std::max(8.0, numFont.pointSizeF() - 1.0));
         }
         p.setFont(numFont);
         QColor numCol = m_owner->m_fgCol;
-        numCol.setAlpha(115);
+        numCol.setAlpha(120);
         p.setPen(numCol);
-        if (row.left.oldLine > 0) {
-            p.drawText(QRect(2, row.y, numW - 4, row.height), Qt::AlignRight | Qt::AlignVCenter, QString::number(row.left.oldLine));
+        if (showOld && row.left.oldLine > 0) {
+            p.drawText(QRect(2, row.y, oldW - 4, row.height), Qt::AlignRight | Qt::AlignVCenter, QString::number(row.left.oldLine));
         }
         if (row.left.newLine > 0) {
-            p.drawText(QRect(numW + 2, row.y, numW - 4, row.height), Qt::AlignRight | Qt::AlignVCenter, QString::number(row.left.newLine));
+            p.drawText(QRect(oldW + 2, row.y, newW - 2, row.height), Qt::AlignRight | Qt::AlignVCenter, QString::number(row.left.newLine));
         }
 
         // + / - sign
@@ -867,9 +896,11 @@ GitDiffWidget::GitDiffWidget(bool compactMode, QWidget *parent)
     auto *blocks = new DiffStatBlocksWidget(m_header);
     blocks->setVisible(false);
     m_statBlocks = blocks;
-    hb->addWidget(m_statBlocks);
+    if (!m_compactMode) {
+        hb->addWidget(m_statBlocks);
+    }
 
-    // Unified / Split toggle buttons
+    // Unified / Split toggle buttons (full tab only — sidebar mini-diff stays clean Unified with pop-out button)
     m_unifiedBtn = new QToolButton(m_header);
     m_unifiedBtn->setAutoRaise(true);
     m_unifiedBtn->setCheckable(true);
@@ -877,7 +908,6 @@ GitDiffWidget::GitDiffWidget(bool compactMode, QWidget *parent)
     m_unifiedBtn->setText(QStringLiteral("Unified"));
     m_unifiedBtn->setToolTip(QStringLiteral("Unified inline diff"));
     connect(m_unifiedBtn, &QToolButton::clicked, this, [this]() { setSplitMode(false); });
-    hb->addWidget(m_unifiedBtn);
 
     m_splitBtn = new QToolButton(m_header);
     m_splitBtn->setAutoRaise(true);
@@ -886,7 +916,14 @@ GitDiffWidget::GitDiffWidget(bool compactMode, QWidget *parent)
     m_splitBtn->setText(QStringLiteral("Split"));
     m_splitBtn->setToolTip(QStringLiteral("Side-by-side split diff"));
     connect(m_splitBtn, &QToolButton::clicked, this, [this]() { setSplitMode(true); });
-    hb->addWidget(m_splitBtn);
+
+    if (!m_compactMode) {
+        hb->addWidget(m_unifiedBtn);
+        hb->addWidget(m_splitBtn);
+    } else {
+        m_unifiedBtn->hide();
+        m_splitBtn->hide();
+    }
 
     // Hunk navigation (↑ 1/3 ↓)
     m_prevHunkBtn = new QToolButton(m_header);
@@ -1109,6 +1146,32 @@ void GitDiffWidget::rebuildVisualRows()
     const int hunkRowH = 26;
     const int fileRowH = 34;
 
+    // Measure actual max line numbers to keep gutter compact (single column if new/untracked file)
+    int maxOld = 0;
+    int maxNew = 0;
+    for (const DiffFile &f : m_files) {
+        for (const DiffHunk &h : f.hunks) {
+            for (const DiffLine &dl : h.lines) {
+                if (dl.oldLine > maxOld) {
+                    maxOld = dl.oldLine;
+                }
+                if (dl.newLine > maxNew) {
+                    maxNew = dl.newLine;
+                }
+            }
+        }
+    }
+    m_hasOldLines = (maxOld > 0);
+    QFont numFont = m_codeFont;
+    if (numFont.pointSizeF() > 2.0) {
+        numFont.setPointSizeF(std::max(8.0, numFont.pointSizeF() - 1.0));
+    }
+    const QFontMetrics nfm(numFont);
+    const int oldDigits = std::max(2, static_cast<int>(QString::number(std::max(1, maxOld)).size()));
+    const int newDigits = std::max(2, static_cast<int>(QString::number(std::max(1, maxNew)).size()));
+    m_oldNumW = m_hasOldLines ? (nfm.horizontalAdvance(QString(oldDigits, QLatin1Char('9'))) + 10) : 0;
+    m_newNumW = nfm.horizontalAdvance(QString(newDigits, QLatin1Char('9'))) + 10;
+
     int y = 0;
     int maxWidthPx = 640;
 
@@ -1266,16 +1329,19 @@ void GitDiffWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
     const QColor iconBg(theme.editorColor(KSyntaxHighlighting::Theme::IconBorder));
     const QColor cur(theme.editorColor(KSyntaxHighlighting::Theme::CurrentLine));
     const QColor fg(theme.textColor(KSyntaxHighlighting::Theme::Normal));
-    const QColor winAccent = QApplication::palette().color(QPalette::Highlight);
-    const QColor themeSel(theme.editorColor(KSyntaxHighlighting::Theme::TextSelection));
 
     m_isDark = bg.isValid() ? (bg.lightness() < 128) : true;
     m_bgCol = bg.isValid() ? bg : m_bgCol;
-    m_panelCol = iconBg.isValid() ? iconBg : (cur.isValid() ? cur : (m_isDark ? QColor(QStringLiteral("#171d26")) : QColor(QStringLiteral("#eef2f6"))));
-    m_gutterCol = iconBg.isValid() ? iconBg : (m_isDark ? m_bgCol.lighter(112) : m_bgCol.darker(104));
-    m_borderCol = m_isDark ? m_panelCol.lighter(140) : m_panelCol.darker(120);
+    const QColor lift = m_isDark ? QColor(Qt::white) : QColor(Qt::black);
+    m_panelCol = (cur.isValid() && cur != m_bgCol)
+        ? blendCols(m_bgCol, cur, 0.72)
+        : blendCols(m_bgCol, lift, m_isDark ? 0.05 : 0.04);
+    m_gutterCol = (iconBg.isValid() && iconBg != m_bgCol)
+        ? blendCols(m_bgCol, iconBg, 0.65)
+        : blendCols(m_bgCol, lift, m_isDark ? 0.025 : 0.02);
     m_fgCol = fg.isValid() ? fg : m_fgCol;
-    m_accentCol = winAccent.isValid() ? winAccent : (themeSel.isValid() ? themeSel : m_accentCol);
+    m_borderCol = blendCols(m_bgCol, m_fgCol, m_isDark ? 0.14 : 0.16);
+    m_accentCol = editorThemeAccent(theme, QApplication::palette().color(QPalette::Highlight));
 
     applyStylesheet();
     rebuildVisualRows();

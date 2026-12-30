@@ -7,7 +7,38 @@
 #include <QFontDatabase>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <algorithm>
+
+namespace {
+
+void paintVectorChevron(QPainter *painter, const QRectF &box, bool expanded, const QColor &color)
+{
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    QPen pen(color, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    painter->setPen(pen);
+    painter->setBrush(Qt::NoBrush);
+
+    const qreal cx = box.center().x();
+    const qreal cy = box.center().y();
+    QPainterPath path;
+    if (expanded) {
+        // Crisp downward chevron (8x5)
+        path.moveTo(cx - 4.0, cy - 2.0);
+        path.lineTo(cx, cy + 2.5);
+        path.lineTo(cx + 4.0, cy - 2.0);
+    } else {
+        // Crisp rightward chevron (5x8)
+        path.moveTo(cx - 2.0, cy - 4.0);
+        path.lineTo(cx + 2.5, cy);
+        path.lineTo(cx - 2.0, cy + 4.0);
+    }
+    painter->drawPath(path);
+    painter->restore();
+}
+
+} // namespace
 
 GitFileRowDelegate::GitFileRowDelegate(bool enableStagingActions, QObject *parent)
     : QStyledItemDelegate(parent)
@@ -134,14 +165,10 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
         sep.setAlpha(140);
         painter->fillRect(QRect(r.left() - 100, r.bottom(), r.width() + 100, 1), sep);
 
-        // Crisp expand/collapse chevron
+        // Crisp vector expand/collapse chevron
         QColor chevCol = m_fg;
-        chevCol.setAlpha(175);
-        painter->setPen(chevCol);
-        painter->setFont(option.font);
-        painter->drawText(QRect(r.left() + 4, r.top(), 14, r.height()),
-                          Qt::AlignCenter,
-                          expanded ? QStringLiteral("▾") : QStringLiteral("▸"));
+        chevCol.setAlpha(210);
+        paintVectorChevron(painter, QRectF(r.left() + 4, r.top(), 16, r.height()), expanded, chevCol);
 
         QFont hf = option.font;
         hf.setBold(true);
@@ -157,9 +184,9 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
         const QColor badgeCol = colorForStatus(badgeColKey);
 
         QColor titleCol = m_fg;
-        titleCol.setAlpha(210);
+        titleCol.setAlpha(215);
         painter->setPen(titleCol);
-        painter->drawText(r.adjusted(20, 0, -44, 0), Qt::AlignLeft | Qt::AlignVCenter, title);
+        painter->drawText(r.adjusted(24, 0, -44, 0), Qt::AlignLeft | Qt::AlignVCenter, title);
 
         // Rounded count pill on the right
         QFont cf = option.font;
@@ -208,18 +235,14 @@ void GitFileRowDelegate::paint(QPainter *painter, const QStyleOptionViewItem &op
         const QString folderName = index.data(GitLensRoles::ItemDisplay).toString();
         const int count = index.data(GitLensRoles::ItemCount).toInt();
 
-        // Crisp chevron arrow
+        // Crisp vector chevron arrow
         QColor chevCol = m_fg;
-        chevCol.setAlpha(165);
-        painter->setPen(chevCol);
-        painter->setFont(option.font);
-        painter->drawText(QRect(r.left() + 2, r.top(), 14, r.height()),
-                          Qt::AlignCenter,
-                          expanded ? QStringLiteral("▾") : QStringLiteral("▸"));
+        chevCol.setAlpha(205);
+        paintVectorChevron(painter, QRectF(r.left() + 2, r.top(), 16, r.height()), expanded, chevCol);
 
         const int iconSize = 15;
         const QIcon folderIcon = QIcon::fromTheme(expanded ? QStringLiteral("folder-open") : QStringLiteral("folder"));
-        const int ix = r.left() + 17;
+        const int ix = r.left() + 20;
         const int iy = r.top() + (r.height() - iconSize) / 2;
         if (!folderIcon.isNull()) {
             folderIcon.paint(painter, QRect(ix, iy, iconSize, iconSize));
