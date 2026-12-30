@@ -1,7 +1,7 @@
 {
     "KPlugin": {
-        "Name": "GitLens — Inline Blame, Graph & History",
-        "Description": "VS Code GitLens-style experience for Kate: inline blame + actionable hover card, File Blame Heatmap gutter, colored Commit Graph sidebar, File & Line History, Working Changes staging/commit, Branches/Tags/Stashes, and colored Diff viewer.",
+        "Name": "Kate GitStudio",
+        "Description": "Native Git suite for Kate: inline blame + actionable hover card, File Blame Heatmap gutter, colored Commit Graph sidebar, File & Line History, Working Changes staging/commit with AI commit summaries, Branches/Tags/Stashes, and Unified/Split syntax-highlighted Diff viewer.",
         "Icon": "git",
         "Version": "2.0"
     }

@@ -600,7 +600,7 @@ void GitLensWidget::setupUi()
     m_refreshBtn = new QToolButton(m_headerBar);
     m_refreshBtn->setAutoRaise(true);
     m_refreshBtn->setIcon(QIcon::fromTheme(QStringLiteral("view-refresh")));
-    m_refreshBtn->setToolTip(QStringLiteral("Detect repository & refresh GitLens"));
+    m_refreshBtn->setToolTip(QStringLiteral("Detect repository & refresh Kate GitStudio"));
     connect(m_refreshBtn, &QToolButton::clicked, this, [this]() {
         m_userPinned = false;
         Q_EMIT detectRepoRequested();

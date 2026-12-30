@@ -197,7 +197,7 @@ public:
             return btn;
         };
 
-        auto *btnShow = makeActionBtn(QStringLiteral("vcs-commit"), QStringLiteral("Show Commit"), QStringLiteral("Inspect full commit and diff in GitLens"));
+        auto *btnShow = makeActionBtn(QStringLiteral("vcs-commit"), QStringLiteral("Show Commit"), QStringLiteral("Inspect full commit and diff in Kate GitStudio"));
         connect(btnShow, &QPushButton::clicked, this, [this]() {
             hide();
             Q_EMIT showCommitRequested(m_currentHash);
@@ -211,7 +211,7 @@ public:
         });
         actionsRow->addWidget(btnCompare);
 
-        auto *btnHistory = makeActionBtn(QStringLiteral("view-history"), QStringLiteral("History"), QStringLiteral("Open file history in GitLens"));
+        auto *btnHistory = makeActionBtn(QStringLiteral("view-history"), QStringLiteral("History"), QStringLiteral("Open file history in Kate GitStudio"));
         connect(btnHistory, &QPushButton::clicked, this, [this]() {
             hide();
             Q_EMIT fileHistoryRequested();
@@ -446,13 +446,13 @@ public:
             }
             menu->addSeparator();
             const QString hash = bl.hash;
-            menu->addAction(QIcon::fromTheme(QStringLiteral("vcs-commit")), QStringLiteral("GitLens: Show Commit (%1)").arg(hash.left(7)), this, [this, hash]() {
+            menu->addAction(QIcon::fromTheme(QStringLiteral("vcs-commit")), QStringLiteral("GitStudio: Show Commit (%1)").arg(hash.left(7)), this, [this, hash]() {
                 Q_EMIT showCommitRequested(m_view, hash);
             });
-            menu->addAction(QIcon::fromTheme(QStringLiteral("vcs-diff")), QStringLiteral("GitLens: Compare with Working Tree"), this, [this, hash]() {
+            menu->addAction(QIcon::fromTheme(QStringLiteral("vcs-diff")), QStringLiteral("GitStudio: Compare with Working Tree"), this, [this, hash]() {
                 Q_EMIT compareWithWorkingRequested(m_view, hash);
             });
-            menu->addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("GitLens: Copy Commit SHA"), this, [hash]() {
+            menu->addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("GitStudio: Copy Commit SHA"), this, [hash]() {
                 QApplication::clipboard()->setText(hash);
             });
         });
@@ -754,9 +754,9 @@ public:
         : QObject(parent)
         , m_window(window)
     {
-        setComponentName(QStringLiteral("katelineblameplugin"), QStringLiteral("GitLens"));
+        setComponentName(QStringLiteral("katelineblameplugin"), QStringLiteral("Kate GitStudio"));
 
-        // 1. Create GitLens sidebar tool view (gracefully skipped in minimal mock hosts)
+        // 1. Create Kate GitStudio sidebar tool view (gracefully skipped in minimal mock hosts)
         if (m_window) {
             QIcon icon = QIcon::fromTheme(QStringLiteral("git"));
             if (icon.isNull()) {
@@ -766,7 +766,7 @@ public:
                                                   QStringLiteral("kate_gitlens_sidebar"),
                                                   KTextEditor::MainWindow::Left,
                                                   icon,
-                                                  QStringLiteral("GitLens"));
+                                                  QStringLiteral("GitStudio"));
             if (m_toolView) {
                 m_gitLens = new GitLensWidget(m_toolView);
                 if (auto *existing = m_toolView->layout()) {
@@ -816,7 +816,7 @@ public:
             // 2. Register Kate actions
             auto *ac = actionCollection();
             auto *showPanelAct = ac->addAction(QStringLiteral("kate_gitlens_show"));
-            showPanelAct->setText(QStringLiteral("GitLens: Show GitLens Panel"));
+            showPanelAct->setText(QStringLiteral("GitStudio: Show Kate GitStudio Panel"));
             showPanelAct->setIcon(icon);
             ac->setDefaultShortcut(showPanelAct, QKeySequence(QStringLiteral("Alt+Shift+G")));
             connect(showPanelAct, &QAction::triggered, this, [this]() {
@@ -826,13 +826,13 @@ public:
             });
 
             auto *toggleGutterAct = ac->addAction(QStringLiteral("kate_gitlens_toggle_gutter"));
-            toggleGutterAct->setText(QStringLiteral("GitLens: Toggle File Blame Heatmap"));
+            toggleGutterAct->setText(QStringLiteral("GitStudio: Toggle File Blame Heatmap"));
             toggleGutterAct->setIcon(QIcon::fromTheme(QStringLiteral("view-history")));
             ac->setDefaultShortcut(toggleGutterAct, QKeySequence(QStringLiteral("Alt+Shift+B")));
             connect(toggleGutterAct, &QAction::triggered, this, &BlameWindow::toggleActiveBlameGutter);
 
             auto *fileHistAct = ac->addAction(QStringLiteral("kate_gitlens_file_history"));
-            fileHistAct->setText(QStringLiteral("GitLens: Show Active File History"));
+            fileHistAct->setText(QStringLiteral("GitStudio: Show Active File History"));
             fileHistAct->setIcon(QIcon::fromTheme(QStringLiteral("view-history")));
             connect(fileHistAct, &QAction::triggered, this, [this]() {
                 if (m_window && m_toolView && m_gitLens) {
@@ -842,7 +842,7 @@ public:
             });
 
             auto *lineHistAct = ac->addAction(QStringLiteral("kate_gitlens_line_history"));
-            lineHistAct->setText(QStringLiteral("GitLens: Show Current Line History"));
+            lineHistAct->setText(QStringLiteral("GitStudio: Show Current Line History"));
             lineHistAct->setIcon(QIcon::fromTheme(QStringLiteral("view-history")));
             connect(lineHistAct, &QAction::triggered, this, [this]() {
                 if (m_window && m_toolView && m_gitLens) {
@@ -852,7 +852,7 @@ public:
             });
 
             auto *diffHeadAct = ac->addAction(QStringLiteral("kate_gitlens_diff_head"));
-            diffHeadAct->setText(QStringLiteral("GitLens: Compare Active File with HEAD"));
+            diffHeadAct->setText(QStringLiteral("GitStudio: Compare Active File with HEAD"));
             diffHeadAct->setIcon(QIcon::fromTheme(QStringLiteral("vcs-diff")));
             connect(diffHeadAct, &QAction::triggered, this, [this]() {
                 if (!m_window || !m_gitLens) {
