@@ -75,6 +75,7 @@ private:
     QStringList m_sqlCols;
     QList<QVariantList> m_sqlRows;
     QStringList m_sqlHistory;
+    QString m_lastAutoSql;
 
     QFileSystemWatcher m_watcher;
     QTimer m_watchDebounce;

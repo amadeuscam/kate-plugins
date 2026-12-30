@@ -274,6 +274,19 @@ void SqliteViewerWidget::setupUi()
             }
         }
     });
+    connect(m_schemaTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item) {
+        if (!item) {
+            return;
+        }
+        const QString kind = item->data(0, ObjTypeRole).toString();
+        const QString name = item->data(0, ObjNameRole).toString();
+        if ((kind == QLatin1String("table") || kind == QLatin1String("view")) && m_sqlEdit && m_tabs && m_tabs->currentIndex() == 1) {
+            const QString autoSql = QStringLiteral("SELECT *\nFROM %1\nLIMIT 100;").arg(SqliteBackend::quoteIdent(name));
+            m_lastAutoSql = autoSql;
+            m_sqlEdit->setPlainText(autoSql);
+            runSqlConsole();
+        }
+    });
     connect(m_schemaTree, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
         QTreeWidgetItem *item = m_schemaTree->itemAt(pos);
         if (!item) {
@@ -293,7 +306,9 @@ void SqliteViewerWidget::setupUi()
             });
             menu.addAction(QIcon::fromTheme(QStringLiteral("system-run")), QStringLiteral("Query in SQL Console"), this, [this, name]() {
                 if (m_sqlEdit) {
-                    m_sqlEdit->setPlainText(QStringLiteral("SELECT *\nFROM %1\nLIMIT 100;").arg(SqliteBackend::quoteIdent(name)));
+                    const QString autoSql = QStringLiteral("SELECT *\nFROM %1\nLIMIT 100;").arg(SqliteBackend::quoteIdent(name));
+                    m_lastAutoSql = autoSql;
+                    m_sqlEdit->setPlainText(autoSql);
                     m_tabs->setCurrentIndex(1);
                     runSqlConsole();
                 }
@@ -620,7 +635,7 @@ void SqliteViewerWidget::setupUi()
     structSplit->setStretchFactor(1, 1);
     structLay->addWidget(structSplit, 1);
 
-    m_tabs->addTab(structTab, QIcon::fromTheme(QStringLiteral("code-class")), QStringLiteral("Structure & DDL"));
+    m_tabs->addTab(structTab, QIcon::fromTheme(QStringLiteral("code-class")), QStringLiteral("Structure && DDL"));
 
     mainSplit->addWidget(sideWidget);
     mainSplit->addWidget(m_tabs);
@@ -791,9 +806,18 @@ void SqliteViewerWidget::selectTableOrView(const QString &name, const QString &k
         }
     }
 
-    // Seed SQL console if empty
-    if (m_sqlEdit && m_sqlEdit->toPlainText().trimmed().isEmpty()) {
-        m_sqlEdit->setPlainText(QStringLiteral("SELECT *\nFROM %1\nLIMIT 100;").arg(SqliteBackend::quoteIdent(name)));
+    // Sync SQL Console query with the clicked table (unless the user edited a custom query)
+    if (m_sqlEdit) {
+        const QString curText = m_sqlEdit->toPlainText().trimmed();
+        const bool isAutoOrEmpty = curText.isEmpty() || curText == m_lastAutoSql.trimmed();
+        if (isAutoOrEmpty) {
+            const QString autoSql = QStringLiteral("SELECT *\nFROM %1\nLIMIT 100;").arg(SqliteBackend::quoteIdent(name));
+            m_lastAutoSql = autoSql;
+            m_sqlEdit->setPlainText(autoSql);
+            if (m_tabs && m_tabs->currentIndex() == 1) {
+                runSqlConsole();
+            }
+        }
     }
 
     loadCurrentTablePage();
