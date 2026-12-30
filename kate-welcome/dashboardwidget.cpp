@@ -253,13 +253,11 @@ void WelcomeDashboardWidget::setupUi()
 
     auto *scrollHost = new QWidget(m_scrollArea);
     scrollHost->setObjectName(QStringLiteral("WelcomeScrollHost"));
-    auto *hostLayout = new QHBoxLayout(scrollHost);
-    hostLayout->setContentsMargins(20, 20, 20, 24);
-    hostLayout->addStretch(1);
+    auto *hostLayout = new QVBoxLayout(scrollHost);
+    hostLayout->setContentsMargins(28, 22, 28, 24);
+    hostLayout->setSpacing(0);
 
     m_content = new QWidget(scrollHost);
-    m_content->setMaximumWidth(1080);
-    m_content->setMinimumWidth(520);
     m_content->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     auto *mainCol = new QVBoxLayout(m_content);
     mainCol->setContentsMargins(0, 0, 0, 0);
@@ -318,6 +316,7 @@ void WelcomeDashboardWidget::setupUi()
 
     m_copilotPill = new QToolButton(m_envStrip);
     m_copilotPill->setObjectName(QStringLiteral("WelcomeEnvPill"));
+    m_copilotPill->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_copilotPill->setCursor(Qt::PointingHandCursor);
     m_copilotPill->setText(QStringLiteral("○ Copilot"));
     m_copilotPill->setToolTip(QStringLiteral("Local Kate Copilot status — click to open Copilot panel"));
@@ -326,6 +325,7 @@ void WelcomeDashboardWidget::setupUi()
 
     m_containersPill = new QToolButton(m_envStrip);
     m_containersPill->setObjectName(QStringLiteral("WelcomeEnvPill"));
+    m_containersPill->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     m_containersPill->setCursor(Qt::PointingHandCursor);
     m_containersPill->setText(QStringLiteral("○ Containers"));
     m_containersPill->setToolTip(QStringLiteral("Local Podman/Docker socket status — click to open Containers panel"));
@@ -642,7 +642,6 @@ void WelcomeDashboardWidget::setupUi()
     mainCol->addLayout(grid, 1);
 
     hostLayout->addWidget(m_content, 1);
-    hostLayout->addStretch(1);
     m_scrollArea->setWidget(scrollHost);
     outer->addWidget(m_scrollArea);
 }
