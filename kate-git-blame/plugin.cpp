@@ -878,6 +878,13 @@ public:
             connect(m_window, &KTextEditor::MainWindow::widgetRemoved, this, [this](QWidget *w) {
                 if (auto *dw = qobject_cast<GitDiffWidget *>(w)) {
                     m_diffTabs.removeAll(dw);
+                    for (auto it = m_diffTabsByKey.begin(); it != m_diffTabsByKey.end();) {
+                        if (it.value() == dw || it.value().isNull()) {
+                            it = m_diffTabsByKey.erase(it);
+                        } else {
+                            ++it;
+                        }
+                    }
                 }
             });
         }
@@ -1226,6 +1233,13 @@ private:
         if (!m_window) {
             return;
         }
+        const QString tabKey = QStringLiteral("%1|%2|%3").arg(title, subtitle, commitHash);
+        if (QPointer<GitDiffWidget> existing = m_diffTabsByKey.value(tabKey)) {
+            existing->setDiffContent(title, subtitle, diffText, commitHash);
+            m_window->activateWidget(existing);
+            return;
+        }
+
         auto *dw = new GitDiffWidget(false);
         if (auto *ed = KTextEditor::Editor::instance()) {
             dw->applyTheme(ed->theme());
@@ -1233,6 +1247,7 @@ private:
         dw->setDiffContent(title, subtitle, diffText, commitHash);
         if (m_window->addWidget(dw)) {
             m_diffTabs.append(dw);
+            m_diffTabsByKey.insert(tabKey, dw);
             m_window->activateWidget(dw);
         } else {
             dw->deleteLater();
@@ -1261,6 +1276,7 @@ private:
     QPointer<GitLensWidget> m_gitLens;
     QHash<KTextEditor::View *, QPointer<BlameView>> m_blameViews;
     QList<QPointer<GitDiffWidget>> m_diffTabs;
+    QHash<QString, QPointer<GitDiffWidget>> m_diffTabsByKey;
 };
 
 class BlamePlugin : public KTextEditor::Plugin

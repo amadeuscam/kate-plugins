@@ -20,6 +20,7 @@
 #include <QMimeDatabase>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTimer>
@@ -179,6 +180,32 @@ QString expandTabs(const QString &s, QList<DiffHighlightSpan> *wordSpans = nullp
         }
     }
     return out;
+}
+
+QIcon makeEyeIcon(const QColor &color)
+{
+    QPixmap pm(32, 32);
+    pm.setDevicePixelRatio(2.0);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    QPen pen(color, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    p.setPen(pen);
+    p.setBrush(Qt::NoBrush);
+
+    // Crisp almond eye outline (16x16 logical)
+    QPainterPath eye;
+    eye.moveTo(1.5, 8.0);
+    eye.cubicTo(4.0, 3.3, 12.0, 3.3, 14.5, 8.0);
+    eye.cubicTo(12.0, 12.7, 4.0, 12.7, 1.5, 8.0);
+    p.drawPath(eye);
+
+    // Iris + pupil
+    p.setBrush(color);
+    p.setPen(Qt::NoPen);
+    p.drawEllipse(QPointF(8.0, 8.0), 2.3, 2.3);
+    return QIcon(pm);
 }
 
 QIcon iconForDiffPath(const QString &path)
@@ -970,14 +997,7 @@ GitDiffWidget::GitDiffWidget(bool compactMode, QWidget *parent)
         m_openTabBtn = new QToolButton(m_header);
         m_openTabBtn->setObjectName(QStringLiteral("GitDiffViewBtn"));
         m_openTabBtn->setAutoRaise(false);
-        QIcon eyeIcon = QIcon::fromTheme(QStringLiteral("view-preview"));
-        if (eyeIcon.isNull()) {
-            eyeIcon = QIcon::fromTheme(QStringLiteral("visibility"));
-        }
-        if (eyeIcon.isNull()) {
-            eyeIcon = QIcon::fromTheme(QStringLiteral("document-preview"));
-        }
-        m_openTabBtn->setIcon(eyeIcon);
+        m_openTabBtn->setIcon(makeEyeIcon(m_fgCol));
         m_openTabBtn->setIconSize(QSize(16, 16));
         m_openTabBtn->setFixedSize(26, 26);
         m_openTabBtn->setCursor(Qt::PointingHandCursor);
@@ -1399,6 +1419,9 @@ void GitDiffWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
     m_codeFgCol = edFg.isValid() ? edFg : m_fgCol;
 
     applyStylesheet();
+    if (m_openTabBtn) {
+        m_openTabBtn->setIcon(makeEyeIcon(m_fgCol));
+    }
     rebuildVisualRows();
 }
 
