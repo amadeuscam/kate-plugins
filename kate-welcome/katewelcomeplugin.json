@@ -1,0 +1,8 @@
+{
+    "KPlugin": {
+        "Name": "Kate Welcome Dashboard",
+        "Description": "Modern, 100% local Welcome Dashboard replacing Kate's default Welcome page (when enabled): Top 5 frequent & pinned projects with live Git branch/dirty badges, idle-aware local coding time & language breakdown, filterable recent files, Quick Notes scratchpad, Clone Repo, and live local Copilot/Containers status. Zero telemetry.",
+        "Icon": "kate",
+        "Version": "1.0"
+    }
+}

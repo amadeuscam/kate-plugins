@@ -77,6 +77,17 @@ public:
 
     QString rootPath() const { return m_explorer ? m_explorer->rootPath() : QString(); }
 
+    Q_INVOKABLE void openFolder(const QString &path)
+    {
+        if (!m_explorer || path.isEmpty()) {
+            return;
+        }
+        m_explorer->setRootPath(path, true);
+        if (m_mainWindow && m_toolView) {
+            m_mainWindow->showToolView(m_toolView);
+        }
+    }
+
 Q_SIGNALS:
     void rootPathChanged(const QString &path);
 
