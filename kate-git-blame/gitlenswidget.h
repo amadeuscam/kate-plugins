@@ -12,6 +12,8 @@
 #include <QWidget>
 
 class GitDiffWidget;
+class GitFileRowDelegate;
+class GitHistoryDelegate;
 class QCheckBox;
 class QLabel;
 class QLineEdit;
@@ -145,6 +147,8 @@ private:
     // Tab 2: Changes (Working Tree)
     QLineEdit *m_commitMsgEdit = nullptr;
     QPushButton *m_commitBtn = nullptr;
+    QLineEdit *m_statusFilterEdit = nullptr;
+    QToolButton *m_treeModeBtn = nullptr;
     QToolButton *m_stageSelBtn = nullptr;
     QToolButton *m_unstageSelBtn = nullptr;
     QToolButton *m_discardSelBtn = nullptr;
@@ -153,6 +157,11 @@ private:
     QLabel *m_statusEmptyLbl = nullptr;
     QTreeWidget *m_statusTree = nullptr;
     GitDiffWidget *m_statusDiff = nullptr;
+    bool m_treeViewMode = true;
+
+    GitFileRowDelegate *m_statusDelegate = nullptr;
+    GitFileRowDelegate *m_commitFilesDelegate = nullptr;
+    GitHistoryDelegate *m_historyDelegate = nullptr;
 
     // Tab 3: File & Line History
     QLabel *m_historyFileLbl = nullptr;

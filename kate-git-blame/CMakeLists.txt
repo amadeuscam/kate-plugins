@@ -17,6 +17,7 @@ add_library(katelineblameplugin MODULE
     blamegutter.cpp
     gitengine.cpp
     gitgraph.cpp
+    gitdelegates.cpp
     gitdiffwidget.cpp
     gitlenswidget.cpp
 )

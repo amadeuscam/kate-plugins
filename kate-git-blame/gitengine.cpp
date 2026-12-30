@@ -19,6 +19,7 @@ bool runGit(const QString &workingDir,
     QProcess proc;
     proc.setWorkingDirectory(workingDir);
     QStringList fullArgs;
+    fullArgs << QStringLiteral("-c") << QStringLiteral("core.quotepath=false");
     if (readOnly) {
         fullArgs << QStringLiteral("--no-optional-locks");
     }

@@ -1,6 +1,7 @@
 #include "gitlenswidget.h"
 
 #include "blameparser.h"
+#include "gitdelegates.h"
 #include "gitdiffwidget.h"
 
 #include <QApplication>
@@ -34,21 +35,95 @@
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 #include <algorithm>
+#include <map>
+#include <memory>
 
 namespace {
 
-constexpr int kRoleCommitIndex = Qt::UserRole + 10;
-constexpr int kRoleItemKind = Qt::UserRole + 20;
-constexpr int kRoleItemPath = Qt::UserRole + 21;
-constexpr int kRoleItemStaged = Qt::UserRole + 22;
-constexpr int kRoleItemUntracked = Qt::UserRole + 23;
-constexpr int kRoleRefName = Qt::UserRole + 24;
-constexpr int kRoleRefHash = Qt::UserRole + 25;
+using namespace GitLensRoles;
+
+struct CompactTreeNode {
+    QString name;
+    std::map<QString, std::unique_ptr<CompactTreeNode>> dirs;
+    struct FileLeaf {
+        QString relPath;
+        QString fileName;
+        QString status;
+        bool staged = false;
+        bool untracked = false;
+    };
+    QList<FileLeaf> files;
+
+    int totalFiles() const
+    {
+        int n = files.size();
+        for (const auto &kv : dirs) {
+            n += kv.second->totalFiles();
+        }
+        return n;
+    }
+};
+
+void insertIntoCompactTree(CompactTreeNode &root,
+                           const QString &relPath,
+                           const QString &status,
+                           bool staged,
+                           bool untracked)
+{
+    const QStringList parts = relPath.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (parts.isEmpty()) {
+        return;
+    }
+    CompactTreeNode *cur = &root;
+    for (int i = 0; i + 1 < parts.size(); ++i) {
+        const QString &seg = parts.at(i);
+        auto it = cur->dirs.find(seg);
+        if (it == cur->dirs.end()) {
+            auto node = std::make_unique<CompactTreeNode>();
+            node->name = seg;
+            cur = cur->dirs.emplace(seg, std::move(node)).first->second.get();
+        } else {
+            cur = it->second.get();
+        }
+    }
+    cur->files.append({relPath, parts.last(), status, staged, untracked});
+}
+
+void populateCompactTreeItems(QTreeWidgetItem *parent, const CompactTreeNode &node)
+{
+    for (const auto &kv : node.dirs) {
+        // Compact single-child intermediate folders (VS Code explorer.compactFolders)
+        const CompactTreeNode *cur = kv.second.get();
+        QString compactLabel = cur->name;
+        while (cur->files.isEmpty() && cur->dirs.size() == 1) {
+            cur = cur->dirs.cbegin()->second.get();
+            compactLabel += QLatin1Char('/') + cur->name;
+        }
+        auto *folderItem = new QTreeWidgetItem(parent);
+        folderItem->setData(0, ItemKind, QStringLiteral("folder"));
+        folderItem->setData(0, ItemDisplay, compactLabel);
+        folderItem->setData(0, ItemCount, cur->totalFiles());
+        folderItem->setToolTip(0, compactLabel);
+        populateCompactTreeItems(folderItem, *cur);
+    }
+
+    for (const auto &f : node.files) {
+        auto *fileItem = new QTreeWidgetItem(parent);
+        fileItem->setData(0, ItemKind, QStringLiteral("file"));
+        fileItem->setData(0, ItemPath, f.relPath);
+        fileItem->setData(0, ItemDisplay, f.fileName);
+        fileItem->setData(0, ItemSubtext, QString()); // Path already shown by parent folder
+        fileItem->setData(0, ItemStatus, f.status);
+        fileItem->setData(0, ItemStaged, f.staged);
+        fileItem->setData(0, ItemUntracked, f.untracked);
+        fileItem->setToolTip(0, f.relPath);
+    }
+}
 
 QColor statusBadgeColor(const QString &status)
 {
-    if (status == QLatin1String("A") || status == QLatin1String("?")) {
-        return QColor(QStringLiteral("#4ade80"));
+    if (status == QLatin1String("A") || status == QLatin1String("?") || status == QLatin1String("U")) {
+        return QColor(QStringLiteral("#34d399"));
     }
     if (status == QLatin1String("D")) {
         return QColor(QStringLiteral("#f87171"));
@@ -89,7 +164,7 @@ public:
         if (!painter || !m_commits || !m_graphRows) {
             return;
         }
-        const int rowIdx = index.data(kRoleCommitIndex).toInt();
+        const int rowIdx = index.data(CommitIndex).toInt();
         if (rowIdx < 0 || rowIdx >= m_commits->size()) {
             return;
         }
@@ -482,20 +557,22 @@ void GitLensWidget::setupUi()
     auto *inspectorSplit = new QSplitter(Qt::Vertical, commitSplit);
 
     m_commitFilesTree = new QTreeWidget(inspectorSplit);
+    m_commitFilesTree->setObjectName(QStringLiteral("GitFilesTree"));
     m_commitFilesTree->setHeaderHidden(true);
     m_commitFilesTree->setRootIsDecorated(false);
-    m_commitFilesTree->setColumnCount(2);
-    m_commitFilesTree->header()->setStretchLastSection(false);
-    m_commitFilesTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_commitFilesTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_commitFilesTree->setColumnCount(1);
+    m_commitFilesTree->setMouseTracking(true);
+    m_commitFilesTree->setUniformRowHeights(false);
     m_commitFilesTree->setFrameShape(QFrame::NoFrame);
+    m_commitFilesDelegate = new GitFileRowDelegate(false, m_commitFilesTree);
+    m_commitFilesTree->setItemDelegate(m_commitFilesDelegate);
     m_commitFilesTree->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_commitFilesTree, &QTreeWidget::itemClicked, this, &GitLensWidget::onCommitFileSelected);
     connect(m_commitFilesTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item) {
         if (!item) {
             return;
         }
-        const QString rel = item->data(0, kRoleItemPath).toString();
+        const QString rel = item->data(0, ItemPath).toString();
         if (!rel.isEmpty() && !m_currentCommitDetails.commit.hash.isEmpty()) {
             const QString diff = GitEngine::loadCommitDetails(m_repoRoot, m_currentCommitDetails.commit.hash, rel).diffText;
             Q_EMIT openDiffTabRequested(
@@ -510,7 +587,7 @@ void GitLensWidget::setupUi()
         if (!item || m_currentCommitDetails.commit.hash.isEmpty()) {
             return;
         }
-        const QString rel = item->data(0, kRoleItemPath).toString();
+        const QString rel = item->data(0, ItemPath).toString();
         if (rel.isEmpty()) {
             return;
         }
@@ -602,6 +679,29 @@ void GitLensWidget::setupUi()
     actionsBar->addWidget(m_stashPushBtn);
     statusLayout->addLayout(actionsBar);
 
+    auto *statusFilterRow = new QHBoxLayout();
+    statusFilterRow->setContentsMargins(6, 0, 6, 0);
+    statusFilterRow->setSpacing(4);
+    m_statusFilterEdit = new QLineEdit(statusTab);
+    m_statusFilterEdit->setPlaceholderText(QStringLiteral("Filter changed files…"));
+    m_statusFilterEdit->setClearButtonEnabled(true);
+    connect(m_statusFilterEdit, &QLineEdit::textChanged, this, [this]() { populateStatusTree(); });
+    statusFilterRow->addWidget(m_statusFilterEdit, 1);
+
+    m_treeModeBtn = new QToolButton(statusTab);
+    m_treeModeBtn->setAutoRaise(true);
+    m_treeModeBtn->setCheckable(true);
+    m_treeModeBtn->setChecked(m_treeViewMode);
+    m_treeModeBtn->setIcon(QIcon::fromTheme(QStringLiteral("view-list-tree")));
+    m_treeModeBtn->setToolTip(QStringLiteral("Toggle Tree view / Flat List view"));
+    connect(m_treeModeBtn, &QToolButton::toggled, this, [this](bool treeMode) {
+        m_treeViewMode = treeMode;
+        m_treeModeBtn->setIcon(QIcon::fromTheme(treeMode ? QStringLiteral("view-list-tree") : QStringLiteral("view-list-details")));
+        populateStatusTree();
+    });
+    statusFilterRow->addWidget(m_treeModeBtn);
+    statusLayout->addLayout(statusFilterRow);
+
     m_statusEmptyLbl = new QLabel(statusTab);
     m_statusEmptyLbl->setWordWrap(true);
     m_statusEmptyLbl->setAlignment(Qt::AlignCenter);
@@ -611,12 +711,46 @@ void GitLensWidget::setupUi()
 
     auto *statusSplit = new QSplitter(Qt::Vertical, statusTab);
     m_statusTree = new QTreeWidget(statusSplit);
+    m_statusTree->setObjectName(QStringLiteral("GitFilesTree"));
     m_statusTree->setHeaderHidden(true);
-    m_statusTree->setColumnCount(2);
-    m_statusTree->header()->setStretchLastSection(false);
-    m_statusTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_statusTree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    m_statusTree->setColumnCount(1);
+    m_statusTree->setIndentation(14);
+    m_statusTree->setMouseTracking(true);
+    m_statusTree->setAnimated(true);
     m_statusTree->setFrameShape(QFrame::NoFrame);
+    m_statusDelegate = new GitFileRowDelegate(true, m_statusTree);
+    m_statusTree->setItemDelegate(m_statusDelegate);
+    connect(m_statusDelegate, &GitFileRowDelegate::stageClicked, this, [this](const QString &rel) {
+        QString err;
+        if (GitEngine::stageFile(m_repoRoot, rel, &err)) {
+            refreshStatus();
+            Q_EMIT repoMutated();
+        } else {
+            showToast(err, true);
+        }
+    });
+    connect(m_statusDelegate, &GitFileRowDelegate::unstageClicked, this, [this](const QString &rel) {
+        QString err;
+        if (GitEngine::unstageFile(m_repoRoot, rel, &err)) {
+            refreshStatus();
+            Q_EMIT repoMutated();
+        } else {
+            showToast(err, true);
+        }
+    });
+    connect(m_statusDelegate, &GitFileRowDelegate::discardClicked, this, [this](const QString &rel, bool untracked) {
+        if (QMessageBox::question(this, QStringLiteral("Discard Changes"), QStringLiteral("Discard local changes to '%1'? This cannot be undone.").arg(rel))
+            != QMessageBox::Yes) {
+            return;
+        }
+        QString err;
+        if (GitEngine::discardFile(m_repoRoot, rel, untracked, &err)) {
+            refreshStatus();
+            Q_EMIT repoMutated();
+        } else {
+            showToast(err, true);
+        }
+    });
     m_statusTree->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_statusTree, &QTreeWidget::itemClicked, this, &GitLensWidget::onStatusItemSelected);
     connect(m_statusTree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *cur, QTreeWidgetItem *) {
@@ -629,7 +763,7 @@ void GitLensWidget::setupUi()
         if (!item) {
             return;
         }
-        const QString rel = item->data(0, kRoleItemPath).toString();
+        const QString rel = item->data(0, ItemPath).toString();
         if (!rel.isEmpty() && !m_repoRoot.isEmpty()) {
             Q_EMIT openFileRequested(QDir(m_repoRoot).filePath(rel));
         }
@@ -698,6 +832,9 @@ void GitLensWidget::setupUi()
     auto *histSplit = new QSplitter(Qt::Vertical, historyTab);
     m_historyList = new QListWidget(histSplit);
     m_historyList->setFrameShape(QFrame::NoFrame);
+    m_historyList->setUniformItemSizes(true);
+    m_historyDelegate = new GitHistoryDelegate(&m_fileHistory, m_historyList);
+    m_historyList->setItemDelegate(m_historyDelegate);
     m_historyList->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_historyList, &QListWidget::currentRowChanged, this, &GitLensWidget::onHistoryCommitSelected);
     connect(m_historyList, &QWidget::customContextMenuRequested, this, &GitLensWidget::showHistoryContextMenu);
@@ -732,9 +869,9 @@ void GitLensWidget::setupUi()
         if (!item) {
             return;
         }
-        const QString kind = item->data(0, kRoleItemKind).toString();
-        const QString hash = item->data(0, kRoleRefHash).toString();
-        const QString ref = item->data(0, kRoleRefName).toString();
+        const QString kind = item->data(0, ItemKind).toString();
+        const QString hash = item->data(0, RefHash).toString();
+        const QString ref = item->data(0, RefName).toString();
         if (kind == QLatin1String("stash") && !ref.isEmpty()) {
             const QString diff = GitEngine::loadStashDiff(m_repoRoot, ref);
             Q_EMIT openDiffTabRequested(QStringLiteral("Stash %1").arg(ref), item->text(0), diff, hash);
@@ -1056,7 +1193,7 @@ void GitLensWidget::populateCommitsList()
     m_commitsList->clear();
     for (int i = 0; i < m_commits.size(); ++i) {
         auto *item = new QListWidgetItem(m_commitsList);
-        item->setData(kRoleCommitIndex, i);
+        item->setData(CommitIndex, i);
         item->setToolTip(QStringLiteral("%1\n%2 · %3\n%4")
                              .arg(m_commits.at(i).summary,
                                   m_commits.at(i).author,
@@ -1090,10 +1227,8 @@ void GitLensWidget::populateFileHistoryList()
     m_historyList->clear();
     for (int i = 0; i < m_fileHistory.size(); ++i) {
         const GitCommit &c = m_fileHistory.at(i);
-        auto *item = new QListWidgetItem(
-            QStringLiteral("%1  %2\n%3 · %4").arg(c.shortHash, c.summary, c.author, formatGitRelativeAge(c.timestamp)),
-            m_historyList);
-        item->setData(kRoleCommitIndex, i);
+        auto *item = new QListWidgetItem(m_historyList);
+        item->setData(CommitIndex, i);
         item->setToolTip(QStringLiteral("%1\n%2 <%3>\n%4\n%5").arg(c.summary, c.author, c.email, c.dateTime, c.hash));
     }
 
@@ -1124,54 +1259,111 @@ void GitLensWidget::populateStatusTree()
         return;
     }
 
-    auto *stagedRoot = new QTreeWidgetItem(m_statusTree, {QStringLiteral("Staged"), QString()});
-    auto *unstagedRoot = new QTreeWidgetItem(m_statusTree, {QStringLiteral("Unstaged"), QString()});
-    auto *untrackedRoot = new QTreeWidgetItem(m_statusTree, {QStringLiteral("Untracked"), QString()});
+    const QString filter = m_statusFilterEdit ? m_statusFilterEdit->text().trimmed() : QString();
 
-    QFont bold = font();
-    bold.setBold(true);
-    for (auto *g : {stagedRoot, unstagedRoot, untrackedRoot}) {
-        g->setFont(0, bold);
-    }
+    auto makeGroup = [this](const QString &title, const QString &statusKey) {
+        auto *g = new QTreeWidgetItem(m_statusTree);
+        g->setData(0, ItemKind, QStringLiteral("group"));
+        g->setData(0, ItemDisplay, title);
+        g->setData(0, ItemStatus, statusKey);
+        g->setFlags(Qt::ItemIsEnabled);
+        return g;
+    };
 
+    auto *stagedRoot = makeGroup(QStringLiteral("Staged Changes"), QStringLiteral("A"));
+    auto *unstagedRoot = makeGroup(QStringLiteral("Changes"), QStringLiteral("M"));
+    auto *untrackedRoot = makeGroup(QStringLiteral("Untracked"), QStringLiteral("U"));
+
+    CompactTreeNode stagedTree, unstagedTree, untrackedTree;
     int nStaged = 0, nUnstaged = 0, nUntracked = 0;
+
+    auto addFlatLeaf = [](QTreeWidgetItem *parent, const QString &relPath, const QString &status, bool staged, bool untracked) {
+        const QFileInfo fi(relPath);
+        const QString dirPath = (fi.path() == QLatin1String(".")) ? QString() : fi.path();
+        auto *it = new QTreeWidgetItem(parent);
+        it->setData(0, ItemKind, QStringLiteral("file"));
+        it->setData(0, ItemPath, relPath);
+        it->setData(0, ItemDisplay, fi.fileName());
+        it->setData(0, ItemSubtext, dirPath);
+        it->setData(0, ItemStatus, status);
+        it->setData(0, ItemStaged, staged);
+        it->setData(0, ItemUntracked, untracked);
+        it->setToolTip(0, relPath);
+    };
+
     for (const GitStatusEntry &e : m_statusEntries) {
+        if (!filter.isEmpty() && !e.path.contains(filter, Qt::CaseInsensitive)) {
+            continue;
+        }
         if (e.isStaged) {
-            auto *it = new QTreeWidgetItem(stagedRoot, {e.path, QString(e.indexStatus)});
-            it->setForeground(1, statusBadgeColor(QString(e.indexStatus)));
-            it->setData(0, kRoleItemPath, e.path);
-            it->setData(0, kRoleItemStaged, true);
-            it->setData(0, kRoleItemUntracked, false);
+            const QString st = QString(e.indexStatus);
+            if (m_treeViewMode) {
+                insertIntoCompactTree(stagedTree, e.path, st, true, false);
+            } else {
+                addFlatLeaf(stagedRoot, e.path, st, true, false);
+            }
             ++nStaged;
         }
         if (e.isUnstaged) {
-            auto *it = new QTreeWidgetItem(unstagedRoot, {e.path, QString(e.workTreeStatus)});
-            it->setForeground(1, statusBadgeColor(QString(e.workTreeStatus)));
-            it->setData(0, kRoleItemPath, e.path);
-            it->setData(0, kRoleItemStaged, false);
-            it->setData(0, kRoleItemUntracked, false);
+            const QString st = QString(e.workTreeStatus);
+            if (m_treeViewMode) {
+                insertIntoCompactTree(unstagedTree, e.path, st, false, false);
+            } else {
+                addFlatLeaf(unstagedRoot, e.path, st, false, false);
+            }
             ++nUnstaged;
         }
         if (e.isUntracked) {
-            auto *it = new QTreeWidgetItem(untrackedRoot, {e.path, QStringLiteral("?")});
-            it->setForeground(1, statusBadgeColor(QStringLiteral("?")));
-            it->setData(0, kRoleItemPath, e.path);
-            it->setData(0, kRoleItemStaged, false);
-            it->setData(0, kRoleItemUntracked, true);
+            if (m_treeViewMode) {
+                insertIntoCompactTree(untrackedTree, e.path, QStringLiteral("U"), false, true);
+            } else {
+                addFlatLeaf(untrackedRoot, e.path, QStringLiteral("U"), false, true);
+            }
             ++nUntracked;
         }
     }
 
-    stagedRoot->setText(0, QStringLiteral("Staged (%1)").arg(nStaged));
-    unstagedRoot->setText(0, QStringLiteral("Unstaged (%1)").arg(nUnstaged));
-    untrackedRoot->setText(0, QStringLiteral("Untracked (%1)").arg(nUntracked));
+    if (m_treeViewMode) {
+        populateCompactTreeItems(stagedRoot, stagedTree);
+        populateCompactTreeItems(unstagedRoot, unstagedTree);
+        populateCompactTreeItems(untrackedRoot, untrackedTree);
+    }
+
+    stagedRoot->setData(0, ItemCount, nStaged);
+    unstagedRoot->setData(0, ItemCount, nUnstaged);
+    untrackedRoot->setData(0, ItemCount, nUntracked);
     stagedRoot->setHidden(nStaged == 0);
     unstagedRoot->setHidden(nUnstaged == 0);
     untrackedRoot->setHidden(nUntracked == 0);
-    m_statusTree->expandAll();
+
+    // Expand group headers; for very large untracked trees (>35 files), expand top level cleanly
+    stagedRoot->setExpanded(true);
+    unstagedRoot->setExpanded(true);
+    untrackedRoot->setExpanded(true);
+    if (m_treeViewMode) {
+        if (nStaged <= 40) {
+            for (int i = 0; i < stagedRoot->childCount(); ++i) {
+                stagedRoot->child(i)->setExpanded(true);
+            }
+        }
+        if (nUnstaged <= 40) {
+            for (int i = 0; i < unstagedRoot->childCount(); ++i) {
+                unstagedRoot->child(i)->setExpanded(true);
+            }
+        }
+        if (nUntracked <= 25) {
+            for (int i = 0; i < untrackedRoot->childCount(); ++i) {
+                untrackedRoot->child(i)->setExpanded(true);
+            }
+        }
+    }
 
     const bool clean = (nStaged + nUnstaged + nUntracked == 0);
-    m_statusEmptyLbl->setText(QStringLiteral("Working tree is clean on branch '%1'.").arg(m_summary.branch));
+    if (clean && !filter.isEmpty()) {
+        m_statusEmptyLbl->setText(QStringLiteral("No changed files match \"%1\".").arg(filter));
+    } else {
+        m_statusEmptyLbl->setText(QStringLiteral("Working tree is clean on branch '%1'.").arg(m_summary.branch));
+    }
     m_statusEmptyLbl->setVisible(clean);
     if (clean) {
         m_statusDiff->clearDiff(m_statusEmptyLbl->text());
@@ -1182,8 +1374,8 @@ void GitLensWidget::populateStatusTree()
 void GitLensWidget::updateChangesToolbarState()
 {
     QTreeWidgetItem *cur = m_statusTree ? m_statusTree->currentItem() : nullptr;
-    const bool hasFile = cur && !cur->data(0, kRoleItemPath).toString().isEmpty();
-    const bool staged = hasFile && cur->data(0, kRoleItemStaged).toBool();
+    const bool hasFile = cur && cur->data(0, ItemKind).toString() == QLatin1String("file") && !cur->data(0, ItemPath).toString().isEmpty();
+    const bool staged = hasFile && cur->data(0, ItemStaged).toBool();
 
     if (m_stageSelBtn) {
         m_stageSelBtn->setEnabled(hasFile && !staged);
@@ -1232,9 +1424,9 @@ void GitLensWidget::populateRefsTree()
             it->setForeground(0, QColor(QStringLiteral("#4ade80")));
         }
         it->setToolTip(0, QStringLiteral("%1 (%2)\n%3").arg(b.name, b.lastHash, b.lastSubject));
-        it->setData(0, kRoleItemKind, b.isRemote ? QStringLiteral("remote") : QStringLiteral("branch"));
-        it->setData(0, kRoleRefName, b.name);
-        it->setData(0, kRoleRefHash, b.lastHash);
+        it->setData(0, ItemKind, b.isRemote ? QStringLiteral("remote") : QStringLiteral("branch"));
+        it->setData(0, RefName, b.name);
+        it->setData(0, RefHash, b.lastHash);
         b.isRemote ? ++nRemote : ++nLocal;
     }
 
@@ -1242,16 +1434,16 @@ void GitLensWidget::populateRefsTree()
         auto *it = new QTreeWidgetItem(tagsRoot, {t.name, formatGitRelativeAge(t.timestamp)});
         it->setIcon(0, QIcon::fromTheme(QStringLiteral("tag")));
         it->setToolTip(0, QStringLiteral("%1 (%2)\n%3").arg(t.name, t.hash, t.subject));
-        it->setData(0, kRoleItemKind, QStringLiteral("tag"));
-        it->setData(0, kRoleRefName, t.name);
-        it->setData(0, kRoleRefHash, t.hash);
+        it->setData(0, ItemKind, QStringLiteral("tag"));
+        it->setData(0, RefName, t.name);
+        it->setData(0, RefHash, t.hash);
     }
 
     for (const GitStashInfo &s : m_stashes) {
         auto *it = new QTreeWidgetItem(stashRoot, {QStringLiteral("%1: %2").arg(s.ref, s.message), formatGitRelativeAge(s.timestamp)});
-        it->setData(0, kRoleItemKind, QStringLiteral("stash"));
-        it->setData(0, kRoleRefName, s.ref);
-        it->setData(0, kRoleRefHash, s.hash);
+        it->setData(0, ItemKind, QStringLiteral("stash"));
+        it->setData(0, RefName, s.ref);
+        it->setData(0, RefHash, s.hash);
     }
 
     localRoot->setText(0, QStringLiteral("Local Branches (%1)").arg(nLocal));
@@ -1296,10 +1488,16 @@ void GitLensWidget::inspectCommit(const QString &hash, const QString &focusedRel
                 self->m_currentCommitDetails = details;
                 self->m_commitFilesTree->clear();
                 for (const GitFileChange &fc : details.files) {
-                    const QString stat = QStringLiteral("%1  +%2 −%3").arg(fc.status).arg(fc.insertions).arg(fc.deletions);
-                    auto *it = new QTreeWidgetItem(self->m_commitFilesTree, {fc.path, stat});
-                    it->setForeground(1, statusBadgeColor(fc.status));
-                    it->setData(0, kRoleItemPath, fc.path);
+                    const QFileInfo fi(fc.path);
+                    const QString dirPath = (fi.path() == QLatin1String(".")) ? QString() : fi.path();
+                    auto *it = new QTreeWidgetItem(self->m_commitFilesTree);
+                    it->setData(0, ItemKind, QStringLiteral("file"));
+                    it->setData(0, ItemPath, fc.path);
+                    it->setData(0, ItemDisplay, fi.fileName());
+                    it->setData(0, ItemSubtext, dirPath);
+                    it->setData(0, ItemStatus, fc.status);
+                    it->setData(0, ItemIns, fc.insertions);
+                    it->setData(0, ItemDel, fc.deletions);
                     it->setToolTip(0, fc.oldPath.isEmpty() ? fc.path : QStringLiteral("%1 → %2").arg(fc.oldPath, fc.path));
                 }
                 self->m_commitDiff->setCommitDetails(details, focusedRelPath);
@@ -1313,7 +1511,7 @@ void GitLensWidget::onCommitFileSelected(QTreeWidgetItem *item)
     if (!item || m_currentCommitDetails.commit.hash.isEmpty()) {
         return;
     }
-    const QString rel = item->data(0, kRoleItemPath).toString();
+    const QString rel = item->data(0, ItemPath).toString();
     if (rel.isEmpty()) {
         return;
     }
@@ -1373,11 +1571,11 @@ void GitLensWidget::onStatusItemSelected(QTreeWidgetItem *item)
     if (!item || m_repoRoot.isEmpty()) {
         return;
     }
-    const QString rel = item->data(0, kRoleItemPath).toString();
+    const QString rel = item->data(0, ItemPath).toString();
     if (rel.isEmpty()) {
         return;
     }
-    const bool staged = item->data(0, kRoleItemStaged).toBool();
+    const bool staged = item->data(0, ItemStaged).toBool();
     const QString root = m_repoRoot;
     QPointer<GitLensWidget> self(this);
 
@@ -1457,7 +1655,7 @@ void GitLensWidget::doStageSelected()
     if (!cur || m_repoRoot.isEmpty()) {
         return;
     }
-    const QString rel = cur->data(0, kRoleItemPath).toString();
+    const QString rel = cur->data(0, ItemPath).toString();
     if (rel.isEmpty()) {
         return;
     }
@@ -1476,7 +1674,7 @@ void GitLensWidget::doUnstageSelected()
     if (!cur || m_repoRoot.isEmpty()) {
         return;
     }
-    const QString rel = cur->data(0, kRoleItemPath).toString();
+    const QString rel = cur->data(0, ItemPath).toString();
     if (rel.isEmpty()) {
         return;
     }
@@ -1495,11 +1693,11 @@ void GitLensWidget::doDiscardSelected()
     if (!cur || m_repoRoot.isEmpty()) {
         return;
     }
-    const QString rel = cur->data(0, kRoleItemPath).toString();
+    const QString rel = cur->data(0, ItemPath).toString();
     if (rel.isEmpty()) {
         return;
     }
-    const bool untracked = cur->data(0, kRoleItemUntracked).toBool();
+    const bool untracked = cur->data(0, ItemUntracked).toBool();
     if (QMessageBox::question(this, QStringLiteral("Discard Changes"), QStringLiteral("Discard local changes to '%1'? This cannot be undone.").arg(rel))
         != QMessageBox::Yes) {
         return;
@@ -1572,7 +1770,7 @@ void GitLensWidget::showCommitContextMenu(const QPoint &pos)
     if (!item) {
         return;
     }
-    const int idx = item->data(kRoleCommitIndex).toInt();
+    const int idx = item->data(CommitIndex).toInt();
     if (idx < 0 || idx >= m_commits.size()) {
         return;
     }
@@ -1622,7 +1820,7 @@ void GitLensWidget::showHistoryContextMenu(const QPoint &pos)
     if (!item || m_activeRelFile.isEmpty()) {
         return;
     }
-    const int idx = item->data(kRoleCommitIndex).toInt();
+    const int idx = item->data(CommitIndex).toInt();
     if (idx < 0 || idx >= m_fileHistory.size()) {
         return;
     }
@@ -1650,12 +1848,12 @@ void GitLensWidget::showStatusContextMenu(const QPoint &pos)
     if (!item) {
         return;
     }
-    const QString rel = item->data(0, kRoleItemPath).toString();
+    const QString rel = item->data(0, ItemPath).toString();
     if (rel.isEmpty()) {
         return;
     }
     m_statusTree->setCurrentItem(item);
-    const bool staged = item->data(0, kRoleItemStaged).toBool();
+    const bool staged = item->data(0, ItemStaged).toBool();
 
     QMenu menu(this);
     if (staged) {
@@ -1685,9 +1883,9 @@ void GitLensWidget::showRefsContextMenu(const QPoint &pos)
     if (!item) {
         return;
     }
-    const QString kind = item->data(0, kRoleItemKind).toString();
-    const QString name = item->data(0, kRoleRefName).toString();
-    const QString hash = item->data(0, kRoleRefHash).toString();
+    const QString kind = item->data(0, ItemKind).toString();
+    const QString name = item->data(0, RefName).toString();
+    const QString hash = item->data(0, RefHash).toString();
     if (kind.isEmpty() || name.isEmpty()) {
         return;
     }
@@ -1836,27 +2034,67 @@ void GitLensWidget::applyTheme(const KSyntaxHighlighting::Theme &theme)
     if (auto *del = dynamic_cast<CommitGraphDelegate *>(m_commitsList->itemDelegate())) {
         del->setThemeColors(m_fgCol, m_bgCol, m_accentCol, m_isDark);
     }
+    if (m_statusDelegate) {
+        m_statusDelegate->setThemeColors(m_fgCol, m_bgCol, m_panelCol, m_borderCol, m_accentCol, m_isDark);
+    }
+    if (m_commitFilesDelegate) {
+        m_commitFilesDelegate->setThemeColors(m_fgCol, m_bgCol, m_panelCol, m_borderCol, m_accentCol, m_isDark);
+    }
+    if (m_historyDelegate) {
+        m_historyDelegate->setThemeColors(m_fgCol, m_bgCol, m_accentCol, m_isDark);
+    }
     m_commitDiff->applyTheme(theme);
     m_historyDiff->applyTheme(theme);
     m_statusDiff->applyTheme(theme);
 
     applyStylesheet();
     m_commitsList->viewport()->update();
+    m_statusTree->viewport()->update();
+    m_commitFilesTree->viewport()->update();
+    m_historyList->viewport()->update();
 }
 
 void GitLensWidget::applyStylesheet()
 {
+    const QString scrollThumb = m_isDark ? QStringLiteral("rgba(148,163,184,0.28)") : QStringLiteral("rgba(71,85,105,0.26)");
+    const QString scrollHover = m_isDark ? QStringLiteral("rgba(148,163,184,0.48)") : QStringLiteral("rgba(71,85,105,0.44)");
+
     setStyleSheet(QStringLiteral(
                       "#GitLensHeader { background-color: %1; border-bottom: 1px solid %2; color: %3; }"
-                      "#GitBranchPill { background-color: rgba(%5,%6,%7,0.22); color: %4; border: 1px solid rgba(%5,%6,%7,0.45); border-radius: 10px; padding: 2px 8px; }"
-                      "#GitBranchPill:hover { background-color: rgba(%5,%6,%7,0.34); }"
+                      "#GitBranchPill { background-color: rgba(%5,%6,%7,0.20); color: %4; border: 1px solid rgba(%5,%6,%7,0.45); border-radius: 10px; padding: 2px 9px; }"
+                      "#GitBranchPill:hover { background-color: rgba(%5,%6,%7,0.32); }"
                       "#GitAheadBehindPill { background-color: rgba(167,139,250,0.20); color: #c4b5fd; border-radius: 9px; padding: 1px 6px; font-weight: 600; }"
                       "#GitDirtyPill { background-color: rgba(251,191,36,0.20); color: #fbbf24; border-radius: 9px; padding: 1px 6px; font-weight: 600; }"
-                      "#GitLensHeader QToolButton { color: %3; border: 1px solid transparent; border-radius: 4px; padding: 2px 6px; }"
+                      "#GitLensHeader QToolButton { color: %3; border: 1px solid transparent; border-radius: 5px; padding: 2px 6px; }"
                       "#GitLensHeader QToolButton:hover { background-color: rgba(128,128,128,0.18); }"
                       "#GitLensHeader QToolButton:checked { background-color: rgba(%5,%6,%7,0.26); border-color: %4; }"
-                      "QListWidget, QTreeWidget { background-color: %8; color: %3; border: 0; }"
-                      "QLineEdit { background-color: %8; color: %3; border: 1px solid %2; border-radius: 4px; padding: 3px 6px; }")
+                      "QTabWidget::pane { border: 0; background-color: %8; }"
+                      "QTabBar { background-color: %1; border-bottom: 1px solid %2; }"
+                      "QTabBar::tab { background: transparent; color: %3; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; font-weight: 500; }"
+                      "QTabBar::tab:hover { background-color: rgba(128,128,128,0.12); }"
+                      "QTabBar::tab:selected { color: %4; border-bottom: 2px solid %4; font-weight: 600; }"
+                      "QListWidget, QTreeWidget { background-color: %8; color: %3; border: 0; outline: 0; }"
+                      "QTreeView#GitFilesTree { show-decoration-selected: 1; }"
+                      "QTreeView#GitFilesTree::branch { background: transparent; border-image: none; }"
+                      "QTreeView#GitFilesTree::branch:has-siblings:!adjoins-item { border-image: none; image: none; }"
+                      "QTreeView#GitFilesTree::branch:has-siblings:adjoins-item { border-image: none; image: none; }"
+                      "QTreeView#GitFilesTree::branch:!has-children:!has-siblings:adjoins-item { border-image: none; image: none; }"
+                      "QLineEdit { background-color: %8; color: %3; border: 1px solid %2; border-radius: 5px; padding: 4px 7px; }"
+                      "QLineEdit:focus { border-color: %4; }"
+                      "QPushButton { background-color: rgba(%5,%6,%7,0.24); color: %3; border: 1px solid rgba(%5,%6,%7,0.55); border-radius: 5px; padding: 4px 10px; font-weight: 600; }"
+                      "QPushButton:hover { background-color: rgba(%5,%6,%7,0.36); }"
+                      "QToolButton { color: %3; border: 1px solid transparent; border-radius: 4px; padding: 2px 5px; }"
+                      "QToolButton:hover { background-color: rgba(128,128,128,0.16); }"
+                      "QToolButton:checked { background-color: rgba(%5,%6,%7,0.24); border-color: %4; }"
+                      "QSplitter::handle { background-color: %2; height: 2px; }"
+                      "QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }"
+                      "QScrollBar::handle:vertical { background: %9; border-radius: 4px; min-height: 24px; }"
+                      "QScrollBar::handle:vertical:hover { background: %10; }"
+                      "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+                      "QScrollBar:horizontal { background: transparent; height: 8px; margin: 2px; }"
+                      "QScrollBar::handle:horizontal { background: %9; border-radius: 4px; min-width: 24px; }"
+                      "QScrollBar::handle:horizontal:hover { background: %10; }"
+                      "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }")
                       .arg(m_panelCol.name(),
                            m_borderCol.name(),
                            m_fgCol.name(),
@@ -1864,5 +2102,7 @@ void GitLensWidget::applyStylesheet()
                            QString::number(m_accentCol.red()),
                            QString::number(m_accentCol.green()),
                            QString::number(m_accentCol.blue()),
-                           m_bgCol.name()));
+                           m_bgCol.name(),
+                           scrollThumb,
+                           scrollHover));
 }
