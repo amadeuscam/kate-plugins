@@ -761,10 +761,15 @@ public:
                                                   icon,
                                                   QStringLiteral("GitLens"));
             if (m_toolView) {
-                auto *lay = new QVBoxLayout(m_toolView);
-                lay->setContentsMargins(0, 0, 0, 0);
                 m_gitLens = new GitLensWidget(m_toolView);
-                lay->addWidget(m_gitLens);
+                if (auto *existing = m_toolView->layout()) {
+                    existing->setContentsMargins(0, 0, 0, 0);
+                    existing->addWidget(m_gitLens);
+                } else {
+                    auto *lay = new QVBoxLayout(m_toolView);
+                    lay->setContentsMargins(0, 0, 0, 0);
+                    lay->addWidget(m_gitLens);
+                }
 
                 if (auto *ed = KTextEditor::Editor::instance()) {
                     m_gitLens->applyTheme(ed->theme());
