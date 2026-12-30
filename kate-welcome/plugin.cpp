@@ -123,6 +123,7 @@ private:
     QCheckBox *m_chkEnvStatus = nullptr;
     QCheckBox *m_chkNotes = nullptr;
     QCheckBox *m_chkNews = nullptr;
+    QCheckBox *m_chkHideTerminal = nullptr;
 };
 
 class WelcomePluginView : public QObject, public KXMLGUIClient {
@@ -142,6 +143,7 @@ private Q_SLOTS:
 
 private:
     void scanAndAttachWelcomeViews();
+    void hideTerminalOnStartupIfVisible();
     void attachOverlayToWelcomeView(QWidget *welcomeView);
     void detachAllOverlays();
     void wireDashboardSignals(WelcomeDashboardWidget *dash);
@@ -162,6 +164,7 @@ private:
     // Standalone tab opened via Alt+Shift+H
     QPointer<WelcomeDashboardWidget> m_tabDashboard;
     bool m_explorerConnected = false;
+    bool m_didHideTerminalOnStartup = false;
 };
 
 class WelcomePlugin : public KTextEditor::Plugin {
@@ -276,6 +279,9 @@ WelcomeConfigPage::WelcomeConfigPage(WelcomePlugin *plugin, QWidget *parent)
     m_chkNews = new QCheckBox(QStringLiteral("Show AI & Programming News card (read-only public RSS, zero telemetry)"), grp);
     form->addRow(m_chkNews);
 
+    m_chkHideTerminal = new QCheckBox(QStringLiteral("Keep embedded Terminal panel collapsed on Kate startup"), grp);
+    form->addRow(m_chkHideTerminal);
+
     root->addWidget(grp);
 
     auto *dataRow = new QHBoxLayout();
@@ -315,6 +321,7 @@ WelcomeConfigPage::WelcomeConfigPage(WelcomePlugin *plugin, QWidget *parent)
     connect(m_chkEnvStatus, &QCheckBox::toggled, this, markChanged);
     connect(m_chkNotes, &QCheckBox::toggled, this, markChanged);
     connect(m_chkNews, &QCheckBox::toggled, this, markChanged);
+    connect(m_chkHideTerminal, &QCheckBox::toggled, this, markChanged);
 
     reset();
 }
@@ -329,6 +336,7 @@ void WelcomeConfigPage::loadToUi(const WelcomeSettings &s)
     m_chkEnvStatus->setChecked(s.showEnvStatus);
     m_chkNotes->setChecked(s.showQuickNotes);
     m_chkNews->setChecked(s.showNewsFeed);
+    m_chkHideTerminal->setChecked(s.hideTerminalOnStartup);
     m_loading = false;
 }
 
@@ -345,6 +353,7 @@ void WelcomeConfigPage::apply()
     s.showEnvStatus = m_chkEnvStatus->isChecked();
     s.showQuickNotes = m_chkNotes->isChecked();
     s.showNewsFeed = m_chkNews->isChecked();
+    s.hideTerminalOnStartup = m_chkHideTerminal->isChecked();
     m_plugin->applySettings(s);
 }
 
@@ -411,12 +420,17 @@ WelcomePluginView::WelcomePluginView(WelcomePlugin *plugin, KTextEditor::MainWin
     QTimer::singleShot(0, this, [this]() {
         connectFileExplorerPlugin();
         scanAndAttachWelcomeViews();
+        hideTerminalOnStartupIfVisible();
     });
     QTimer::singleShot(200, this, [this]() {
         connectFileExplorerPlugin();
         scanAndAttachWelcomeViews();
+        hideTerminalOnStartupIfVisible();
     });
-    QTimer::singleShot(700, this, &WelcomePluginView::scanAndAttachWelcomeViews);
+    QTimer::singleShot(700, this, [this]() {
+        scanAndAttachWelcomeViews();
+        hideTerminalOnStartupIfVisible();
+    });
 }
 
 WelcomePluginView::~WelcomePluginView()
@@ -537,6 +551,36 @@ void WelcomePluginView::scanAndAttachWelcomeViews()
                 attachOverlayToWelcomeView(w);
             }
         }
+    }
+}
+
+void WelcomePluginView::hideTerminalOnStartupIfVisible()
+{
+    if (m_didHideTerminalOnStartup || !m_plugin || !m_plugin->settings().hideTerminalOnStartup || !m_hostWindow) {
+        return;
+    }
+
+    // Check whether Kate's embedded Terminal (KateConsole) is visibly open right after startup
+    bool terminalVisible = false;
+    const auto children = m_hostWindow->findChildren<QWidget *>();
+    for (QWidget *w : children) {
+        if (!w || !w->isVisible()) {
+            continue;
+        }
+        const QByteArray cls = w->metaObject()->className();
+        const QString obj = w->objectName().toLower();
+        if (cls.contains("KateConsole") || obj.contains(QStringLiteral("katekonsole"))) {
+            terminalVisible = true;
+            break;
+        }
+    }
+    if (!terminalVisible) {
+        return;
+    }
+
+    if (QAction *toggleVis = findKateAction(m_mainWindow, {QStringLiteral("katekonsole_tools_toggle_visibility")})) {
+        m_didHideTerminalOnStartup = true;
+        toggleVis->trigger();
     }
 }
 

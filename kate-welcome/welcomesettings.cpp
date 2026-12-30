@@ -23,6 +23,7 @@ WelcomeSettings WelcomeSettings::load()
     s.showEnvStatus = cfg.value(QStringLiteral("showEnvStatus"), s.showEnvStatus).toBool();
     s.showQuickNotes = cfg.value(QStringLiteral("showQuickNotes"), s.showQuickNotes).toBool();
     s.showNewsFeed = cfg.value(QStringLiteral("showNewsFeed"), s.showNewsFeed).toBool();
+    s.hideTerminalOnStartup = cfg.value(QStringLiteral("hideTerminalOnStartup"), s.hideTerminalOnStartup).toBool();
     cfg.endGroup();
     return s;
 }
@@ -40,6 +41,7 @@ void WelcomeSettings::save() const
     cfg.setValue(QStringLiteral("showEnvStatus"), showEnvStatus);
     cfg.setValue(QStringLiteral("showQuickNotes"), showQuickNotes);
     cfg.setValue(QStringLiteral("showNewsFeed"), showNewsFeed);
+    cfg.setValue(QStringLiteral("hideTerminalOnStartup"), hideTerminalOnStartup);
     cfg.endGroup();
     cfg.sync();
 }

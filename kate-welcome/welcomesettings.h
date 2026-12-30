@@ -10,6 +10,7 @@ struct WelcomeSettings {
     bool showEnvStatus = true;  // Show local Kate Copilot & Containers live status pills
     bool showQuickNotes = true; // Show persistent local Scratchpad notes card
     bool showNewsFeed = true;   // Show optional read-only AI & Programming RSS news card
+    bool hideTerminalOnStartup = true; // Keep embedded Terminal collapsed on Kate startup
 
     static QString configFilePath();
     static WelcomeSettings load();
@@ -23,7 +24,8 @@ struct WelcomeSettings {
             && topProjectsCount == other.topProjectsCount
             && showEnvStatus == other.showEnvStatus
             && showQuickNotes == other.showQuickNotes
-            && showNewsFeed == other.showNewsFeed;
+            && showNewsFeed == other.showNewsFeed
+            && hideTerminalOnStartup == other.hideTerminalOnStartup;
     }
     bool operator!=(const WelcomeSettings &other) const { return !(*this == other); }
 };
