@@ -1,4 +1,6 @@
 #include "blameparser.h"
+#include "gitengine.h"
+#include "gitgraph.h"
 
 #include <QDateTime>
 #include <QFile>
@@ -77,6 +79,92 @@ private Q_SLOTS:
         QCOMPARE(lines[0].inlineText(), QStringLiteral("Author · %1 · First commit").arg(timestamp));
         lines[0].uncommitted = true;
         QCOMPARE(lines[0].inlineText(), QStringLiteral("Uncommitted"));
+    }
+
+    void gitGraphAndEngineParsers()
+    {
+        // 1. Graph layout with a merge commit (M -> [A, B], B -> A, A -> root)
+        const QList<GitGraphCommitInput> graphInput = {
+            {QStringLiteral("m1"), {QStringLiteral("a1"), QStringLiteral("b1")}},
+            {QStringLiteral("b1"), {QStringLiteral("a1")}},
+            {QStringLiteral("a1"), {QStringLiteral("r0")}},
+            {QStringLiteral("r0"), {}},
+        };
+        const QList<GitGraphRow> rows = GitGraphLayout::compute(graphInput);
+        QCOMPARE(rows.size(), 4);
+        QVERIFY(rows[0].isMerge);
+        QCOMPARE(rows[0].lane, 0);
+        QCOMPARE(rows[1].lane, 1); // Branch B occupies lane 1
+        QCOMPARE(rows[2].lane, 0); // Back to main lane 0 after merge converges
+        QCOMPARE(rows[3].lane, 0);
+
+        // 2. Porcelain v2 status parser
+        const QByteArray porcelain =
+            "# branch.oid 1234567890abcdef\n"
+            "# branch.head main\n"
+            "# branch.upstream origin/main\n"
+            "# branch.ab +2 -1\n"
+            "1 M. N... 100644 100644 100644 aaa bbb src/app.cpp\n"
+            "1 .M N... 100644 100644 100644 aaa bbb README.md\n"
+            "? new_file.txt\n";
+        QList<GitStatusEntry> entries;
+        const GitRepoSummary st = GitEngine::parsePorcelainV2(porcelain, QStringLiteral("/tmp/repo"), &entries);
+        QVERIFY(st.valid);
+        QCOMPARE(st.branch, QStringLiteral("main"));
+        QCOMPARE(st.ahead, 2);
+        QCOMPARE(st.behind, 1);
+        QCOMPARE(st.stagedCount, 1);
+        QCOMPARE(st.unstagedCount, 1);
+        QCOMPARE(st.untrackedCount, 1);
+        QCOMPARE(entries.size(), 3);
+
+        // 3. Relative age & heatmap colors
+        const qint64 now = 1800000000;
+        QCOMPARE(formatGitRelativeAge(now - 30, now), QStringLiteral("just now"));
+        QCOMPARE(formatGitRelativeAge(now - 7200, now), QStringLiteral("2h ago"));
+        QCOMPARE(formatGitRelativeAge(now - 86400 * 5, now), QStringLiteral("5d ago"));
+        const QColor recentHeat = gitHeatmapColorForAge(now - 3600, now);
+        const QColor oldHeat = gitHeatmapColorForAge(now - 86400 * 300, now);
+        QVERIFY(recentHeat.red() > oldHeat.red()); // Recent is warmer than old
+
+        // 4. Live git repo end-to-end: commits, details, line history, stage & commit
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        auto run = [&](const QStringList &args) {
+            QProcess p;
+            p.setWorkingDirectory(dir.path());
+            p.start(QStringLiteral("git"), args);
+            return p.waitForFinished() && p.exitCode() == 0;
+        };
+        QVERIFY(run({QStringLiteral("init"), QStringLiteral("-q")}));
+        QVERIFY(run({QStringLiteral("config"), QStringLiteral("user.name"), QStringLiteral("Tester")}));
+        QVERIFY(run({QStringLiteral("config"), QStringLiteral("user.email"), QStringLiteral("t@example.invalid")}));
+
+        QFile f(dir.filePath(QStringLiteral("hello.txt")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("line1\nline2\n");
+        f.close();
+
+        QString err;
+        QVERIFY2(GitEngine::stageFile(dir.path(), QStringLiteral("hello.txt"), &err), qPrintable(err));
+        QVERIFY2(GitEngine::commitStaged(dir.path(), QStringLiteral("Initial commit"), &err), qPrintable(err));
+
+        const QString foundRoot = GitEngine::findRepoRoot(f.fileName());
+        QVERIFY(!foundRoot.isEmpty());
+
+        const auto commits = GitEngine::loadCommits(foundRoot, 20);
+        QCOMPARE(commits.size(), 1);
+        QCOMPARE(commits.first().summary, QStringLiteral("Initial commit"));
+
+        const GitCommitDetails det = GitEngine::loadCommitDetails(foundRoot, commits.first().hash);
+        QVERIFY(det.valid);
+        QCOMPARE(det.files.size(), 1);
+        QCOMPARE(det.files.first().path, QStringLiteral("hello.txt"));
+        QCOMPARE(det.totalInsertions, 2);
+        QVERIFY(det.diffText.contains(QStringLiteral("+line1")));
+
+        const auto lineHist = GitEngine::loadLineHistory(foundRoot, QStringLiteral("hello.txt"), 1);
+        QCOMPARE(lineHist.size(), 1);
     }
 };
 

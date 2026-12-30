@@ -1,0 +1,148 @@
+#pragma once
+
+#include "gitengine.h"
+#include "gitgraph.h"
+
+#include <KSyntaxHighlighting/Theme>
+#include <QColor>
+#include <QList>
+#include <QThreadPool>
+#include <QTimer>
+#include <QWidget>
+
+class GitDiffWidget;
+class QCheckBox;
+class QLabel;
+class QLineEdit;
+class QListWidget;
+class QPushButton;
+class QTabWidget;
+class QToolButton;
+class QTreeWidget;
+class QTreeWidgetItem;
+
+class GitLensWidget : public QWidget {
+    Q_OBJECT
+public:
+    explicit GitLensWidget(QWidget *parent = nullptr);
+    ~GitLensWidget() override;
+
+    void setActiveDocument(const QString &absFilePath, int zeroBasedLine = 0);
+    void setActiveCursorLine(int zeroBasedLine);
+    void setBlameGutterChecked(bool checked);
+    void refreshAll();
+    void applyTheme(const KSyntaxHighlighting::Theme &theme);
+
+    // Programmatic focus helpers (called from BlameCard & actions)
+    void inspectCommit(const QString &hash, const QString &focusedRelPath = {});
+    void compareCommitWithWorking(const QString &hash, const QString &relPath);
+    void showFileHistoryTab(bool lineHistoryMode = false);
+
+    // Exposed for tests
+    QString repoRoot() const { return m_repoRoot; }
+    int commitCount() const { return m_commits.size(); }
+
+Q_SIGNALS:
+    void toggleBlameGutterRequested();
+    void openFileRequested(const QString &absPath);
+    void openDiffTabRequested(const QString &title, const QString &subtitle, const QString &diffText, const QString &commitHash);
+    void openRevisionContentRequested(const QString &suggestedName, const QString &content);
+    void repoMutated();
+
+private:
+    void setupUi();
+    void applyStylesheet();
+
+    void refreshStatus();
+    void refreshCommits();
+    void refreshFileHistory();
+    void refreshRefs();
+
+    void populateCommitsList();
+    void populateFileHistoryList();
+    void populateStatusTree();
+    void populateRefsTree();
+    void updateHeaderBadges();
+
+    void onCommitSelected(int row);
+    void onCommitFileSelected(QTreeWidgetItem *item);
+    void onHistoryCommitSelected(int row);
+    void onStatusItemSelected(QTreeWidgetItem *item);
+    void showStatusContextMenu(const QPoint &pos);
+    void showRefsContextMenu(const QPoint &pos);
+    void showCommitContextMenu(const QPoint &pos);
+    void showHistoryContextMenu(const QPoint &pos);
+
+    void doCommit();
+    void doStageAll();
+    void openFileAtRevision(const QString &hash, const QString &relPath);
+    void showToast(const QString &msg, bool isError = false);
+
+    QString m_repoRoot;
+    QString m_activeAbsFile;
+    QString m_activeRelFile;
+    int m_activeLine = 0;
+
+    GitRepoSummary m_summary;
+    QList<GitStatusEntry> m_statusEntries;
+    QList<GitCommit> m_commits;
+    QList<GitGraphRow> m_graphRows;
+    QList<GitCommit> m_fileHistory;
+    QList<GitBranchInfo> m_branches;
+    QList<GitTagInfo> m_tags;
+    QList<GitStashInfo> m_stashes;
+    GitCommitDetails m_currentCommitDetails;
+
+    quint64 m_repoGen = 0;
+    quint64 m_commitGen = 0;
+    quint64 m_historyGen = 0;
+    quint64 m_detailGen = 0;
+
+    QThreadPool m_pool;
+    QTimer m_filterDebounce;
+    QTimer m_lineHistoryDebounce;
+    QTimer m_toastTimer;
+
+    // Header
+    QWidget *m_headerBar = nullptr;
+    QLabel *m_branchPill = nullptr;
+    QLabel *m_aheadBehindPill = nullptr;
+    QLabel *m_dirtyPill = nullptr;
+    QToolButton *m_blameGutterBtn = nullptr;
+    QToolButton *m_refreshBtn = nullptr;
+    QLabel *m_toastLbl = nullptr;
+
+    QTabWidget *m_tabs = nullptr;
+
+    // Tab 1: Commits (Graph)
+    QLineEdit *m_commitFilter = nullptr;
+    QCheckBox *m_allBranchesChk = nullptr;
+    QListWidget *m_commitsList = nullptr;
+    QTreeWidget *m_commitFilesTree = nullptr;
+    GitDiffWidget *m_commitDiff = nullptr;
+
+    // Tab 2: File & Line History
+    QLabel *m_historyFileLbl = nullptr;
+    QToolButton *m_fileModeBtn = nullptr;
+    QToolButton *m_lineModeBtn = nullptr;
+    QListWidget *m_historyList = nullptr;
+    GitDiffWidget *m_historyDiff = nullptr;
+
+    // Tab 3: Working Changes
+    QLineEdit *m_commitMsgEdit = nullptr;
+    QPushButton *m_commitBtn = nullptr;
+    QToolButton *m_stageAllBtn = nullptr;
+    QTreeWidget *m_statusTree = nullptr;
+    GitDiffWidget *m_statusDiff = nullptr;
+
+    // Tab 4: Refs (Branches / Tags / Stashes)
+    QTreeWidget *m_refsTree = nullptr;
+
+    // Theme colors
+    QColor m_bgCol = QColor(QStringLiteral("#0f1419"));
+    QColor m_panelCol = QColor(QStringLiteral("#171d26"));
+    QColor m_borderCol = QColor(QStringLiteral("#2a3444"));
+    QColor m_fgCol = QColor(QStringLiteral("#dbe4f0"));
+    QColor m_accentCol = QColor(QStringLiteral("#4fc1ff"));
+    bool m_isDark = true;
+};

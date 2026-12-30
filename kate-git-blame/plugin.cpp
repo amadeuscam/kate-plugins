@@ -1,14 +1,25 @@
+#include "blamegutter.h"
 #include "blameparser.h"
+#include "gitdiffwidget.h"
+#include "gitengine.h"
+#include "gitlenswidget.h"
 
+#include <KActionCollection>
 #include <KPluginFactory>
 #include <KTextEditor/Document>
+#include <KTextEditor/Editor>
 #include <KTextEditor/InlineNoteProvider>
 #include <KTextEditor/MainWindow>
 #include <KTextEditor/Plugin>
 #include <KTextEditor/View>
+#include <KXMLGUIClient>
+#include <KXMLGUIFactory>
 
-#include <QEvent>
+#include <QAction>
+#include <QApplication>
+#include <QClipboard>
 #include <QDynamicPropertyChangeEvent>
+#include <QEvent>
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFontMetrics>
@@ -17,13 +28,18 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QMenu>
 #include <QPainter>
 #include <QPointer>
 #include <QProcess>
+#include <QPushButton>
 #include <QRegularExpression>
+#include <QSet>
 #include <QTextLayout>
 #include <QTimer>
+#include <QUrl>
 #include <QVBoxLayout>
+#include <QtConcurrent/QtConcurrentRun>
 
 class WrappingLabel : public QLabel
 {
@@ -81,6 +97,7 @@ private:
 
 class BlameCard : public QFrame
 {
+    Q_OBJECT
 public:
     explicit BlameCard(QWidget *parent)
         : QFrame(parent)
@@ -91,18 +108,22 @@ public:
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(16, 14, 16, 14);
         layout->setSpacing(9);
+
         auto *headingLayout = new QHBoxLayout;
         headingLayout->setSpacing(8);
         m_gitIcon = new QLabel(this);
         m_gitIcon->setObjectName(QStringLiteral("blameGitIcon"));
         m_gitIcon->setFixedSize(20, 20);
         headingLayout->addWidget(m_gitIcon);
-        m_heading = new QLabel(QStringLiteral("GIT BLAME"), this);
+        m_heading = new QLabel(QStringLiteral("GITLENS BLAME"), this);
         QFont headingFont = m_heading->font();
         headingFont.setBold(true);
         m_heading->setFont(headingFont);
         headingLayout->addWidget(m_heading);
         headingLayout->addStretch();
+        m_ageBadge = new QLabel(this);
+        m_ageBadge->setObjectName(QStringLiteral("blameAgeBadge"));
+        headingLayout->addWidget(m_ageBadge);
         layout->addLayout(headingLayout);
 
         m_summary = new WrappingLabel(this);
@@ -126,6 +147,7 @@ public:
         m_avatar->setObjectName(QStringLiteral("blameAvatar"));
         m_avatar->setFixedSize(36, 36);
         identityLayout->addWidget(m_avatar, 0, Qt::AlignTop);
+
         auto *identityText = new QVBoxLayout;
         identityText->setSpacing(2);
         m_author = new WrappingLabel(m_details);
@@ -154,11 +176,69 @@ public:
         metadataLayout->addRow(QStringLiteral("Date"), m_date);
         metadataLayout->addRow(QStringLiteral("Commit"), m_hash);
         detailsLayout->addLayout(metadataLayout);
+
+        m_statLabel = new QLabel(m_details);
+        m_statLabel->setObjectName(QStringLiteral("blameStatLabel"));
+        m_statLabel->setWordWrap(true);
+        m_statLabel->setVisible(false);
+        detailsLayout->addWidget(m_statLabel);
+
+        // GitLens quick action bar
+        auto *actionsRow = new QHBoxLayout;
+        actionsRow->setSpacing(6);
+        auto makeActionBtn = [this](const QString &iconName, const QString &text, const QString &tip) {
+            auto *btn = new QPushButton(QIcon::fromTheme(iconName), text, m_details);
+            btn->setObjectName(QStringLiteral("blameActionBtn"));
+            btn->setCursor(Qt::PointingHandCursor);
+            btn->setToolTip(tip);
+            return btn;
+        };
+
+        auto *btnShow = makeActionBtn(QStringLiteral("vcs-commit"), QStringLiteral("Show Commit"), QStringLiteral("Inspect full commit and diff in GitLens"));
+        connect(btnShow, &QPushButton::clicked, this, [this]() {
+            hide();
+            Q_EMIT showCommitRequested(m_currentHash);
+        });
+        actionsRow->addWidget(btnShow);
+
+        auto *btnCompare = makeActionBtn(QStringLiteral("vcs-diff"), QStringLiteral("Compare"), QStringLiteral("Compare this commit with working tree"));
+        connect(btnCompare, &QPushButton::clicked, this, [this]() {
+            hide();
+            Q_EMIT compareWithWorkingRequested(m_currentHash);
+        });
+        actionsRow->addWidget(btnCompare);
+
+        auto *btnHistory = makeActionBtn(QStringLiteral("view-history"), QStringLiteral("History"), QStringLiteral("Open file history in GitLens"));
+        connect(btnHistory, &QPushButton::clicked, this, [this]() {
+            hide();
+            Q_EMIT fileHistoryRequested();
+        });
+        actionsRow->addWidget(btnHistory);
+
+        m_copyBtn = makeActionBtn(QStringLiteral("edit-copy"), QStringLiteral("Copy SHA"), QStringLiteral("Copy full commit hash"));
+        connect(m_copyBtn, &QPushButton::clicked, this, [this]() {
+            if (!m_currentHash.isEmpty()) {
+                QApplication::clipboard()->setText(m_currentHash);
+                m_copyBtn->setText(QStringLiteral("Copied"));
+                QTimer::singleShot(1200, this, [this]() {
+                    if (m_copyBtn) {
+                        m_copyBtn->setText(QStringLiteral("Copy SHA"));
+                    }
+                });
+            }
+        });
+        actionsRow->addWidget(m_copyBtn);
+        actionsRow->addStretch(1);
+        detailsLayout->addLayout(actionsRow);
+
         layout->addWidget(m_details);
     }
 
-    void showLine(const BlameLine &line, const QPoint &globalPos)
+    void showLine(const BlameLine &line, const QPoint &globalPos, const QString &fileDirPath = {})
     {
+        m_currentHash = line.uncommitted ? QString() : line.hash;
+        ++m_statReqId;
+
         const QPalette colors = parentWidget()->palette();
         const QColor background = colors.color(QPalette::Window);
         const QColor text = colors.color(QPalette::WindowText);
@@ -167,9 +247,19 @@ public:
         setStyleSheet(QStringLiteral(
                           "QFrame#blameDetailsCard { background-color: %1; color: %2; "
                           "border: 1px solid %3; border-radius: 8px; } "
-                          "QFrame#blameDetailsCard QLabel { color: %2; background: transparent; border: 0; }")
-                          .arg(background.name(), text.name(), border.name()));
+                          "QFrame#blameDetailsCard QLabel { color: %2; background: transparent; border: 0; } "
+                          "QFrame#blameDetailsCard QPushButton#blameActionBtn { background-color: rgba(128,128,128,0.14); "
+                          "color: %2; border: 1px solid %3; border-radius: 5px; padding: 3px 8px; font-size: 11px; } "
+                          "QFrame#blameDetailsCard QPushButton#blameActionBtn:hover { border-color: %4; background-color: rgba(%5,%6,%7,0.22); }")
+                          .arg(background.name(),
+                               text.name(),
+                               border.name(),
+                               accent.name(),
+                               QString::number(accent.red()),
+                               QString::number(accent.green()),
+                               QString::number(accent.blue())));
         m_heading->setStyleSheet(QStringLiteral("color: %1;").arg(accent.name()));
+
         QIcon gitIcon = QIcon::fromTheme(QStringLiteral("git"));
         if (gitIcon.isNull()) {
             gitIcon = QIcon::fromTheme(QStringLiteral("preferences-git"));
@@ -178,6 +268,15 @@ public:
         if (!gitIcon.isNull()) {
             m_gitIcon->setPixmap(gitIcon.pixmap(m_gitIcon->size(), devicePixelRatioF()));
         }
+
+        m_statLabel->setVisible(false);
+        m_statLabel->clear();
+        m_copyBtn->setText(QStringLiteral("Copy SHA"));
+
+        const QColor heat = line.heatmapColor();
+        m_ageBadge->setText(line.uncommitted ? QStringLiteral("Uncommitted") : line.relativeAge());
+        m_ageBadge->setStyleSheet(QStringLiteral("color: %1; font-weight: 600;").arg(heat.name()));
+
         m_summary->setText(line.uncommitted ? QStringLiteral("Uncommitted") : line.summary);
         m_details->setVisible(!line.uncommitted);
         if (line.uncommitted) {
@@ -209,9 +308,33 @@ public:
             m_email->setVisible(!line.email.isEmpty());
             m_date->setText(line.dateTime);
             m_hash->setText(line.hash);
+
+            // Fetch shortstat asynchronously for this commit
+            if (!fileDirPath.isEmpty() && !line.hash.isEmpty()) {
+                const quint64 reqId = m_statReqId;
+                const QString hash = line.hash;
+                QPointer<BlameCard> self(this);
+                (void)QtConcurrent::run([self, reqId, fileDirPath, hash]() {
+                    const QString stat = GitEngine::loadCommitQuickStat(fileDirPath, hash);
+                    if (!self || stat.isEmpty()) {
+                        return;
+                    }
+                    QMetaObject::invokeMethod(
+                        self,
+                        [self, reqId, stat]() {
+                            if (self && self->isVisible() && self->m_statReqId == reqId) {
+                                self->m_statLabel->setText(stat);
+                                self->m_statLabel->setVisible(true);
+                                self->adjustSize();
+                            }
+                        },
+                        Qt::QueuedConnection);
+                });
+            }
         }
+
         setUpdatesEnabled(false);
-        setFixedWidth(qMax(1, qMin(460, parentWidget()->width())));
+        setFixedWidth(qMax(1, qMin(480, parentWidget()->width())));
         for (auto *label : {m_summary, m_author, m_email, m_date, m_hash}) {
             label->setMinimumHeight(0);
         }
@@ -238,20 +361,32 @@ public:
         setUpdatesEnabled(true);
     }
 
+Q_SIGNALS:
+    void showCommitRequested(const QString &hash);
+    void compareWithWorkingRequested(const QString &hash);
+    void fileHistoryRequested();
+
 private:
-    QLabel *m_heading;
-    QLabel *m_gitIcon;
-    QLabel *m_summary;
-    QWidget *m_details;
-    QLabel *m_avatar;
-    QLabel *m_author;
-    QLabel *m_email;
-    QLabel *m_date;
-    QLabel *m_hash;
+    QString m_currentHash;
+    quint64 m_statReqId = 0;
+
+    QLabel *m_heading = nullptr;
+    QLabel *m_gitIcon = nullptr;
+    QLabel *m_ageBadge = nullptr;
+    QLabel *m_summary = nullptr;
+    QWidget *m_details = nullptr;
+    QLabel *m_avatar = nullptr;
+    QLabel *m_author = nullptr;
+    QLabel *m_email = nullptr;
+    QLabel *m_date = nullptr;
+    QLabel *m_hash = nullptr;
+    QLabel *m_statLabel = nullptr;
+    QPushButton *m_copyBtn = nullptr;
 };
 
 class BlameView : public KTextEditor::InlineNoteProvider
 {
+    Q_OBJECT
 public:
     BlameView(KTextEditor::View *view, QObject *parent)
         : m_view(view)
@@ -261,17 +396,22 @@ public:
         m_timer.setInterval(600);
         connect(&m_timer, &QTimer::timeout, this, [this] { refresh(); });
         m_hideTimer.setSingleShot(true);
-        m_hideTimer.setInterval(250);
+        m_hideTimer.setInterval(260);
         connect(&m_hideTimer, &QTimer::timeout, this, [this] {
             if (!m_overNote && !m_overCard && m_card) {
                 m_card->hide();
             }
         });
+
         auto *doc = view->document();
         connect(doc, &KTextEditor::Document::textChanged, this, [this] { schedule(); });
         connect(doc, &KTextEditor::Document::documentUrlChanged, this, [this] { schedule(); });
-        connect(doc, &KTextEditor::Document::documentSavedOrUploaded, this, [this] { schedule(); });
+        connect(doc, &KTextEditor::Document::documentSavedOrUploaded, this, [this] {
+            schedule();
+            Q_EMIT documentSaved(m_view);
+        });
         connect(doc, &KTextEditor::Document::reloaded, this, [this] { schedule(); });
+
         m_cursorLine = view->cursorPosition().line();
         connect(view, &KTextEditor::View::cursorPositionChanged, this, [this](KTextEditor::View *, KTextEditor::Cursor position) {
             if (m_cursorLine != position.line()) {
@@ -281,9 +421,36 @@ public:
                 publishInlineNote();
                 Q_EMIT inlineNotesChanged(previousLine);
                 Q_EMIT inlineNotesChanged(m_cursorLine);
+                Q_EMIT cursorLineChanged(m_view, m_cursorLine);
             }
         });
         connect(view, &KTextEditor::View::displayRangeChanged, this, [this] { hideCard(); });
+        connect(view, &KTextEditor::View::annotationActivated, this, [this](KTextEditor::View *, int line) {
+            if (line >= 0 && line < m_lines.size() && !m_lines.at(line).uncommitted) {
+                Q_EMIT showCommitRequested(m_view, m_lines.at(line).hash);
+            }
+        });
+        connect(view, &KTextEditor::View::annotationContextMenuAboutToShow, this, [this](KTextEditor::View *, QMenu *menu, int line) {
+            if (!menu || line < 0 || line >= m_lines.size()) {
+                return;
+            }
+            const BlameLine &bl = m_lines.at(line);
+            if (bl.uncommitted) {
+                return;
+            }
+            menu->addSeparator();
+            const QString hash = bl.hash;
+            menu->addAction(QIcon::fromTheme(QStringLiteral("vcs-commit")), QStringLiteral("GitLens: Show Commit (%1)").arg(hash.left(7)), this, [this, hash]() {
+                Q_EMIT showCommitRequested(m_view, hash);
+            });
+            menu->addAction(QIcon::fromTheme(QStringLiteral("vcs-diff")), QStringLiteral("GitLens: Compare with Working Tree"), this, [this, hash]() {
+                Q_EMIT compareWithWorkingRequested(m_view, hash);
+            });
+            menu->addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("GitLens: Copy Commit SHA"), this, [hash]() {
+                QApplication::clipboard()->setText(hash);
+            });
+        });
+
         view->installEventFilter(this);
         connect(view, &QObject::destroyed, this, &QObject::deleteLater);
         view->registerInlineNoteProvider(this);
@@ -294,12 +461,40 @@ public:
     {
         delete m_card;
         if (m_view) {
+            if (m_gutterEnabled) {
+                m_view->setAnnotationBorderVisible(false);
+            }
             m_view->setProperty("_kateLineBlameInline", QVariant());
             m_view->removeEventFilter(this);
             m_view->unregisterInlineNoteProvider(this);
         }
         cancelProcess();
     }
+
+    void setGutterEnabled(bool enabled)
+    {
+        if (!m_view || m_gutterEnabled == enabled) {
+            return;
+        }
+        m_gutterEnabled = enabled;
+        if (enabled) {
+            if (!m_annotationModel) {
+                m_annotationModel = new BlameAnnotationModel(this);
+                m_annotationDelegate = new BlameHeatmapDelegate(this);
+            }
+            m_annotationModel->setLines(m_lines);
+            m_view->setAnnotationModel(m_annotationModel);
+            m_view->setAnnotationItemDelegate(m_annotationDelegate);
+            m_view->setAnnotationUniformItemSizes(true);
+            m_view->setAnnotationBorderVisible(true);
+        } else {
+            m_view->setAnnotationBorderVisible(false);
+        }
+    }
+
+    bool isGutterEnabled() const { return m_gutterEnabled; }
+
+    void triggerRefresh() { schedule(); }
 
     QList<int> inlineNotes(int line) const override
     {
@@ -333,11 +528,23 @@ public:
         if (!m_card) {
             m_card = new BlameCard(m_view);
             m_card->installEventFilter(this);
+            connect(m_card, &BlameCard::showCommitRequested, this, [this](const QString &hash) {
+                Q_EMIT showCommitRequested(m_view, hash);
+            });
+            connect(m_card, &BlameCard::compareWithWorkingRequested, this, [this](const QString &hash) {
+                Q_EMIT compareWithWorkingRequested(m_view, hash);
+            });
+            connect(m_card, &BlameCard::fileHistoryRequested, this, [this]() {
+                Q_EMIT fileHistoryRequested(m_view);
+            });
         }
         m_view->setProperty("_kateInlineHoverOwner", QStringLiteral("blame"));
         m_overNote = true;
         m_hideTimer.stop();
-        m_card->showLine(m_lines.at(index), globalPos);
+        const QString fileDir = (m_view->document() && m_view->document()->url().isLocalFile())
+            ? QFileInfo(m_view->document()->url().toLocalFile()).absolutePath()
+            : QString();
+        m_card->showLine(m_lines.at(index), globalPos, fileDir);
     }
 
     void inlineNoteFocusOutEvent(const KTextEditor::InlineNote &) override
@@ -345,6 +552,13 @@ public:
         m_overNote = false;
         m_hideTimer.start();
     }
+
+Q_SIGNALS:
+    void showCommitRequested(KTextEditor::View *view, const QString &hash);
+    void compareWithWorkingRequested(KTextEditor::View *view, const QString &hash);
+    void fileHistoryRequested(KTextEditor::View *view);
+    void cursorLineChanged(KTextEditor::View *view, int line);
+    void documentSaved(KTextEditor::View *view);
 
 private:
     bool eventFilter(QObject *watched, QEvent *event) override
@@ -447,6 +661,9 @@ private:
     {
         cancelProcess();
         m_lines.clear();
+        if (m_annotationModel) {
+            m_annotationModel->setLines({});
+        }
         publishInlineNote();
         hideCard();
         Q_EMIT inlineNotesReset();
@@ -492,6 +709,9 @@ private:
                 QVector<BlameLine> lines;
                 if (parseBlame(process->readAllStandardOutput(), lines)) {
                     m_lines = std::move(lines);
+                    if (m_annotationModel) {
+                        m_annotationModel->setLines(m_lines);
+                    }
                     publishInlineNote();
                     Q_EMIT inlineNotesReset();
                 } else {
@@ -508,35 +728,293 @@ private:
     QPointer<KTextEditor::View> m_view;
     QPointer<QProcess> m_process;
     QPointer<BlameCard> m_card;
+    BlameAnnotationModel *m_annotationModel = nullptr;
+    BlameHeatmapDelegate *m_annotationDelegate = nullptr;
     QTimer m_timer;
     QTimer m_hideTimer;
     QVector<BlameLine> m_lines;
     int m_cursorLine = -1;
     bool m_overNote = false;
     bool m_overCard = false;
+    bool m_gutterEnabled = false;
 };
 
-class BlameWindow : public QObject
+class BlameWindow : public QObject, public KXMLGUIClient
 {
+    Q_OBJECT
 public:
-    BlameWindow(KTextEditor::MainWindow *window, QObject *parent)
+    BlameWindow(KTextEditor::MainWindow *window, KTextEditor::Plugin *plugin, QObject *parent)
         : QObject(parent)
+        , m_window(window)
     {
+        setComponentName(QStringLiteral("katelineblameplugin"), QStringLiteral("GitLens"));
+
+        // 1. Create GitLens sidebar tool view (gracefully skipped in minimal mock hosts)
+        if (m_window) {
+            QIcon icon = QIcon::fromTheme(QStringLiteral("git"));
+            if (icon.isNull()) {
+                icon = QIcon::fromTheme(QStringLiteral("vcs-branch"));
+            }
+            m_toolView = m_window->createToolView(plugin,
+                                                  QStringLiteral("kate_gitlens_sidebar"),
+                                                  KTextEditor::MainWindow::Left,
+                                                  icon,
+                                                  QStringLiteral("GitLens"));
+            if (m_toolView) {
+                auto *lay = new QVBoxLayout(m_toolView);
+                lay->setContentsMargins(0, 0, 0, 0);
+                m_gitLens = new GitLensWidget(m_toolView);
+                lay->addWidget(m_gitLens);
+
+                if (auto *ed = KTextEditor::Editor::instance()) {
+                    m_gitLens->applyTheme(ed->theme());
+                    connect(ed, &KTextEditor::Editor::configChanged, this, [this]() {
+                        if (auto *e = KTextEditor::Editor::instance()) {
+                            const auto theme = e->theme();
+                            if (m_gitLens) {
+                                m_gitLens->applyTheme(theme);
+                            }
+                            for (const QPointer<GitDiffWidget> &dw : std::as_const(m_diffTabs)) {
+                                if (dw) {
+                                    dw->applyTheme(theme);
+                                }
+                            }
+                        }
+                    });
+                }
+
+                connect(m_gitLens, &GitLensWidget::toggleBlameGutterRequested, this, &BlameWindow::toggleActiveBlameGutter);
+                connect(m_gitLens, &GitLensWidget::openFileRequested, this, [this](const QString &absPath) {
+                    if (m_window && !absPath.isEmpty()) {
+                        m_window->openUrl(QUrl::fromLocalFile(absPath));
+                    }
+                });
+                connect(m_gitLens, &GitLensWidget::openDiffTabRequested, this, &BlameWindow::openDiffTab);
+                connect(m_gitLens, &GitLensWidget::openRevisionContentRequested, this, &BlameWindow::openRevisionDocument);
+                connect(m_gitLens, &GitLensWidget::repoMutated, this, [this]() {
+                    for (auto it = m_blameViews.begin(); it != m_blameViews.end(); ++it) {
+                        if (it.value()) {
+                            it.value()->triggerRefresh();
+                        }
+                    }
+                });
+            }
+
+            // 2. Register Kate actions
+            auto *ac = actionCollection();
+            auto *showPanelAct = ac->addAction(QStringLiteral("kate_gitlens_show"));
+            showPanelAct->setText(QStringLiteral("GitLens: Show GitLens Panel"));
+            showPanelAct->setIcon(icon);
+            ac->setDefaultShortcut(showPanelAct, QKeySequence(QStringLiteral("Alt+Shift+G")));
+            connect(showPanelAct, &QAction::triggered, this, [this]() {
+                if (m_window && m_toolView) {
+                    m_window->showToolView(m_toolView);
+                }
+            });
+
+            auto *toggleGutterAct = ac->addAction(QStringLiteral("kate_gitlens_toggle_gutter"));
+            toggleGutterAct->setText(QStringLiteral("GitLens: Toggle File Blame Heatmap"));
+            toggleGutterAct->setIcon(QIcon::fromTheme(QStringLiteral("view-history")));
+            ac->setDefaultShortcut(toggleGutterAct, QKeySequence(QStringLiteral("Alt+Shift+B")));
+            connect(toggleGutterAct, &QAction::triggered, this, &BlameWindow::toggleActiveBlameGutter);
+
+            auto *fileHistAct = ac->addAction(QStringLiteral("kate_gitlens_file_history"));
+            fileHistAct->setText(QStringLiteral("GitLens: Show Active File History"));
+            fileHistAct->setIcon(QIcon::fromTheme(QStringLiteral("view-history")));
+            connect(fileHistAct, &QAction::triggered, this, [this]() {
+                if (m_window && m_toolView && m_gitLens) {
+                    m_window->showToolView(m_toolView);
+                    m_gitLens->showFileHistoryTab(false);
+                }
+            });
+
+            auto *lineHistAct = ac->addAction(QStringLiteral("kate_gitlens_line_history"));
+            lineHistAct->setText(QStringLiteral("GitLens: Show Current Line History"));
+            lineHistAct->setIcon(QIcon::fromTheme(QStringLiteral("view-history")));
+            connect(lineHistAct, &QAction::triggered, this, [this]() {
+                if (m_window && m_toolView && m_gitLens) {
+                    m_window->showToolView(m_toolView);
+                    m_gitLens->showFileHistoryTab(true);
+                }
+            });
+
+            auto *diffHeadAct = ac->addAction(QStringLiteral("kate_gitlens_diff_head"));
+            diffHeadAct->setText(QStringLiteral("GitLens: Compare Active File with HEAD"));
+            diffHeadAct->setIcon(QIcon::fromTheme(QStringLiteral("vcs-diff")));
+            connect(diffHeadAct, &QAction::triggered, this, [this]() {
+                if (!m_window || !m_gitLens) {
+                    return;
+                }
+                KTextEditor::View *v = m_window->activeView();
+                if (!v || !v->document() || !v->document()->url().isLocalFile()) {
+                    return;
+                }
+                const QString abs = v->document()->url().toLocalFile();
+                const QString root = GitEngine::findRepoRoot(abs);
+                const QString rel = GitEngine::relativePathInRepo(root, abs);
+                if (!rel.isEmpty()) {
+                    m_gitLens->compareCommitWithWorking(QStringLiteral("HEAD"), rel);
+                }
+            });
+
+            if (m_window->guiFactory()) {
+                m_window->guiFactory()->addClient(this);
+            }
+
+            connect(m_window, &KTextEditor::MainWindow::viewChanged, this, &BlameWindow::onActiveViewChanged);
+            connect(m_window, &KTextEditor::MainWindow::widgetRemoved, this, [this](QWidget *w) {
+                if (auto *dw = qobject_cast<GitDiffWidget *>(w)) {
+                    m_diffTabs.removeAll(dw);
+                }
+            });
+        }
+
+        // 3. Attach inline blame + gutter support to every view
         const auto addView = [this](KTextEditor::View *view) {
-            if (view && !m_views.contains(view)) {
-                m_views.insert(view);
-                connect(view, &QObject::destroyed, this, [this, view] { m_views.remove(view); });
-                new BlameView(view, this);
+            if (view && !m_blameViews.contains(view)) {
+                auto *bv = new BlameView(view, this);
+                m_blameViews.insert(view, bv);
+                connect(view, &QObject::destroyed, this, [this, view] { m_blameViews.remove(view); });
+                connect(bv, &BlameView::showCommitRequested, this, [this](KTextEditor::View *v, const QString &hash) {
+                    if (!m_gitLens || !m_window || !m_toolView) {
+                        return;
+                    }
+                    syncActiveViewToGitLens(v);
+                    m_window->showToolView(m_toolView);
+                    m_gitLens->inspectCommit(hash);
+                });
+                connect(bv, &BlameView::compareWithWorkingRequested, this, [this](KTextEditor::View *v, const QString &hash) {
+                    if (!m_gitLens || !v || !v->document() || !v->document()->url().isLocalFile()) {
+                        return;
+                    }
+                    syncActiveViewToGitLens(v);
+                    const QString abs = v->document()->url().toLocalFile();
+                    const QString rel = GitEngine::relativePathInRepo(GitEngine::findRepoRoot(abs), abs);
+                    if (!rel.isEmpty()) {
+                        m_gitLens->compareCommitWithWorking(hash, rel);
+                    }
+                });
+                connect(bv, &BlameView::fileHistoryRequested, this, [this](KTextEditor::View *v) {
+                    if (!m_gitLens || !m_window || !m_toolView) {
+                        return;
+                    }
+                    syncActiveViewToGitLens(v);
+                    m_window->showToolView(m_toolView);
+                    m_gitLens->showFileHistoryTab(false);
+                });
+                connect(bv, &BlameView::cursorLineChanged, this, [this](KTextEditor::View *v, int line) {
+                    if (m_gitLens && m_window && m_window->activeView() == v) {
+                        m_gitLens->setActiveCursorLine(line);
+                    }
+                });
+                connect(bv, &BlameView::documentSaved, this, [this](KTextEditor::View *v) {
+                    if (m_gitLens && m_window && m_window->activeView() == v) {
+                        m_gitLens->refreshAll();
+                    }
+                });
             }
         };
-        connect(window, &KTextEditor::MainWindow::viewCreated, this, addView);
-        for (auto *view : window->views()) {
-            addView(view);
+        if (m_window) {
+            connect(m_window, &KTextEditor::MainWindow::viewCreated, this, addView);
+            for (auto *view : m_window->views()) {
+                addView(view);
+            }
+            if (auto *active = m_window->activeView()) {
+                onActiveViewChanged(active);
+            }
         }
     }
 
+    ~BlameWindow() override
+    {
+        if (m_window && m_window->guiFactory()) {
+            m_window->guiFactory()->removeClient(this);
+        }
+        const auto tabs = m_diffTabs;
+        m_diffTabs.clear();
+        for (const QPointer<GitDiffWidget> &dw : tabs) {
+            if (dw && m_window) {
+                m_window->removeWidget(dw);
+            }
+        }
+        delete m_toolView.data();
+    }
+
 private:
-    QSet<KTextEditor::View *> m_views;
+    void syncActiveViewToGitLens(KTextEditor::View *view)
+    {
+        if (!m_gitLens || !view || !view->document()) {
+            return;
+        }
+        if (view->document()->url().isLocalFile()) {
+            m_gitLens->setActiveDocument(view->document()->url().toLocalFile(), view->cursorPosition().line());
+        }
+        if (BlameView *bv = m_blameViews.value(view).data()) {
+            m_gitLens->setBlameGutterChecked(bv->isGutterEnabled());
+        }
+    }
+
+    void onActiveViewChanged(KTextEditor::View *view)
+    {
+        syncActiveViewToGitLens(view);
+    }
+
+    void toggleActiveBlameGutter()
+    {
+        if (!m_window) {
+            return;
+        }
+        KTextEditor::View *v = m_window->activeView();
+        if (!v) {
+            return;
+        }
+        if (BlameView *bv = m_blameViews.value(v).data()) {
+            const bool next = !bv->isGutterEnabled();
+            bv->setGutterEnabled(next);
+            if (m_gitLens) {
+                m_gitLens->setBlameGutterChecked(next);
+            }
+        }
+    }
+
+    void openDiffTab(const QString &title, const QString &subtitle, const QString &diffText, const QString &commitHash)
+    {
+        if (!m_window) {
+            return;
+        }
+        auto *dw = new GitDiffWidget(false);
+        if (auto *ed = KTextEditor::Editor::instance()) {
+            dw->applyTheme(ed->theme());
+        }
+        dw->setDiffContent(title, subtitle, diffText, commitHash);
+        if (m_window->addWidget(dw)) {
+            m_diffTabs.append(dw);
+            m_window->activateWidget(dw);
+        } else {
+            dw->deleteLater();
+        }
+    }
+
+    void openRevisionDocument(const QString &suggestedName, const QString &content)
+    {
+        if (!m_window) {
+            return;
+        }
+        if (KTextEditor::View *v = m_window->openUrl(QUrl())) {
+            if (auto *doc = v->document()) {
+                doc->setText(content);
+                doc->setReadWrite(false);
+                doc->setModified(false);
+                Q_UNUSED(suggestedName);
+            }
+        }
+    }
+
+    QPointer<KTextEditor::MainWindow> m_window;
+    QPointer<QWidget> m_toolView;
+    QPointer<GitLensWidget> m_gitLens;
+    QHash<KTextEditor::View *, QPointer<BlameView>> m_blameViews;
+    QList<QPointer<GitDiffWidget>> m_diffTabs;
 };
 
 class BlamePlugin : public KTextEditor::Plugin
@@ -549,7 +1027,7 @@ public:
 
     QObject *createView(KTextEditor::MainWindow *window) override
     {
-        return new BlameWindow(window, this);
+        return new BlameWindow(window, this, this);
     }
 };
 

@@ -1,7 +1,7 @@
 # Kate 6 Plugins & Themes Pack (`kate-plugins`)
 
 > **Turn KDE Kate into a fast, native IDE — without Electron or QtWebEngine.**
-> A modular collection of **C++ / Qt 6 / KDE Frameworks 6** plugins, themes, window color schemes, and icons: an interactive **Jupyter Notebook (`.ipynb`) editor & Python runner**, **live Markdown preview**, **native PDF Viewer**, **inline Git Blame**, **inline LSP diagnostics**, **AI Copilot** (Ghost Text, Chat, Agent mode, and Inline Edit), **Podman & Docker Containers manager**, **Custom Cursor** (VS Code-style color & blink animations), **LSP Semantic Colors**, **VS Code-style File Explorer**, **Python Environment Selector**, **TODO Tree**, **Signature Help**, optional **VS Code keybindings**, and the **Aurora Obsidian / Aurora Daylight** visual suite.
+> A modular collection of **C++ / Qt 6 / KDE Frameworks 6** plugins, themes, window color schemes, and icons: an interactive **Jupyter Notebook (`.ipynb`) editor & Python runner**, **live Markdown preview**, **native PDF Viewer**, **GitLens-style Git suite** (Inline Blame, Heatmap gutter, Commit Graph, File/Line History, Changes & Diff), **inline LSP diagnostics**, **AI Copilot** (Ghost Text, Chat, Agent mode, and Inline Edit), **Podman & Docker Containers manager**, **Custom Cursor** (VS Code-style color & blink animations), **LSP Semantic Colors**, **VS Code-style File Explorer**, **Python Environment Selector**, **TODO Tree**, **Signature Help**, optional **VS Code keybindings**, and the **Aurora Obsidian / Aurora Daylight** visual suite.
 
 Install everything with one command (user-local, no `sudo`), or pick only the components you want with `./install.sh --only <name>`.
 
@@ -31,7 +31,7 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 - [Overview](#overview)
 - [1. Jupyter Notebook Editor & Runner (`kate-ipynb-preview`)](#1-jupyter-notebook-editor--runner-kate-ipynb-preview)
 - [2. Live Markdown Preview (`kate-markdown-preview`)](#2-live-markdown-preview-kate-markdown-preview)
-- [3. Inline Git Blame (`kate-git-blame`)](#3-inline-git-blame-kate-git-blame)
+- [3. GitLens — Inline Blame, Graph & History (`kate-git-blame`)](#3-gitlens--inline-blame-graph--history-kate-git-blame)
 - [4. Inline LSP Diagnostics (`kate-inline-diagnostics`)](#4-inline-lsp-diagnostics-kate-inline-diagnostics)
 - [5. Kate Copilot — AI Ghost Text, Chat & Inline Edit (`kate-copilot`)](#5-kate-copilot--ai-ghost-text-chat--inline-edit-kate-copilot)
 - [6. VS Code-style File Explorer (`kate-file-explorer`)](#6-vs-code-style-file-explorer-kate-file-explorer)
@@ -59,7 +59,7 @@ Tested on **Kate 26.12.0**, **KDE Frameworks 6.33**, and **Qt 6.12** (Linux / Wa
 |---|---|---|---|
 | `kate-ipynb-preview` | `KTextEditor::Plugin` | Full VS Code-style `.ipynb` editor, Python runner (`ipykernel` or built-in), autocomplete, plots & pandas tables | Qt 6, KF6, Python 3 (`ipykernel` optional) |
 | `kate-markdown-preview` | `KTextEditor::Plugin` | Live GFM Markdown preview with Kate syntax highlighting & scroll sync | Qt 6, KF6 (no WebEngine needed) |
-| `kate-git-blame` | `KTextEditor::Plugin` | Inline Git blame annotation on current line + hover commit card | Qt 6, KF6, `git` |
+| `kate-git-blame` | `KTextEditor::Plugin` | **GitLens-style Git suite**: inline blame + actionable hover card, File Blame Heatmap gutter (`Alt+Shift+B`), colored Commit Graph sidebar (`Alt+Shift+G`), File & Line History, Working Changes staging/commit, Branches/Tags/Stashes & colored Diff viewer | Qt 6 (`Concurrent`), KF6 (`SyntaxHighlighting`, `XmlGui`), `git` |
 | `kate-inline-diagnostics` | `KTextEditor::Plugin` | Inline LSP error/warning annotations + hover card | Qt 6, KF6 |
 | `kate-vscode-keybindings` | `KTextEditor::Plugin` | *Optional.* VS Code shortcuts (duplicate/move/delete line, multicursor, comments, LSP, quick open…) mapped to native Kate actions, also in notebook cells | Qt 6, KF6 |
 | `kate-copilot` | `KTextEditor::Plugin` + Python backend | Inline Ghost Text, context-aware Chat (rich Markdown, native `KSyntaxHighlighting` code cards, live editor theme sync, Diff Approval & Agent mode), Inline Edit (`Ctrl+Alt+I`), **Fix with AI** in LSP `Show fixes`, Aurora sidebar icons, and Terminal `+`/split buttons | Qt 6 (`Network`), KF6 (`SyntaxHighlighting`, `XmlGui`), Python 3 |
@@ -113,13 +113,19 @@ Fast, lightweight Markdown renderer built directly on Qt's `md4c` parser (`QText
 
 ---
 
-## 3. Inline Git Blame (`kate-git-blame`)
+## 3. GitLens — Inline Blame, Graph & History (`kate-git-blame`)
 
-Lightweight native Git blame plugin for Kate 6:
+Native **VS Code GitLens-style** Git suite for Kate 6 (zero Electron / zero WebEngine):
 
-- Displays commit author, date/time, and commit summary inline at the end of the active cursor line for Git-tracked files.
-- Shows uncommitted/edited lines as **Uncommitted** even before saving.
-- Hovering over the annotation opens a detailed card with the full commit hash, author email, timestamp, and initials avatar (100% local, zero external requests).
+- **Inline Blame & Actionable Hover Card:** displays commit author, date/time, and commit summary inline at the end of the active line (**Uncommitted** for unsaved edits); hovering opens a commit card with initials avatar, relative age badge, async commit stats, and quick actions (**Show Commit**, **Compare**, **History**, **Copy SHA**).
+- **File Blame Heatmap Gutter (`Alt+Shift+B`):** native `AnnotationModel` gutter collapsing consecutive lines from the same commit with a color-coded age heatmap bar (green for uncommitted, warm amber/orange for recent commits, cool blue/slate for older code).
+- **GitLens Sidebar (`Alt+Shift+G`):**
+  - **Commits (Graph):** custom-painted colored multi-lane branch/merge graph with ref pills (`HEAD`, branches, tags), live commit search, changed files list (`+ins −del`), and inline/full-tab colored Diff viewer.
+  - **File & Line History:** auto-follows the active document (`git log --follow`) with a **Line** toggle (`git log -L`), **Compare with Working Tree**, and **Open File at This Revision**.
+  - **Changes:** Staged / Unstaged / Untracked tree with live diff preview, **Stage / Unstage / Stage All / Discard**, and quick inline **Commit**.
+  - **Refs:** Local & Remote branches (**Checkout**, **Create Branch…**), Tags, and Stashes (**Show Diff**, **Apply**, **Pop**, **Drop**).
+
+Full details: [`kate-git-blame/README.md`](kate-git-blame/README.md).
 
 ---
 
@@ -430,7 +436,7 @@ cp -a icons/* ~/.local/share/icons/
 2. Go to **Settings → Configure Kate → Plugins** and check:
    - **Jupyter Notebook Preview**
    - **Markdown Preview**
-   - **Inline Git Blame** *(optional: uncheck Kate's built-in Git Blame to avoid duplicate inline hints)*
+   - **GitLens — Inline Blame, Graph & History** *(optional: uncheck Kate's built-in Git Blame to avoid duplicate inline hints)*
    - **Inline LSP Diagnostics** *(recommended alongside **LSP Client**)*
    - **Kate Copilot**
    - **File Explorer (VS Code)**

@@ -1,30 +1,28 @@
-# Inline Git Blame for Kate
+# GitLens — Inline Blame, Graph & History (`kate-git-blame`)
 
-Native plugin for Kate 6. Displays the commit author, date, time, and summary
-at the end of the line where the cursor is located for local Git-tracked files.
-Hovering over the annotation shows a card with the full commit hash, author
-email, and commit timestamp. The card remains visible while the pointer stays
-over the annotation or the card. The avatar uses the author's initials without
-sending data to external services, and displays the Git icon when available in
-the active icon theme. Modified lines appear as "Uncommitted", even before
-saving. Results update automatically when editing or saving.
+Native **VS Code GitLens-style** Git suite for KDE Kate 6 (C++ / Qt 6 / KF6, zero Electron / zero WebEngine).
 
-## Build
+## Features
 
-Requires CMake, a C++ compiler, Qt 6, and the KDE Frameworks 6 KTextEditor and
-KCoreAddons development packages.
+- **Inline Git Blame & Actionable Hover Card**:
+  - Shows commit author, timestamp, and summary inline at the end of the active line (`Uncommitted` for unsaved/uncommitted edits).
+  - Hovering opens a rich commit card with author initials avatar, relative age badge, async commit stats (`N files changed, +X −Y`), and one-click actions: **Show Commit**, **Compare** (with working tree), **History**, and **Copy SHA**.
+- **File Blame Heatmap Gutter (`Alt+Shift+B`)**:
+  - Toggleable per-file blame gutter using Kate's native `AnnotationModel` + `AbstractAnnotationItemDelegate`.
+  - Automatically collapses consecutive lines from the same commit and draws a **color-coded age heatmap bar** (green for uncommitted, warm amber/orange for recent commits, cool blue/slate for older commits).
+  - Click any gutter line to inspect its commit, or right-click for **Show Commit / Compare / Copy SHA**.
+- **GitLens Sidebar (`Alt+Shift+G`)**:
+  - **Repository Header**: current branch pill, upstream ahead/behind counters (`↑N ↓M`), dirty file count, **Blame Heatmap** toggle, and refresh.
+  - **Commits (Graph)**: custom-painted colored multi-lane commit graph (smooth Bezier branch/merge lines, ref pills for `HEAD`, branches, and tags), live search/filter, changed files list (`A`/`M`/`D`/`R` + `+ins −del`), and inline colored diff inspector.
+  - **File & Line History**: automatically tracks the active Kate file (`git log --follow`) and includes a **Line** toggle (`git log -L`) to see every commit that touched the active cursor line, plus **Compare with Working Tree** and **Open File at This Revision**.
+  - **Changes (Status & Quick Commit)**: staged, unstaged, and untracked files with live diff preview, **Stage / Unstage / Stage All / Discard**, and an inline **Commit** box.
+  - **Refs**: local & remote branches (**Checkout**, **Create Branch…**), tags, and stashes (**Show Diff**, **Apply**, **Pop**, **Drop**).
+- **Colored Diff Viewer**: inline preview in the sidebar plus one-click **Open Diff in Full Editor Tab**, synchronized with your active Kate color theme.
 
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
-cmake --build build
-ctest --test-dir build --output-on-failure
-sudo cmake --install build
+## Install
+
+```bash
+./install.sh --user --only kate-git-blame
 ```
 
-Restart Kate and enable **Inline Git Blame** under Settings > Configure Kate >
-Plugins. Disable Kate's built-in Git Blame plugin if you do not want duplicate
-annotations.
-
-This plugin works with local files tracked by Git. No annotations are shown for
-files outside a repository or not yet tracked. Git errors are logged to Kate's
-output.
+Restart Kate and enable **GitLens — Inline Blame, Graph & History** under *Settings → Configure Kate → Plugins*.
