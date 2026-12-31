@@ -62,6 +62,8 @@ enum SessionRoles {
     RoleSessionFiles,
     RoleSessionSubtitle,
     RoleSessionWorkspace,
+    RoleSessionAdded,
+    RoleSessionRemoved,
     RoleSessionActive,
 };
 
@@ -122,6 +124,8 @@ public:
         const QStringList files = index.data(RoleSessionFiles).toStringList();
         const QString subtitle = index.data(RoleSessionSubtitle).toString();
         const QString wsTag = index.data(RoleSessionWorkspace).toString();
+        const int totalAdded = index.data(RoleSessionAdded).toInt();
+        const int totalRemoved = index.data(RoleSessionRemoved).toInt();
 
         const int padLeft = r.left() + 11;
         const int padRight = r.right() - 8;
@@ -215,7 +219,7 @@ public:
             y += 20;
         }
 
-        // 4. Bottom metadata row: relative time + msg count on left, optional repo/model pill on right
+        // 4. Bottom metadata row: relative time + msg count on left, optional +N -M diff badge & repo pill on right
         QFont subFont = option.font;
         subFont.setPixelSize(10);
         painter->setFont(subFont);
@@ -225,14 +229,42 @@ public:
         if (!wsTag.isEmpty()) {
             const QString elidedWs = subFm.elidedText(wsTag, Qt::ElideRight, 76);
             const int pillW = subFm.horizontalAdvance(elidedWs) + 10;
-            if (padRight - pillW - 8 > padLeft + 44) {
-                const QRect pillRect(padRight - pillW, r.bottom() - 19, pillW, 15);
+            if (subRight - pillW - 8 > padLeft + 44) {
+                const QRect pillRect(subRight - pillW, r.bottom() - 19, pillW, 15);
                 painter->setPen(Qt::NoPen);
                 painter->setBrush(ep.inlineCodeBg);
                 painter->drawRoundedRect(pillRect, 4, 4);
                 painter->setPen(ep.inlineCodeFg);
                 painter->drawText(pillRect, Qt::AlignCenter, elidedWs);
-                subRight = pillRect.left() - 6;
+                subRight = pillRect.left() - 5;
+            }
+        }
+
+        if (totalAdded > 0 || totalRemoved > 0) {
+            QFont statFont = option.font;
+            statFont.setPixelSize(10);
+            statFont.setWeight(QFont::Bold);
+            const QFontMetrics statFm(statFont);
+            const QString addStr = QStringLiteral("+%1").arg(totalAdded);
+            const QString remStr = QStringLiteral("-%1").arg(totalRemoved);
+            const int addW = statFm.horizontalAdvance(addStr);
+            const int remW = statFm.horizontalAdvance(remStr);
+            const int gap = 4;
+            const int pillW = addW + gap + remW + 10;
+            if (subRight - pillW - 6 > padLeft + 38) {
+                const QRect statRect(subRight - pillW, r.bottom() - 19, pillW, 15);
+                painter->setPen(QPen(ep.border, 0.8));
+                painter->setBrush(ep.inputBg);
+                painter->drawRoundedRect(statRect, 4, 4);
+                painter->setFont(statFont);
+                painter->setPen(ep.successFg);
+                painter->drawText(QRect(statRect.left() + 5, statRect.top(), addW, statRect.height()),
+                                  Qt::AlignLeft | Qt::AlignVCenter, addStr);
+                painter->setPen(ep.errorFg);
+                painter->drawText(QRect(statRect.left() + 5 + addW + gap, statRect.top(), remW, statRect.height()),
+                                  Qt::AlignLeft | Qt::AlignVCenter, remStr);
+                painter->setFont(subFont);
+                subRight = statRect.left() - 6;
             }
         }
 
@@ -2092,11 +2124,16 @@ void ChatWidget::refreshSessionsList()
         item->setData(RoleSessionSubtitle, sub);
         // Only show repo badge when viewing All repos (in single-repo view the header already shows it)
         item->setData(RoleSessionWorkspace, m_showAllReposSessions ? wsName : QString());
+        item->setData(RoleSessionAdded, s.totalAdded);
+        item->setData(RoleSessionRemoved, s.totalRemoved);
         item->setData(RoleSessionActive, isActive);
 
         QString tip = s.title;
         if (!s.summary.isEmpty()) {
             tip.append(QStringLiteral("\n\n%1").arg(s.summary));
+        }
+        if (s.totalAdded > 0 || s.totalRemoved > 0) {
+            tip.append(QStringLiteral("\n\nEdited: +%1 / -%2 lines").arg(s.totalAdded).arg(s.totalRemoved));
         }
         if (!s.files.isEmpty()) {
             tip.append(QStringLiteral("\n\nFiles: %1").arg(s.files.join(QStringLiteral(", "))));
@@ -3316,21 +3353,42 @@ void ChatWidget::onAnchorClicked(const QUrl &url)
     const QString action = url.host();
     const QString param = url.path().mid(1);
     if (action == QStringLiteral("openfile")) {
-        const QUrlQuery q(url);
-        const QString targetPath = QUrl::fromPercentEncoding(q.queryItemValue(QStringLiteral("path"), QUrl::FullyEncoded).toUtf8());
-        const int line = qMax(1, q.queryItemValue(QStringLiteral("line")).toInt());
+        // Format: copilot://openfile/<line>/<base64urlPath>
+        const QStringList parts = param.split(QLatin1Char('/'));
+        int line = 1;
+        QString targetPath;
+        if (parts.size() >= 2) {
+            line = qMax(1, parts.at(0).toInt());
+            targetPath = QString::fromUtf8(QByteArray::fromBase64(parts.at(1).toLatin1(), QByteArray::Base64UrlEncoding));
+        } else {
+            const QUrlQuery q(url);
+            targetPath = QUrl::fromPercentEncoding(q.queryItemValue(QStringLiteral("path"), QUrl::FullyEncoded).toUtf8());
+            line = qMax(1, q.queryItemValue(QStringLiteral("line")).toInt());
+        }
         if (!targetPath.isEmpty()) {
             openCitedFile(targetPath, line);
         }
         return;
     }
     if (action == QStringLiteral("opendiff")) {
-        const QUrlQuery q(url);
-        const QString targetPath = QUrl::fromPercentEncoding(q.queryItemValue(QStringLiteral("path"), QUrl::FullyEncoded).toUtf8());
-        bool okTurn = false;
-        const int turnIdx = q.queryItemValue(QStringLiteral("turn")).toInt(&okTurn);
+        // Format: copilot://opendiff/<turnIdx>/<base64urlPath>
+        const QStringList parts = param.split(QLatin1Char('/'));
+        int turnIdx = -1;
+        QString targetPath;
+        if (parts.size() >= 2) {
+            bool okTurn = false;
+            const int parsed = parts.at(0).toInt(&okTurn);
+            turnIdx = okTurn ? parsed : -1;
+            targetPath = QString::fromUtf8(QByteArray::fromBase64(parts.at(1).toLatin1(), QByteArray::Base64UrlEncoding));
+        } else {
+            const QUrlQuery q(url);
+            targetPath = QUrl::fromPercentEncoding(q.queryItemValue(QStringLiteral("path"), QUrl::FullyEncoded).toUtf8());
+            bool okTurn = false;
+            const int parsed = q.queryItemValue(QStringLiteral("turn")).toInt(&okTurn);
+            turnIdx = okTurn ? parsed : -1;
+        }
         if (!targetPath.isEmpty()) {
-            openCitedFileDiff(targetPath, okTurn ? turnIdx : -1);
+            openCitedFileDiff(targetPath, turnIdx);
         }
         return;
     }

@@ -1404,9 +1404,11 @@ QString renderMarkdownToHtml(const QString &markdown,
                 const QString dirPart = QFileInfo(relPath).path();
                 const bool hasSubdir = !dirPart.isEmpty() && dirPart != QStringLiteral(".");
 
-                const QString encPath = QString::fromLatin1(QUrl::toPercentEncoding(relPath));
-                const QString openUrl = QStringLiteral("copilot://openfile/go?path=%1&line=%2").arg(encPath).arg(jumpLine);
-                const QString diffUrl = QStringLiteral("copilot://opendiff/go?path=%1&turn=%2").arg(encPath).arg(turnIndex);
+                // URL-safe Base64 avoids '%' sequences (e.g. %2F) being corrupted by chained QString::arg()
+                const QString b64Path = QString::fromLatin1(
+                    relPath.toUtf8().toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+                const QString openUrl = QStringLiteral("copilot://openfile/%1/%2").arg(jumpLine).arg(b64Path);
+                const QString diffUrl = QStringLiteral("copilot://opendiff/%1/%2").arg(turnIndex).arg(b64Path);
 
                 QString spanPill;
                 if (!lineSpan.isEmpty()) {

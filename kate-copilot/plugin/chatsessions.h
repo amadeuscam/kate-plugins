@@ -43,6 +43,8 @@ struct SessionSummary {
     qint64 createdAt = 0; // epoch secs
     qint64 updatedAt = 0; // epoch secs
     int messageCount = 0;
+    int totalAdded = 0;
+    int totalRemoved = 0;
 };
 
 struct SessionData {

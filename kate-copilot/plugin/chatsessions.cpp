@@ -96,12 +96,20 @@ SessionData parseSessionJson(const QJsonObject &obj, const QString &fallbackId)
     }
 
     int msgCount = 0;
+    int totalAdd = 0;
+    int totalRem = 0;
     for (const StoredTurn &t : std::as_const(data.turns)) {
         if (t.role == QStringLiteral("user") || t.role == QStringLiteral("assistant")) {
             ++msgCount;
         }
+        for (const StoredFileDiff &fd : t.fileDiffs) {
+            totalAdd += qMax(0, fd.addedLines);
+            totalRem += qMax(0, fd.removedLines);
+        }
     }
     data.meta.messageCount = obj.value(QStringLiteral("message_count")).toInt(msgCount);
+    data.meta.totalAdded = totalAdd;
+    data.meta.totalRemoved = totalRem;
     if (data.meta.title.trimmed().isEmpty()) {
         for (const StoredTurn &t : std::as_const(data.turns)) {
             if (t.role == QStringLiteral("user") && !t.content.trimmed().isEmpty()) {
