@@ -1173,7 +1173,7 @@ QString renderMarkdownToHtml(const QString &markdown,
                 ? QStringLiteral("1 word")
                 : QStringLiteral("%1 words").arg(wordCount);
 
-            if (!closed) {
+            if (!closed && isStreaming) {
                 // Hidden by default with a sleek animated Thinking bar; user can click Show ▾ anytime to watch live
                 out.append(renderThinkingStatusHtml(pal, animFrame, wordStats, turnIndex, expandThinking, rawThink));
             } else if (!expandThinking) {

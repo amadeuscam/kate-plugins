@@ -1922,11 +1922,16 @@ void ChatWidget::saveCurrentSession()
     }
 
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    if (m_currentSessionId.isEmpty()) {
+    const bool isNewSession = m_currentSessionId.isEmpty();
+    if (isNewSession) {
         m_currentSessionId = KateCopilotSessions::SessionStore::generateSessionId();
         m_currentSessionCreatedAt = now;
-    }
-    if (m_currentSessionWorkspace.isEmpty()) {
+        // Always bind a brand-new session to the actual active file/repo at send time
+        m_currentSessionWorkspace = KateCopilotSessions::SessionStore::normalizeWorkspaceKey(currentWorkspaceDir());
+        if (!m_currentSessionWorkspace.isEmpty()) {
+            m_activeWorkspaceKey = m_currentSessionWorkspace;
+        }
+    } else if (m_currentSessionWorkspace.isEmpty()) {
         m_currentSessionWorkspace = KateCopilotSessions::SessionStore::normalizeWorkspaceKey(currentWorkspaceDir());
     }
     if (m_currentSessionTitle.trimmed().isEmpty()) {

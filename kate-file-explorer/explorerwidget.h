@@ -97,6 +97,7 @@ private:
     QLineEdit *m_filterEdit = nullptr;
     ExplorerItemDelegate *m_delegate = nullptr;
     ExplorerTreeView *m_tree = nullptr;
+    QWidget *m_emptyState = nullptr;
     QLabel *m_statusLabel = nullptr;
 
     QString m_rootPath;

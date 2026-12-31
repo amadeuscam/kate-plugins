@@ -36,6 +36,7 @@
 #include <QMessageBox>
 #include <QPalette>
 #include <QProcess>
+#include <QPushButton>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTabWidget>
@@ -206,6 +207,32 @@ ExplorerWidget::ExplorerWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
 
     rootLayout->addWidget(m_tree, 1);
 
+    // Clean VS Code-style empty state when Kate opens with no repository/folder selected yet
+    m_emptyState = new QWidget(this);
+    auto *emptyLay = new QVBoxLayout(m_emptyState);
+    emptyLay->setContentsMargins(16, 28, 16, 28);
+    emptyLay->setSpacing(10);
+    emptyLay->addStretch();
+
+    auto *emptyTitle = new QLabel(QStringLiteral("<b>No folder open</b>"), m_emptyState);
+    emptyTitle->setAlignment(Qt::AlignCenter);
+    emptyLay->addWidget(emptyTitle);
+
+    auto *emptyDesc = new QLabel(
+        QStringLiteral("Select a repository from the Welcome page or open a folder to browse files."),
+        m_emptyState);
+    emptyDesc->setAlignment(Qt::AlignCenter);
+    emptyDesc->setWordWrap(true);
+    emptyDesc->setStyleSheet(QStringLiteral("font-size: 11px; opacity: 0.78;"));
+    emptyLay->addWidget(emptyDesc);
+
+    auto *emptyOpenBtn = new QPushButton(QIcon::fromTheme(QStringLiteral("folder-open")), QStringLiteral("Open Folder…"), m_emptyState);
+    connect(emptyOpenBtn, &QPushButton::clicked, this, &ExplorerWidget::openFolderDialog);
+    emptyLay->addWidget(emptyOpenBtn, 0, Qt::AlignHCenter);
+    emptyLay->addStretch();
+    m_emptyState->setVisible(false);
+    rootLayout->addWidget(m_emptyState, 1);
+
     // Compact transient status label (warnings / confirmations)
     m_statusLabel = new QLabel(this);
     m_statusLabel->setWordWrap(true);
@@ -318,19 +345,19 @@ ExplorerWidget::ExplorerWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
         }
     });
 
-    // Initialize root from Kate's active project, active document, saved setting, or home directory
-    const QString savedRoot = settings.value(QStringLiteral("lastRoot")).toString();
+    // Initialize root ONLY from an active Kate project or an already-open local document.
+    // Never auto-open a previous folder on startup so the Welcome page remains the clean entry point.
     onKateProjectChanged();
     if (m_rootPath.isEmpty()) {
         syncRootWithActiveDocument(true);
     }
     if (m_rootPath.isEmpty()) {
-        if (!savedRoot.isEmpty() && QFileInfo(savedRoot).isDir() && FileOps::normalizeCleanPath(savedRoot) != FileOps::normalizeCleanPath(QDir::homePath())) {
-            setRootPath(savedRoot, false);
-            m_rootIsFallback = true;
-        } else {
-            setRootPath(QDir::homePath(), false);
-            m_rootIsFallback = true;
+        m_rootBtn->setText(QStringLiteral("No folder open"));
+        m_rootBtn->setToolTip(QStringLiteral("Click to open a folder or repository"));
+        m_filterEdit->setVisible(false);
+        m_tree->setVisible(false);
+        if (m_emptyState) {
+            m_emptyState->setVisible(true);
         }
     }
     // Sync open-document highlights after initial root setup
@@ -407,11 +434,23 @@ QString ExplorerWidget::detectProjectRoot(const QString &filePath)
         return QString();
     }
     QFileInfo fi(filePath);
-    QDir dir = fi.isDir() ? QDir(fi.absoluteFilePath()) : fi.absoluteDir();
-    const QString fallback = dir.absolutePath();
+    const QString startDir = fi.isDir() ? fi.absoluteFilePath() : fi.absoluteDir().absolutePath();
+
+    // Pass 1: always prefer enclosing .git root (handles monorepos & nested subpackages)
+    QDir gitDir(startDir);
+    for (int depth = 0; depth < 12; ++depth) {
+        if (gitDir.exists(QStringLiteral(".git"))) {
+            return gitDir.absolutePath();
+        }
+        if (!gitDir.cdUp()) {
+            break;
+        }
+    }
+
+    // Pass 2: fallback to project manifest root when not inside a git repo
+    QDir dir(startDir);
     for (int depth = 0; depth < 10; ++depth) {
-        if (dir.exists(QStringLiteral(".git"))
-            || dir.exists(QStringLiteral("CMakeLists.txt"))
+        if (dir.exists(QStringLiteral("CMakeLists.txt"))
             || dir.exists(QStringLiteral("pyproject.toml"))
             || dir.exists(QStringLiteral("package.json"))
             || dir.exists(QStringLiteral("Cargo.toml"))
@@ -422,7 +461,7 @@ QString ExplorerWidget::detectProjectRoot(const QString &filePath)
             break;
         }
     }
-    return fallback;
+    return startDir;
 }
 
 void ExplorerWidget::connectToKateProjectPlugin()
@@ -486,9 +525,19 @@ void ExplorerWidget::setRootPath(const QString &path, bool userPinned)
         m_rootIsFallback = false;
     }
     if (clean == m_rootPath) {
+        if (m_emptyState && m_emptyState->isVisible()) {
+            m_emptyState->setVisible(false);
+            m_filterEdit->setVisible(true);
+            m_tree->setVisible(true);
+        }
         return;
     }
     m_rootPath = clean;
+    if (m_emptyState) {
+        m_emptyState->setVisible(false);
+    }
+    m_filterEdit->setVisible(true);
+    m_tree->setVisible(true);
     m_fsModel->setExplorerRoot(m_rootPath);
     m_proxy->setExplorerRoot(m_rootPath);
     const QModelIndex srcRoot = m_fsModel->setRootPath(m_rootPath);
