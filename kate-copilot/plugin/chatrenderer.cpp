@@ -995,6 +995,106 @@ QString stabilizeStreamingTail(const QString &tailMarkdown)
     return lines.join(QLatin1Char('\n'));
 }
 
+QString renderThinkingStatusHtml(const EditorPalette &pal,
+                                 int animFrame,
+                                 const QString &wordStats,
+                                 int turnIndex,
+                                 bool expanded,
+                                 const QString &expandedBody)
+{
+    static const QStringList spinnerFrames = {
+        QStringLiteral("⠋"),
+        QStringLiteral("⠙"),
+        QStringLiteral("⠹"),
+        QStringLiteral("⠸"),
+        QStringLiteral("⠼"),
+        QStringLiteral("⠴"),
+        QStringLiteral("⠦"),
+        QStringLiteral("⠧"),
+        QStringLiteral("⠇"),
+        QStringLiteral("⠏"),
+    };
+    const int frame = qAbs(animFrame) % spinnerFrames.size();
+    const QString &spin = spinnerFrames.at(frame);
+
+    // Smooth breathing pulse (0.0 -> 1.0 -> 0.0 across 10 frames)
+    const int distFromMid = qAbs(frame - 5);
+    const qreal pulse = 1.0 - (distFromMid / 5.0);
+    const QColor barColor = blendColors(pal.accent, pal.accentBorder, 0.42 * (1.0 - pulse));
+    const QColor borderColor = blendColors(pal.border, pal.accentBorder, 0.55 * pulse);
+
+    // Smooth 3-dot traveling wave (fixed character widths -> zero horizontal jitter)
+    const int wavePos = (frame / 2) % 3;
+    const QColor dotBright = pal.accent;
+    const QColor dotMid = blendColors(pal.accent, pal.mutedFg, 0.55);
+    const QColor dotDim = pal.border;
+    auto dotColor = [&](int idx) -> QString {
+        if (idx == wavePos) {
+            return cssHex(dotBright);
+        }
+        if ((idx + 1) % 3 == wavePos) {
+            return cssHex(dotMid);
+        }
+        return cssHex(dotDim);
+    };
+    const QString dotsHtml = QStringLiteral(
+                                 "<span style=\"font-size:9px; color:%1;\">●</span>&nbsp;"
+                                 "<span style=\"font-size:9px; color:%2;\">●</span>&nbsp;"
+                                 "<span style=\"font-size:9px; color:%3;\">●</span>")
+                                 .arg(dotColor(0), dotColor(1), dotColor(2));
+
+    const QString statsHtml = wordStats.isEmpty()
+        ? QString()
+        : QStringLiteral("&nbsp;&nbsp;<span style=\"font-weight:400; color:%1;\">(%2)</span>")
+              .arg(cssHex(pal.mutedFg), wordStats.toHtmlEscaped());
+
+    QString toggleHtml;
+    if (turnIndex >= 0 && !wordStats.isEmpty()) {
+        toggleHtml = QStringLiteral(
+                         "<a href=\"copilot://togglethink/%1\" style=\"color:%2; text-decoration:none; font-weight:600; font-size:11px;\">%3</a>")
+                         .arg(turnIndex)
+                         .arg(cssHex(pal.accentText), expanded ? QStringLiteral("Hide ▴") : QStringLiteral("Show ▾"));
+    }
+
+    QString bodyRowHtml;
+    if (expanded) {
+        const QString escapedBody = expandedBody.isEmpty()
+            ? QStringLiteral("…")
+            : expandedBody.toHtmlEscaped().replace(QLatin1Char('\n'), QStringLiteral("<br/>"));
+        bodyRowHtml = QStringLiteral(
+                          "<div style=\"margin-top:6px; padding-top:6px; border-top:1px solid %1; "
+                          "font-size:11px; color:%2; font-style:italic; line-height:1.4;\">%3</div>")
+                          .arg(cssHex(pal.border), cssHex(pal.mutedFg), escapedBody);
+    }
+
+    return QStringLiteral(
+               "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
+               "style=\"margin-top:4px; margin-bottom:8px; border:1px solid %1; background-color:%2;\">"
+               "<tr>"
+               "<td width=\"3\" style=\"background-color:%3;\"></td>"
+               "<td style=\"padding:6px 10px;\">"
+               "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\"><tr>"
+               "<td align=\"left\" style=\"font-size:11px;\">"
+               "<span style=\"color:%4; font-size:12px; font-weight:700;\">%5</span>"
+               "&nbsp;&nbsp;<b style=\"color:%6;\">Thinking</b>"
+               "&nbsp;&nbsp;%7%8"
+               "</td>"
+               "<td align=\"right\" style=\"white-space:nowrap;\">%9</td>"
+               "</tr></table>"
+               "%10"
+               "</td></tr></table>")
+        .arg(cssHex(borderColor),
+             cssHex(pal.blockquoteBg),
+             cssHex(barColor),
+             cssHex(pal.accent),
+             spin,
+             cssHex(pal.accentText),
+             dotsHtml,
+             statsHtml,
+             toggleHtml,
+             bodyRowHtml);
+}
+
 QString renderMarkdownToHtml(const QString &markdown,
                              const EditorPalette &pal,
                              QStringList &extractedCodeBlocks,
@@ -1002,7 +1102,8 @@ QString renderMarkdownToHtml(const QString &markdown,
                              const QString &fallbackCodeLanguage,
                              int turnIndex,
                              bool expandThinking,
-                             bool isStreaming)
+                             bool isStreaming,
+                             int animFrame)
 {
     QString normalized = markdown;
     normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
@@ -1071,47 +1172,12 @@ QString renderMarkdownToHtml(const QString &markdown,
                 : QStringLiteral("%1 words").arg(wordCount);
 
             if (!closed) {
-                // Fixed 3-line rolling preview while streaming -> constant height, ZERO vertical dancing!
-                QStringList nonEmpty;
-                for (const QString &tl : std::as_const(thinkLines)) {
-                    const QString t = tl.trimmed();
-                    if (!t.isEmpty()) {
-                        nonEmpty.append(t);
-                    }
-                }
-                QStringList tail;
-                const int take = qMin(3, nonEmpty.size());
-                for (int k = nonEmpty.size() - take; k < nonEmpty.size(); ++k) {
-                    QString s = nonEmpty.at(k);
-                    if (s.size() > 64) {
-                        s = s.left(63) + QStringLiteral("…");
-                    }
-                    tail.append(s.toHtmlEscaped());
-                }
-                while (tail.size() < 3) {
-                    tail.append(QStringLiteral("&nbsp;"));
-                }
-                out.append(QStringLiteral(
-                               "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
-                               "style=\"margin-top:4px; margin-bottom:8px; border:1px solid %1; background-color:%2;\">"
-                               "<tr>"
-                               "<td width=\"3\" style=\"background-color:%3;\"></td>"
-                               "<td style=\"padding:6px 9px;\">"
-                               "<div style=\"font-size:11px; font-weight:700; color:%4; margin-bottom:3px;\">"
-                               "Reasoning… &nbsp;<span style=\"font-weight:400; color:%5;\">(%6)</span></div>"
-                               "<div style=\"font-size:11px; color:%5; font-style:italic; line-height:1.35; white-space:nowrap;\">%7</div>"
-                               "</td></tr></table>")
-                               .arg(cssHex(pal.border),
-                                    cssHex(pal.blockquoteBg),
-                                    cssHex(pal.accent),
-                                    cssHex(pal.accentText),
-                                    cssHex(pal.mutedFg),
-                                    wordStats,
-                                    tail.join(QStringLiteral("<br/>"))));
+                // Hidden by default with a sleek animated Thinking bar; user can click Show ▾ anytime to watch live
+                out.append(renderThinkingStatusHtml(pal, animFrame, wordStats, turnIndex, expandThinking, rawThink));
             } else if (!expandThinking) {
                 // Collapsed 1-line summary bar once reasoning finishes
                 const QString toggleLink = (turnIndex >= 0)
-                    ? QStringLiteral("&nbsp;&nbsp;<a href=\"copilot://togglethink/%1\" style=\"color:%2; text-decoration:none; font-weight:600;\">Show</a>")
+                    ? QStringLiteral("<a href=\"copilot://togglethink/%1\" style=\"color:%2; text-decoration:none; font-weight:600; font-size:11px;\">Show ▾</a>")
                           .arg(turnIndex)
                           .arg(cssHex(pal.accentText))
                     : QString();
@@ -1120,17 +1186,24 @@ QString renderMarkdownToHtml(const QString &markdown,
                                "style=\"margin-top:4px; margin-bottom:8px; border:1px solid %1; background-color:%2;\">"
                                "<tr>"
                                "<td width=\"3\" style=\"background-color:%3;\"></td>"
-                               "<td style=\"padding:5px 9px; font-size:11px; color:%3;\">"
-                               "▸ <b>Reasoning</b> (%4)%5"
+                               "<td style=\"padding:6px 10px;\">"
+                               "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\"><tr>"
+                               "<td align=\"left\" style=\"font-size:11px; color:%3;\">"
+                               "<span style=\"color:%4;\">✦</span>&nbsp;&nbsp;<b>Thought</b>"
+                               "&nbsp;&nbsp;<span style=\"color:%3;\">(%5)</span>"
+                               "</td>"
+                               "<td align=\"right\" style=\"white-space:nowrap;\">%6</td>"
+                               "</tr></table>"
                                "</td></tr></table>")
                                .arg(cssHex(pal.border),
                                     cssHex(pal.blockquoteBg),
                                     cssHex(pal.mutedFg),
+                                    cssHex(pal.accentText),
                                     wordStats,
                                     toggleLink));
             } else {
                 const QString toggleLink = (turnIndex >= 0)
-                    ? QStringLiteral("&nbsp;&nbsp;<a href=\"copilot://togglethink/%1\" style=\"color:%2; text-decoration:none; font-weight:600;\">Hide</a>")
+                    ? QStringLiteral("<a href=\"copilot://togglethink/%1\" style=\"color:%2; text-decoration:none; font-weight:600; font-size:11px;\">Hide ▴</a>")
                           .arg(turnIndex)
                           .arg(cssHex(pal.accentText))
                     : QString();
@@ -1140,13 +1213,21 @@ QString renderMarkdownToHtml(const QString &markdown,
                                "style=\"margin-top:4px; margin-bottom:8px; border:1px solid %1; background-color:%2;\">"
                                "<tr>"
                                "<td width=\"3\" style=\"background-color:%3;\"></td>"
-                               "<td style=\"padding:6px 9px;\">"
-                               "<div style=\"font-size:11px; color:%3; margin-bottom:4px;\">▾ <b>Reasoning</b> (%4)%5</div>"
-                               "<div style=\"font-size:11px; color:%3; font-style:italic; line-height:1.4;\">%6</div>"
+                               "<td style=\"padding:6px 10px;\">"
+                               "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\"><tr>"
+                               "<td align=\"left\" style=\"font-size:11px; color:%3;\">"
+                               "<span style=\"color:%4;\">✦</span>&nbsp;&nbsp;<b>Thought</b>"
+                               "&nbsp;&nbsp;<span style=\"color:%3;\">(%5)</span>"
+                               "</td>"
+                               "<td align=\"right\" style=\"white-space:nowrap;\">%6</td>"
+                               "</tr></table>"
+                               "<div style=\"margin-top:6px; padding-top:6px; border-top:1px solid %1; "
+                               "font-size:11px; color:%3; font-style:italic; line-height:1.4;\">%7</div>"
                                "</td></tr></table>")
                                .arg(cssHex(pal.border),
                                     cssHex(pal.blockquoteBg),
                                     cssHex(pal.mutedFg),
+                                    cssHex(pal.accentText),
                                     wordStats,
                                     toggleLink,
                                     thinkBody.isEmpty() ? QStringLiteral("…") : thinkBody));

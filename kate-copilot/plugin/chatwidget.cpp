@@ -718,6 +718,17 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
 
     // Smooth 60 FPS ease-out scroll glide while following live streaming output
     m_smoothScrollTimer.setInterval(16);
+
+    // Gentle animation timer while the model is prefilling or actively thinking (<think>...</think>)
+    m_thinkAnimTimer.setInterval(165);
+    connect(&m_thinkAnimTimer, &QTimer::timeout, this, [this]() {
+        if (!isCurrentlyThinking() || !m_streamDocReady) {
+            m_thinkAnimTimer.stop();
+            return;
+        }
+        m_thinkAnimFrame = (m_thinkAnimFrame + 1) % 10;
+        flushStreamingDelta();
+    });
     connect(&m_smoothScrollTimer, &QTimer::timeout, this, [this]() {
         auto *bar = m_transcript ? m_transcript->verticalScrollBar() : nullptr;
         if (!bar || !m_smoothScrollActive) {
@@ -2496,6 +2507,22 @@ void ChatWidget::resetStreamingState()
     m_streamLastTailHtml.clear();
     m_smoothScrollActive = false;
     m_smoothScrollTimer.stop();
+    m_thinkAnimTimer.stop();
+    m_thinkAnimFrame = 0;
+}
+
+bool ChatWidget::isCurrentlyThinking() const
+{
+    if (!m_streaming || m_history.isEmpty() || m_history.last().role != QStringLiteral("assistant")) {
+        return false;
+    }
+    const QString &raw = m_history.last().content;
+    if (raw.trimmed().isEmpty()) {
+        return true; // Waiting for first token (prefill / tool setup)
+    }
+    const int lastOpen = raw.lastIndexOf(QLatin1String("<think>"));
+    const int lastClose = raw.lastIndexOf(QLatin1String("</think>"));
+    return lastOpen >= 0 && lastOpen > lastClose;
 }
 
 void ChatWidget::startSmoothScrollToBottom()
@@ -2593,6 +2620,9 @@ void ChatWidget::initStreamingInDocument()
 
     m_streamLiveRow = lastTable->rows() - 1;
     m_streamDocReady = true;
+    if (isCurrentlyThinking() && !m_thinkAnimTimer.isActive()) {
+        m_thinkAnimTimer.start();
+    }
 }
 
 void ChatWidget::flushStreamingDelta()
@@ -2632,8 +2662,7 @@ void ChatWidget::flushStreamingDelta()
     QString tailHtml;
     if (tailRaw.trimmed().isEmpty()) {
         if (newCommittedEnd == 0) {
-            tailHtml = QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">Thinking…</p>")
-                           .arg(ep.mutedFg.name());
+            tailHtml = KateCopilotUI::renderThinkingStatusHtml(ep, m_thinkAnimFrame);
         } else {
             tailHtml = QStringLiteral("<p style=\"margin:2px 0;\"><span style=\"color:%1;\">▍</span></p>")
                            .arg(ep.accent.name());
@@ -2642,13 +2671,21 @@ void ChatWidget::flushStreamingDelta()
         const QString stabilized = KateCopilotUI::stabilizeStreamingTail(tailRaw);
         if (stabilized.trimmed().isEmpty()) {
             tailHtml = (newCommittedEnd == 0)
-                ? QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">Thinking…</p>").arg(ep.mutedFg.name())
+                ? KateCopilotUI::renderThinkingStatusHtml(ep, m_thinkAnimFrame)
                 : QStringLiteral("<p style=\"margin:2px 0;\"><span style=\"color:%1;\">▍</span></p>").arg(ep.accent.name());
         } else {
             QStringList dummyBlocks;
             tailHtml = KateCopilotUI::renderMarkdownToHtml(
-                stabilized, ep, dummyBlocks, -1, fallbackLang, turnIdx, turn.expandThinking, /*isStreaming=*/true);
+                stabilized, ep, dummyBlocks, -1, fallbackLang, turnIdx, turn.expandThinking, /*isStreaming=*/true, m_thinkAnimFrame);
         }
+    }
+
+    if (isCurrentlyThinking()) {
+        if (!m_thinkAnimTimer.isActive()) {
+            m_thinkAnimTimer.start();
+        }
+    } else {
+        m_thinkAnimTimer.stop();
     }
 
     if (!hasNewCommit && tailHtml == m_streamLastTailHtml) {
@@ -2885,7 +2922,7 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
                 const int startIdx = m_codeBlocks.size();
                 QString body;
                 if (isActiveStreamingTurn) {
-                    body = QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">Thinking…</p>").arg(mutedCol);
+                    body = KateCopilotUI::renderThinkingStatusHtml(ep, m_thinkAnimFrame);
                 } else if (turn.content.isEmpty()) {
                     body = QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">(The model finished without returning any response content.)</p>").arg(mutedCol);
                 } else if (!turn.cachedHtml.isEmpty()
@@ -3023,7 +3060,13 @@ void ChatWidget::onAnchorClicked(const QUrl &url)
         if (idx >= 0 && idx < m_history.size()) {
             m_history[idx].expandThinking = !m_history[idx].expandThinking;
             m_history[idx].cachedHtml.clear();
-            renderConversation(false);
+            // Instant zero-rebuild live toggle when expanding/collapsing an active <think> block!
+            if (m_streaming && m_streamDocReady && idx == m_history.size() - 1 && isCurrentlyThinking()) {
+                m_streamLastTailHtml.clear();
+                flushStreamingDelta();
+            } else {
+                renderConversation(false);
+            }
         }
         return;
     }

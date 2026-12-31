@@ -155,6 +155,7 @@ private:
     void flushStreamingDelta();
     void resetStreamingState();
     void startSmoothScrollToBottom();
+    bool isCurrentlyThinking() const;
     void scheduleStreamingRender();
     void onEditorThemeChanged();
     KTextEditor::View *contextEditorView() const;
@@ -245,4 +246,6 @@ private:
     QTimer m_smoothScrollTimer;
     bool m_smoothScrollActive = false;
     bool m_programmaticScroll = false;
+    QTimer m_thinkAnimTimer;
+    int m_thinkAnimFrame = 0;
 };

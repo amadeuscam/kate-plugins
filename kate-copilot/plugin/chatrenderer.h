@@ -67,6 +67,13 @@ int findCommittedMarkdownEnd(const QString &markdown, int startOffset = 0);
 
 QString stabilizeStreamingTail(const QString &tailMarkdown);
 
+QString renderThinkingStatusHtml(const EditorPalette &pal,
+                                 int animFrame,
+                                 const QString &wordStats = QString(),
+                                 int turnIndex = -1,
+                                 bool expanded = false,
+                                 const QString &expandedBody = QString());
+
 QString renderMarkdownToHtml(const QString &markdown,
                              const EditorPalette &pal,
                              QStringList &extractedCodeBlocks,
@@ -74,6 +81,7 @@ QString renderMarkdownToHtml(const QString &markdown,
                              const QString &fallbackCodeLanguage = QString(),
                              int turnIndex = -1,
                              bool expandThinking = false,
-                             bool isStreaming = false);
+                             bool isStreaming = false,
+                             int animFrame = 0);
 
 } // namespace KateCopilotUI
