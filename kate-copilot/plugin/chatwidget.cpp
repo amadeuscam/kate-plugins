@@ -1821,9 +1821,6 @@ void ChatWidget::syncWorkspaceSessions(bool allowAutoSwitch)
         }
     }
     refreshSessionsList();
-    if (m_history.isEmpty()) {
-        renderConversation(false);
-    }
 }
 
 void ChatWidget::onNewSession()
@@ -2785,89 +2782,6 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
                         "<code style=\"%7\">&nbsp;Ctrl+Alt+Shift+K&nbsp;</code> Full Page"
                         "</p></td></tr></table>")
                         .arg(asstBorder, asstBg, badgeCol, mutedCol, ep.editorFg.name(), ep.themeName.toHtmlEscaped(), kbdStyle));
-
-        // Show recent saved sessions for the current repository right on the New Chat screen
-        const QString wsFilter = m_showAllReposSessions ? QString() : m_activeWorkspaceKey;
-        const QVector<KateCopilotSessions::SessionSummary> recent = m_sessionStore.listSessions(wsFilter);
-        if (!recent.isEmpty()) {
-            const QString repoName = m_activeWorkspaceKey.isEmpty() ? QString() : QFileInfo(m_activeWorkspaceKey).fileName();
-            const QString sectionTitle = (!m_showAllReposSessions && !repoName.isEmpty())
-                ? QStringLiteral("RECENT SESSIONS IN %1").arg(repoName.toUpper().toHtmlEscaped())
-                : QStringLiteral("RECENT SESSIONS");
-
-            html.append(QStringLiteral(
-                            "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin-top:12px; margin-bottom:4px;\">"
-                            "<tr>"
-                            "<td align=\"left\" style=\"font-size:10px; font-weight:700; color:%1; letter-spacing:0.6px;\">%2</td>"
-                            "<td align=\"right\" style=\"font-size:11px;\">"
-                            "<a href=\"copilot://togglesessions/1\" style=\"color:%3; text-decoration:none; font-weight:600;\">All (%4) →</a>"
-                            "</td>"
-                            "</tr></table>")
-                            .arg(mutedCol, sectionTitle, badgeCol)
-                            .arg(recent.size()));
-
-            const int maxCards = qMin(5, recent.size());
-            for (int ri = 0; ri < maxCards; ++ri) {
-                const auto &s = recent.at(ri);
-                const QString rel = KateCopilotSessions::SessionStore::formatRelativeTime(s.updatedAt);
-                const QString msgTxt = (s.messageCount == 1) ? QStringLiteral("1 msg") : QStringLiteral("%1 msgs").arg(s.messageCount);
-                const QString metaTxt = rel.isEmpty() ? msgTxt : QStringLiteral("%1 · %2").arg(rel, msgTxt);
-
-                QString summaryHtml;
-                if (!s.summary.isEmpty()) {
-                    QString excerpt = s.summary;
-                    if (excerpt.size() > 140) {
-                        excerpt = excerpt.left(139).trimmed() + QStringLiteral("…");
-                    }
-                    summaryHtml = QStringLiteral(
-                                      "<div style=\"margin-top:3px; font-size:11px; color:%1; line-height:1.35;\">%2</div>")
-                                      .arg(mutedCol, excerpt.toHtmlEscaped());
-                }
-
-                QString filesHtml;
-                if (!s.files.isEmpty()) {
-                    QStringList chips;
-                    const int maxFiles = qMin(3, s.files.size());
-                    for (int fi = 0; fi < maxFiles; ++fi) {
-                        chips.append(QStringLiteral(
-                                         "<span style=\"background-color:%1; color:%2; font-size:10px;\">"
-                                         "&nbsp;<img src=\"copilot-icon://file\" width=\"10\" height=\"10\" style=\"vertical-align:middle;\"/>"
-                                         "&nbsp;%3&nbsp;</span>")
-                                         .arg(chipBg, ep.inlineCodeFg.name(), s.files.at(fi).toHtmlEscaped()));
-                    }
-                    if (s.files.size() > maxFiles) {
-                        chips.append(QStringLiteral(
-                                         "<span style=\"color:%1; font-size:10px;\">&nbsp;+%2</span>")
-                                         .arg(mutedCol)
-                                         .arg(s.files.size() - maxFiles));
-                    }
-                    filesHtml = QStringLiteral("<div style=\"margin-top:5px;\">%1</div>").arg(chips.join(QStringLiteral("&nbsp; ")));
-                }
-
-                html.append(QStringLiteral(
-                                "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
-                                "style=\"margin-top:5px; margin-bottom:2px; border:1px solid %1; background-color:%2;\">"
-                                "<tr>"
-                                "<td width=\"3\" style=\"background-color:%3;\"></td>"
-                                "<td style=\"padding:7px 10px;\">"
-                                "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\"><tr>"
-                                "<td align=\"left\"><a href=\"copilot://opensession/%4\" style=\"color:%5; font-size:12px; font-weight:700; text-decoration:none;\">%6</a></td>"
-                                "<td align=\"right\" style=\"font-size:10px; color:%7; white-space:nowrap;\">%8</td>"
-                                "</tr></table>"
-                                "%9%10"
-                                "</td></tr></table>")
-                                .arg(asstBorder,
-                                     asstBg,
-                                     accentCol,
-                                     s.id.toHtmlEscaped(),
-                                     badgeCol,
-                                     s.title.toHtmlEscaped(),
-                                     mutedCol,
-                                     metaTxt.toHtmlEscaped(),
-                                     summaryHtml,
-                                     filesHtml));
-            }
-        }
     } else {
         for (int tIdx = 0; tIdx < m_history.size(); ++tIdx) {
             ChatTurn &turn = m_history[tIdx];

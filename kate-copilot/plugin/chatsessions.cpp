@@ -93,7 +93,9 @@ SessionData parseSessionJson(const QJsonObject &obj, const QString &fallbackId)
     if (data.meta.title.trimmed().isEmpty()) {
         data.meta.title = QStringLiteral("Untitled chat");
     }
-    if (data.meta.summary.trimmed().isEmpty()) {
+    if (!data.turns.isEmpty()) {
+        data.meta.summary = SessionStore::buildSummaryExcerpt(data.turns, 50);
+    } else if (data.meta.summary.trimmed().isEmpty()) {
         data.meta.summary = SessionStore::buildSummaryExcerpt(data.turns, 50);
     }
     if (data.meta.files.isEmpty()) {
@@ -412,6 +414,7 @@ QString SessionStore::buildSummaryExcerpt(const QVector<StoredTurn> &turns, int 
 
     static const QRegularExpression thinkRe(QStringLiteral("<think>[\\s\\S]*?(?:</think>|$)"));
     static const QRegularExpression fenceRe(QStringLiteral("```[\\s\\S]*?(?:```|$)"));
+    static const QRegularExpression toolLineRe(QStringLiteral("(?m)^\\s*>\\s*(?:(?:Read|Search|Find|List|Explore|Edit|Write|Patch|Agent|Repo)[^\\n]*|[^\\w\\s][^\\n]*(?:Read|Search|Find|List|Explore|Edit|Write)[^\\n]*)$"));
     static const QRegularExpression mdLinkRe(QStringLiteral("\\[([^\\]]+)\\]\\([^)]+\\)"));
     static const QRegularExpression tableSepRe(QStringLiteral("(?m)^\\s*\\|?[\\s:\\-|]+\\|\\s*$"));
     static const QRegularExpression mdNoiseRe(QStringLiteral("[`*_#>~|]+"));
@@ -419,6 +422,7 @@ QString SessionStore::buildSummaryExcerpt(const QVector<StoredTurn> &turns, int 
 
     auto cleanText = [&](QString txt) -> QString {
         txt.remove(thinkRe);
+        txt.remove(toolLineRe);
         txt.replace(fenceRe, QStringLiteral(" "));
         txt.remove(tableSepRe);
         txt.replace(mdLinkRe, QStringLiteral("\\1"));
