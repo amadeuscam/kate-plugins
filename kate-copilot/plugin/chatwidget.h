@@ -132,6 +132,8 @@ private:
     void registerTranscriptIcons();
     QString currentWorkspaceDir() const;
     void renderConversation(bool forceScrollBottom = false);
+    void initStreamingInDocument();
+    void flushStreamingDelta();
     void scheduleStreamingRender();
     void onEditorThemeChanged();
     QString activeEditorLanguage() const;
@@ -188,4 +190,8 @@ private:
     QVector<ChatTurn> m_history;
     QStringList m_codeBlocks;
     bool m_streaming = false;
+    bool m_streamDocReady = false;
+    int m_streamVisibleInserted = 0;
+    QString m_streamLastStatusText;
+    int m_streamStatusBlockNumber = -1;
 };

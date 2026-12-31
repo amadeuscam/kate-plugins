@@ -37,8 +37,11 @@
 #include <QScrollBar>
 #include <QShowEvent>
 #include <QSignalBlocker>
+#include <QTextBlock>
 #include <QTextBrowser>
+#include <QTextCursor>
 #include <QTextDocument>
+#include <QTextTable>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -373,9 +376,13 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     connect(&m_selectionRefreshTimer, &QTimer::timeout, this, &ChatWidget::refreshSelectionStatus);
 
     m_renderTimer.setSingleShot(true);
-    m_renderTimer.setInterval(85);
+    m_renderTimer.setInterval(45);
     connect(&m_renderTimer, &QTimer::timeout, this, [this]() {
-        renderConversation(false);
+        if (m_streaming && m_streamDocReady) {
+            flushStreamingDelta();
+        } else {
+            renderConversation(false);
+        }
     });
 
     m_copyFeedbackTimer.setSingleShot(true);
@@ -747,44 +754,19 @@ void ChatWidget::refreshContextChips()
                                   "QToolButton:hover { background-color: %4; border-color: %5; color: %6; }")
                                   .arg(ep.cardBg.name(), ep.mutedFg.name(), ep.border.name(), ep.accentSoftBg.name(), ep.accent.name(), ep.accentText.name());
 
-    // 1. "+ Context" picker button (VS Code style)
+    // 1. "+ Context" picker button (VS Code style; repo context is detected & active automatically)
     auto *addCtxBtn = new QToolButton(m_contextBar);
     addCtxBtn->setIcon(QIcon(QStringLiteral(":/icons/copilot-attach.svg")));
     addCtxBtn->setIconSize(QSize(13, 13));
     addCtxBtn->setText(QStringLiteral("Context"));
     addCtxBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     addCtxBtn->setStyleSheet(addBtnCss);
-    addCtxBtn->setToolTip(QStringLiteral("Add or remove files and repository access from chat context"));
+    addCtxBtn->setToolTip(
+        hasRepoDir
+            ? QStringLiteral("Manage chat context (auto-detected repository: %1)").arg(wsDir)
+            : QStringLiteral("Add or remove files from chat context"));
     connect(addCtxBtn, &QToolButton::clicked, this, &ChatWidget::onAddContextMenu);
     layout->addWidget(addCtxBtn);
-
-    // 1b. Repository access chip (read-only repo tools + Repo Explorer subagent)
-    if (hasRepoDir) {
-        const QString repoName = QFileInfo(wsDir).fileName();
-        auto *repoChip = new QToolButton(m_contextBar);
-        repoChip->setIcon(QIcon::fromTheme(QStringLiteral("folder-git"), QIcon::fromTheme(QStringLiteral("folder"))));
-        repoChip->setIconSize(QSize(13, 13));
-        repoChip->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        if (m_repoAccess) {
-            repoChip->setText(QStringLiteral("Repo: %1  ×").arg(repoName));
-            repoChip->setStyleSheet(extraChipCss);
-            repoChip->setToolTip(
-                QStringLiteral("Repository context ENABLED (%1).\nCopilot can read/search files and run the Repo Explorer subagent on demand.\nClick to disable.")
-                    .arg(wsDir));
-        } else {
-            repoChip->setText(QStringLiteral("Repo: %1  +").arg(repoName));
-            repoChip->setStyleSheet(excludedChipCss);
-            repoChip->setToolTip(
-                QStringLiteral("Repository context DISABLED (%1).\nClick to allow Copilot to read/search files in this repo.")
-                    .arg(wsDir));
-        }
-        connect(repoChip, &QToolButton::clicked, this, [this]() {
-            m_repoAccess = !m_repoAccess;
-            m_lastContextSignature.clear();
-            refreshContextChips();
-        });
-        layout->addWidget(repoChip);
-    }
 
     // 2. Active document interactive chip (clear ON/OFF visual state)
     if (!activeName.isEmpty()) {
@@ -1341,6 +1323,10 @@ void ChatWidget::onClearChat()
         setStreamingUi(false);
     }
     m_renderTimer.stop();
+    m_streamDocReady = false;
+    m_streamVisibleInserted = 0;
+    m_streamLastStatusText.clear();
+    m_streamStatusBlockNumber = -1;
     m_copyFeedbackTimer.stop();
     m_copiedBlockIndex = -1;
     m_history.clear();
@@ -1524,8 +1510,15 @@ QJsonObject ChatWidget::buildEditorContext(QVector<ContextBadgeItem> *contextIte
 void ChatWidget::onSendOrStop()
 {
     if (m_streaming) {
+        m_renderTimer.stop();
         m_client->cancelChatStream();
+        m_streamDocReady = false;
+        m_streamVisibleInserted = 0;
+        m_streamLastStatusText.clear();
+        m_streamStatusBlockNumber = -1;
         setStreamingUi(false);
+        updateContextFooter();
+        renderConversation(false);
         return;
     }
 
@@ -1565,10 +1558,189 @@ void ChatWidget::onSendOrStop()
 
     const QString modelTag = m_modelCombo ? m_modelCombo->currentText().trimmed() : QString();
     m_history.append({QStringLiteral("assistant"), QString(), {}, modelTag});
+    m_streamDocReady = false;
+    m_streamVisibleInserted = 0;
+    m_streamLastStatusText.clear();
+    m_streamStatusBlockNumber = -1;
     setStreamingUi(true);
     renderConversation(true);
 
     m_client->startChatStream(messages, ctx);
+}
+
+void ChatWidget::initStreamingInDocument()
+{
+    m_streamDocReady = false;
+    m_streamVisibleInserted = 0;
+    m_streamLastStatusText = QStringLiteral("Thinking…");
+    m_streamStatusBlockNumber = -1;
+
+    QTextDocument *doc = m_transcript ? m_transcript->document() : nullptr;
+    if (!doc || !doc->rootFrame()) {
+        return;
+    }
+
+    QTextTable *lastTable = nullptr;
+    const auto frames = doc->rootFrame()->childFrames();
+    for (QTextFrame *f : frames) {
+        if (auto *tbl = qobject_cast<QTextTable *>(f)) {
+            lastTable = tbl;
+        }
+    }
+    if (!lastTable || lastTable->rows() <= 0 || lastTable->columns() <= 0) {
+        return;
+    }
+
+    const QTextTableCell cell = lastTable->cellAt(lastTable->rows() - 1, lastTable->columns() - 1);
+    if (!cell.isValid()) {
+        return;
+    }
+
+    const QTextBlock lastBlk = cell.lastCursorPosition().block();
+    if (!lastBlk.isValid()) {
+        return;
+    }
+    m_streamStatusBlockNumber = lastBlk.blockNumber();
+    m_streamDocReady = true;
+}
+
+void ChatWidget::flushStreamingDelta()
+{
+    if (!m_streaming || !m_streamDocReady || m_history.isEmpty() || m_history.last().role != QStringLiteral("assistant")) {
+        return;
+    }
+
+    QTextDocument *doc = m_transcript ? m_transcript->document() : nullptr;
+    if (!doc || !doc->rootFrame()) {
+        return;
+    }
+
+    QTextTable *lastTable = nullptr;
+    const auto frames = doc->rootFrame()->childFrames();
+    for (QTextFrame *f : frames) {
+        if (auto *tbl = qobject_cast<QTextTable *>(f)) {
+            lastTable = tbl;
+        }
+    }
+    if (!lastTable || lastTable->rows() <= 0 || lastTable->columns() <= 0) {
+        return;
+    }
+    const QTextTableCell cell = lastTable->cellAt(lastTable->rows() - 1, lastTable->columns() - 1);
+    if (!cell.isValid()) {
+        return;
+    }
+
+    // Separate <think>...</think> reasoning from visible streaming text in O(N) without regex churn
+    const QString &raw = m_history.last().content;
+    QString visible;
+    visible.reserve(raw.size());
+    int thinkWords = 0;
+    bool inThink = false;
+
+    int pos = 0;
+    const int n = raw.size();
+    while (pos < n) {
+        if (!inThink) {
+            const int openIdx = raw.indexOf(QLatin1String("<think>"), pos);
+            if (openIdx < 0) {
+                visible.append(QStringView(raw).mid(pos));
+                break;
+            }
+            visible.append(QStringView(raw).mid(pos, openIdx - pos));
+            pos = openIdx + 7;
+            inThink = true;
+        } else {
+            const int closeIdx = raw.indexOf(QLatin1String("</think>"), pos);
+            const QStringView seg = (closeIdx < 0) ? QStringView(raw).mid(pos) : QStringView(raw).mid(pos, closeIdx - pos);
+            bool inWord = false;
+            for (QChar ch : seg) {
+                if (!ch.isSpace()) {
+                    if (!inWord) {
+                        ++thinkWords;
+                        inWord = true;
+                    }
+                } else {
+                    inWord = false;
+                }
+            }
+            if (closeIdx < 0) {
+                break;
+            }
+            pos = closeIdx + 8;
+            inThink = false;
+        }
+    }
+
+    // Trim leading blank lines emitted right after </think> so the card starts cleanly
+    int lead = 0;
+    while (lead < visible.size() && (visible.at(lead) == QLatin1Char('\n') || visible.at(lead) == QLatin1Char('\r'))) {
+        ++lead;
+    }
+    if (lead > 0) {
+        visible = visible.mid(lead);
+    }
+
+    auto *bar = m_transcript->verticalScrollBar();
+    const bool wasAtBottom = !bar || (bar->maximum() - bar->value() <= 40);
+    const auto ep = KateCopilotUI::EditorPalette::fromEditor(palette());
+
+    // 1. Update single-line reasoning/thinking status in place (zero layout jump!)
+    QString desiredStatus;
+    if (thinkWords > 0) {
+        desiredStatus = inThink
+            ? QStringLiteral("▸ Reasoning… (%1 words)").arg(thinkWords)
+            : QStringLiteral("▸ Reasoning (%1 words)").arg(thinkWords);
+    } else if (visible.isEmpty()) {
+        desiredStatus = QStringLiteral("Thinking…");
+    }
+
+    if (desiredStatus != m_streamLastStatusText && m_streamStatusBlockNumber >= 0) {
+        const QTextBlock statusBlk = doc->findBlockByNumber(m_streamStatusBlockNumber);
+        if (statusBlk.isValid()) {
+            QTextCursor sc(statusBlk);
+            sc.movePosition(QTextCursor::StartOfBlock);
+            sc.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+            QFont sFont = m_transcript->font();
+            sFont.setPixelSize(12);
+            sFont.setItalic(true);
+            QTextCharFormat sfmt;
+            sfmt.setFont(sFont);
+            sfmt.setForeground(ep.mutedFg);
+            sc.insertText(desiredStatus, sfmt);
+            m_streamLastStatusText = desiredStatus;
+        }
+    }
+
+    // 2. Append ONLY newly arrived visible characters directly at the end of the assistant card cell (no setHtml!)
+    if (visible.size() > m_streamVisibleInserted) {
+        const QString chunk = visible.mid(m_streamVisibleInserted);
+        QTextCursor cur = cell.lastCursorPosition();
+        QFont bFont = m_transcript->font();
+        bFont.setPixelSize(13);
+        bFont.setItalic(false);
+        bFont.setWeight(QFont::Normal);
+        QTextCharFormat bodyFmt;
+        bodyFmt.setFont(bFont);
+        bodyFmt.setForeground(ep.editorFg);
+
+        if (m_streamVisibleInserted == 0) {
+            if (!m_streamLastStatusText.isEmpty()) {
+                QTextBlockFormat bf;
+                bf.setTopMargin(6.0);
+                cur.insertBlock(bf, bodyFmt);
+            } else {
+                // Status block was cleared ("Thinking…" -> ""), reuse it for body text and detach status tracking
+                m_streamStatusBlockNumber = -1;
+                cur.setCharFormat(bodyFmt);
+            }
+        }
+        cur.insertText(chunk, bodyFmt);
+        m_streamVisibleInserted = visible.size();
+    }
+
+    if (wasAtBottom && bar) {
+        bar->setValue(bar->maximum());
+    }
 }
 
 void ChatWidget::scheduleStreamingRender()
@@ -1598,6 +1770,10 @@ void ChatWidget::onChatFinished()
         return;
     }
     m_renderTimer.stop();
+    m_streamDocReady = false;
+    m_streamVisibleInserted = 0;
+    m_streamLastStatusText.clear();
+    m_streamStatusBlockNumber = -1;
     setStreamingUi(false);
     updateContextFooter();
     renderConversation(false);
@@ -1622,6 +1798,10 @@ void ChatWidget::onChatError(const QString &error)
         return;
     }
     m_renderTimer.stop();
+    m_streamDocReady = false;
+    m_streamVisibleInserted = 0;
+    m_streamLastStatusText.clear();
+    m_streamStatusBlockNumber = -1;
     setStreamingUi(false);
     if (!m_history.isEmpty() && m_history.last().role == QStringLiteral("assistant") && m_history.last().content.isEmpty()) {
         m_history.removeLast();
@@ -1632,6 +1812,9 @@ void ChatWidget::onChatError(const QString &error)
 
 void ChatWidget::renderConversation(bool forceScrollBottom)
 {
+    m_streamDocReady = false;
+    m_streamStatusBlockNumber = -1;
+
     auto *bar = m_transcript->verticalScrollBar();
     const int prevScroll = bar ? bar->value() : 0;
     const bool wasAtBottom = !bar || (bar->maximum() - bar->value() <= 40);
@@ -1731,12 +1914,11 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
             } else if (turn.role == QStringLiteral("assistant")) {
                 const int startIdx = m_codeBlocks.size();
                 QString body;
-                if (turn.content.isEmpty()) {
-                    body = isActiveStreamingTurn
-                        ? QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">Thinking…</p>").arg(mutedCol)
-                        : QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">(The model finished without returning any response content.)</p>").arg(mutedCol);
-                } else if (!isActiveStreamingTurn
-                           && !turn.cachedHtml.isEmpty()
+                if (isActiveStreamingTurn) {
+                    body = QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">Thinking…</p>").arg(mutedCol);
+                } else if (turn.content.isEmpty()) {
+                    body = QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">(The model finished without returning any response content.)</p>").arg(mutedCol);
+                } else if (!turn.cachedHtml.isEmpty()
                            && turn.cachedThemeName == ep.themeName
                            && turn.cachedStartBlockIndex == startIdx
                            && turn.cachedCopiedBlockIndex == m_copiedBlockIndex) {
@@ -1785,29 +1967,26 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
 
     html.append(QStringLiteral("</body></html>"));
 
-    // Atomic repaint: freeze painting + lay out synchronously + restore scroll before a single frame is painted
+    // Atomic repaint: freeze painting + lay out synchronously + restore scroll cleanly
     QWidget *vp = m_transcript->viewport();
     m_transcript->setUpdatesEnabled(false);
     if (vp) {
         vp->setUpdatesEnabled(false);
     }
-    {
-        QSignalBlocker sb(bar);
-        m_transcript->setHtml(html);
-        if (QTextDocument *doc = m_transcript->document()) {
-            if (vp && vp->width() > 0) {
-                doc->setTextWidth(vp->width());
-            }
-            if (QAbstractTextDocumentLayout *docLayout = doc->documentLayout()) {
-                (void)docLayout->documentSize();
-            }
+    m_transcript->setHtml(html);
+    if (QTextDocument *doc = m_transcript->document()) {
+        if (vp && vp->width() > 0) {
+            doc->setTextWidth(vp->width());
         }
-        if (bar) {
-            if (forceScrollBottom || wasAtBottom) {
-                bar->setValue(bar->maximum());
-            } else {
-                bar->setValue(qMin(prevScroll, bar->maximum()));
-            }
+        if (QAbstractTextDocumentLayout *docLayout = doc->documentLayout()) {
+            (void)docLayout->documentSize();
+        }
+    }
+    if (bar) {
+        if (forceScrollBottom || wasAtBottom) {
+            bar->setValue(bar->maximum());
+        } else {
+            bar->setValue(qMin(prevScroll, bar->maximum()));
         }
     }
     if (vp) {
@@ -1815,6 +1994,13 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
         vp->update();
     }
     m_transcript->setUpdatesEnabled(true);
+
+    if (m_streaming) {
+        initStreamingInDocument();
+        if (!m_history.isEmpty() && !m_history.last().content.isEmpty()) {
+            flushStreamingDelta();
+        }
+    }
 }
 
 void ChatWidget::onAnchorClicked(const QUrl &url)
