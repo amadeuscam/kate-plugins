@@ -22,6 +22,8 @@ struct StoredTurn {
 struct SessionSummary {
     QString id;
     QString title;
+    QString summary;
+    QStringList files;
     QString workspace;
     QString model;
     QString provider;
@@ -54,6 +56,8 @@ public:
     static QString normalizeWorkspaceKey(const QString &workspace);
     static QString generateSessionId();
     static QString deriveTitleFromPrompt(const QString &prompt);
+    static QString buildSummaryExcerpt(const QVector<StoredTurn> &turns, int maxWords = 50);
+    static QStringList extractConsultedFiles(const QVector<StoredTurn> &turns);
     static QString formatRelativeTime(qint64 epochSecs);
 
 private:

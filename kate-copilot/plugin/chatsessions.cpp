@@ -32,11 +32,19 @@ SessionData parseSessionJson(const QJsonObject &obj, const QString &fallbackId)
     SessionData data;
     data.meta.id = obj.value(QStringLiteral("id")).toString(fallbackId);
     data.meta.title = obj.value(QStringLiteral("title")).toString();
+    data.meta.summary = obj.value(QStringLiteral("summary")).toString();
     data.meta.workspace = obj.value(QStringLiteral("workspace")).toString();
     data.meta.model = obj.value(QStringLiteral("model")).toString();
     data.meta.provider = obj.value(QStringLiteral("provider")).toString();
     data.meta.createdAt = obj.value(QStringLiteral("created_at")).toVariant().toLongLong();
     data.meta.updatedAt = obj.value(QStringLiteral("updated_at")).toVariant().toLongLong();
+    const QJsonArray filesArr = obj.value(QStringLiteral("files")).toArray();
+    for (const QJsonValue &fv : filesArr) {
+        const QString fn = fv.toString().trimmed();
+        if (!fn.isEmpty() && !data.meta.files.contains(fn)) {
+            data.meta.files.append(fn);
+        }
+    }
 
     const QJsonArray turnsArr = obj.value(QStringLiteral("turns")).toArray();
     data.turns.reserve(turnsArr.size());
@@ -85,6 +93,12 @@ SessionData parseSessionJson(const QJsonObject &obj, const QString &fallbackId)
     if (data.meta.title.trimmed().isEmpty()) {
         data.meta.title = QStringLiteral("Untitled chat");
     }
+    if (data.meta.summary.trimmed().isEmpty()) {
+        data.meta.summary = SessionStore::buildSummaryExcerpt(data.turns, 50);
+    }
+    if (data.meta.files.isEmpty()) {
+        data.meta.files = SessionStore::extractConsultedFiles(data.turns);
+    }
     return data;
 }
 
@@ -94,6 +108,22 @@ QJsonObject serializeSessionJson(const SessionData &session)
     obj.insert(QStringLiteral("version"), 1);
     obj.insert(QStringLiteral("id"), session.meta.id);
     obj.insert(QStringLiteral("title"), session.meta.title);
+    const QString summary = session.meta.summary.trimmed().isEmpty()
+        ? SessionStore::buildSummaryExcerpt(session.turns, 50)
+        : session.meta.summary.trimmed();
+    if (!summary.isEmpty()) {
+        obj.insert(QStringLiteral("summary"), summary);
+    }
+    const QStringList files = session.meta.files.isEmpty()
+        ? SessionStore::extractConsultedFiles(session.turns)
+        : session.meta.files;
+    if (!files.isEmpty()) {
+        QJsonArray filesArr;
+        for (const QString &fn : files) {
+            filesArr.append(fn);
+        }
+        obj.insert(QStringLiteral("files"), filesArr);
+    }
     obj.insert(QStringLiteral("workspace"), session.meta.workspace);
     obj.insert(QStringLiteral("model"), session.meta.model);
     obj.insert(QStringLiteral("provider"), session.meta.provider);
@@ -372,6 +402,86 @@ QString SessionStore::deriveTitleFromPrompt(const QString &prompt)
         return firstLine.left(53).trimmed() + QStringLiteral("…");
     }
     return firstLine;
+}
+
+QString SessionStore::buildSummaryExcerpt(const QVector<StoredTurn> &turns, int maxWords)
+{
+    if (turns.isEmpty() || maxWords <= 0) {
+        return QString();
+    }
+
+    static const QRegularExpression thinkRe(QStringLiteral("<think>[\\s\\S]*?(?:</think>|$)"));
+    static const QRegularExpression fenceRe(QStringLiteral("```[\\s\\S]*?(?:```|$)"));
+    static const QRegularExpression mdLinkRe(QStringLiteral("\\[([^\\]]+)\\]\\([^)]+\\)"));
+    static const QRegularExpression tableSepRe(QStringLiteral("(?m)^\\s*\\|?[\\s:\\-|]+\\|\\s*$"));
+    static const QRegularExpression mdNoiseRe(QStringLiteral("[`*_#>~|]+"));
+    static const QRegularExpression wsRe(QStringLiteral("\\s+"));
+
+    auto cleanText = [&](QString txt) -> QString {
+        txt.remove(thinkRe);
+        txt.replace(fenceRe, QStringLiteral(" "));
+        txt.remove(tableSepRe);
+        txt.replace(mdLinkRe, QStringLiteral("\\1"));
+        txt.replace(mdNoiseRe, QStringLiteral(" "));
+        txt.replace(wsRe, QStringLiteral(" "));
+        return txt.trimmed();
+    };
+
+    // Prefer the first substantive assistant response as a real summary of what was answered
+    QString raw;
+    for (const StoredTurn &t : turns) {
+        if (t.role == QStringLiteral("assistant")) {
+            const QString cleaned = cleanText(t.content);
+            if (!cleaned.isEmpty()) {
+                raw = cleaned;
+                break;
+            }
+        }
+    }
+    // Fallback: user prompt if no assistant reply yet
+    if (raw.isEmpty()) {
+        for (const StoredTurn &t : turns) {
+            if (t.role == QStringLiteral("user")) {
+                const QString cleaned = cleanText(t.content);
+                if (!cleaned.isEmpty()) {
+                    raw = cleaned;
+                    break;
+                }
+            }
+        }
+    }
+    if (raw.isEmpty()) {
+        return QString();
+    }
+
+    const QStringList words = raw.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    if (words.size() <= maxWords) {
+        return words.join(QLatin1Char(' '));
+    }
+    return words.mid(0, maxWords).join(QLatin1Char(' ')) + QStringLiteral("…");
+}
+
+QStringList SessionStore::extractConsultedFiles(const QVector<StoredTurn> &turns)
+{
+    QStringList files;
+    for (const StoredTurn &t : turns) {
+        for (const StoredContextBadge &b : t.contextItems) {
+            QString name;
+            if (b.kind == QStringLiteral("file")) {
+                name = b.label.trimmed();
+            } else if (b.kind == QStringLiteral("selection")) {
+                const int sep = b.label.indexOf(QStringLiteral(" · "));
+                name = (sep > 0) ? b.label.left(sep).trimmed() : b.label.trimmed();
+            }
+            if (!name.isEmpty() && !files.contains(name)) {
+                files.append(name);
+                if (files.size() >= 6) {
+                    return files;
+                }
+            }
+        }
+    }
+    return files;
 }
 
 QString SessionStore::formatRelativeTime(qint64 epochSecs)

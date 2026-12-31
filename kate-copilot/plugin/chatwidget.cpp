@@ -56,6 +56,8 @@ namespace
 enum SessionRoles {
     RoleSessionId = Qt::UserRole + 1,
     RoleSessionTitle,
+    RoleSessionSummary,
+    RoleSessionFiles,
     RoleSessionSubtitle,
     RoleSessionWorkspace,
     RoleSessionActive,
@@ -72,8 +74,16 @@ public:
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
     {
         Q_UNUSED(option);
-        Q_UNUSED(index);
-        return QSize(180, 52);
+        const bool hasSummary = !index.data(RoleSessionSummary).toString().isEmpty();
+        const bool hasFiles = !index.data(RoleSessionFiles).toStringList().isEmpty();
+        int h = 48;
+        if (hasSummary) {
+            h += 30;
+        }
+        if (hasFiles) {
+            h += 21;
+        }
+        return QSize(190, h);
     }
 
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
@@ -82,7 +92,7 @@ public:
         painter->setRenderHint(QPainter::Antialiasing, true);
 
         const auto ep = KateCopilotUI::EditorPalette::fromEditor(option.palette);
-        const QRect r = option.rect.adjusted(4, 2, -4, -2);
+        const QRect r = option.rect.adjusted(4, 3, -4, -3);
         const bool isActive = index.data(RoleSessionActive).toBool();
         const bool isHovered = option.state.testFlag(QStyle::State_MouseOver);
 
@@ -91,7 +101,6 @@ public:
             painter->setBrush(ep.accentSoftBg);
             painter->drawRoundedRect(r, 7, 7);
 
-            // Crisp left accent bar
             const QRect bar(r.left() + 1, r.top() + 8, 3, r.height() - 16);
             painter->setPen(Qt::NoPen);
             painter->setBrush(ep.accent);
@@ -100,27 +109,111 @@ public:
             painter->setPen(QPen(ep.border, 1.0));
             painter->setBrush(ep.cardBg);
             painter->drawRoundedRect(r, 7, 7);
+        } else {
+            // Subtle separator hairline between cards
+            painter->setPen(QPen(ep.border, 0.6));
+            painter->drawLine(r.left() + 8, r.bottom() + 2, r.right() - 8, r.bottom() + 2);
         }
 
         const QString title = index.data(RoleSessionTitle).toString();
+        const QString summary = index.data(RoleSessionSummary).toString();
+        const QStringList files = index.data(RoleSessionFiles).toStringList();
         const QString subtitle = index.data(RoleSessionSubtitle).toString();
         const QString wsTag = index.data(RoleSessionWorkspace).toString();
 
         const int padLeft = r.left() + 11;
         const int padRight = r.right() - 8;
+        const int availW = qMax(24, padRight - padLeft);
+        int y = r.top() + 6;
 
-        // Title line
+        // 1. Title line
         QFont titleFont = option.font;
         titleFont.setPixelSize(12);
         titleFont.setWeight(isActive ? QFont::DemiBold : QFont::Medium);
         painter->setFont(titleFont);
         painter->setPen(isActive ? ep.accentText : ep.editorFg);
         const QFontMetrics titleFm(titleFont);
-        const QRect titleRect(padLeft, r.top() + 6, qMax(20, padRight - padLeft), 18);
-        painter->drawText(titleRect, Qt::AlignLeft | Qt::AlignVCenter,
-                          titleFm.elidedText(title, Qt::ElideRight, titleRect.width()));
+        painter->drawText(QRect(padLeft, y, availW, 17), Qt::AlignLeft | Qt::AlignVCenter,
+                          titleFm.elidedText(title, Qt::ElideRight, availW));
+        y += 19;
 
-        // Bottom metadata row: relative time + msg count on left, optional repo pill on right
+        // 2. Concise 2-line summary excerpt (full 50-word excerpt in tooltip)
+        if (!summary.isEmpty()) {
+            QFont sumFont = option.font;
+            sumFont.setPixelSize(10);
+            painter->setFont(sumFont);
+            const QFontMetrics sumFm(sumFont);
+            const QColor sumColor = KateCopilotUI::blendColors(ep.editorFg, ep.mutedFg, 0.55);
+            painter->setPen(sumColor);
+
+            // Split cleanly into at most 2 visual lines with ellipsis on line 2
+            QString line1;
+            QString rest;
+            const QStringList words = summary.split(QLatin1Char(' '), Qt::SkipEmptyParts);
+            int wi = 0;
+            while (wi < words.size()) {
+                const QString cand = line1.isEmpty() ? words.at(wi) : (line1 + QLatin1Char(' ') + words.at(wi));
+                if (!line1.isEmpty() && sumFm.horizontalAdvance(cand) > availW) {
+                    break;
+                }
+                line1 = cand;
+                ++wi;
+            }
+            if (wi < words.size()) {
+                rest = words.mid(wi).join(QLatin1Char(' '));
+            }
+
+            painter->drawText(QRect(padLeft, y, availW, 14), Qt::AlignLeft | Qt::AlignVCenter,
+                              sumFm.elidedText(line1, Qt::ElideRight, availW));
+            if (!rest.isEmpty()) {
+                painter->drawText(QRect(padLeft, y + 13, availW, 14), Qt::AlignLeft | Qt::AlignVCenter,
+                                  sumFm.elidedText(rest, Qt::ElideRight, availW));
+            }
+            y += 29;
+        }
+
+        // 3. Consulted files chips row
+        if (!files.isEmpty()) {
+            QFont chipFont = option.font;
+            chipFont.setPixelSize(9);
+            painter->setFont(chipFont);
+            const QFontMetrics chipFm(chipFont);
+
+            int cx = padLeft;
+            int shownFiles = 0;
+            for (int fi = 0; fi < files.size(); ++fi) {
+                const QString fname = chipFm.elidedText(files.at(fi), Qt::ElideMiddle, 92);
+                const int chipW = chipFm.horizontalAdvance(fname) + 12;
+                const int remaining = files.size() - fi;
+                const int moreReserve = (remaining > 1) ? 26 : 0;
+                if (shownFiles > 0 && cx + chipW + moreReserve > padRight) {
+                    const QString moreTxt = QStringLiteral("+%1").arg(remaining);
+                    const int moreW = chipFm.horizontalAdvance(moreTxt) + 10;
+                    const QRect mr(cx, y + 1, moreW, 15);
+                    painter->setPen(Qt::NoPen);
+                    painter->setBrush(ep.border);
+                    painter->drawRoundedRect(mr, 4, 4);
+                    painter->setPen(ep.mutedFg);
+                    painter->drawText(mr, Qt::AlignCenter, moreTxt);
+                    break;
+                }
+                const int drawW = qMin(chipW, padRight - cx);
+                if (drawW < 18) {
+                    break;
+                }
+                const QRect cr(cx, y + 1, drawW, 15);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(ep.inlineCodeBg);
+                painter->drawRoundedRect(cr, 4, 4);
+                painter->setPen(ep.inlineCodeFg);
+                painter->drawText(cr.adjusted(5, 0, -5, 0), Qt::AlignCenter, fname);
+                cx += drawW + 4;
+                ++shownFiles;
+            }
+            y += 20;
+        }
+
+        // 4. Bottom metadata row: relative time + msg count on left, optional repo/model pill on right
         QFont subFont = option.font;
         subFont.setPixelSize(10);
         painter->setFont(subFont);
@@ -131,7 +224,7 @@ public:
             const QString elidedWs = subFm.elidedText(wsTag, Qt::ElideRight, 76);
             const int pillW = subFm.horizontalAdvance(elidedWs) + 10;
             if (padRight - pillW - 8 > padLeft + 44) {
-                const QRect pillRect(padRight - pillW, r.bottom() - 20, pillW, 15);
+                const QRect pillRect(padRight - pillW, r.bottom() - 19, pillW, 15);
                 painter->setPen(Qt::NoPen);
                 painter->setBrush(ep.inlineCodeBg);
                 painter->drawRoundedRect(pillRect, 4, 4);
@@ -142,7 +235,7 @@ public:
         }
 
         painter->setPen(ep.mutedFg);
-        const QRect subRect(padLeft, r.bottom() - 21, qMax(20, subRight - padLeft), 16);
+        const QRect subRect(padLeft, r.bottom() - 20, qMax(20, subRight - padLeft), 16);
         painter->drawText(subRect, Qt::AlignLeft | Qt::AlignVCenter,
                           subFm.elidedText(subtitle, Qt::ElideRight, subRect.width()));
 
@@ -690,15 +783,11 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     onBackendStatusChanged(m_client->isBackendOnline(),
                            m_client->isBackendOnline() ? QStringLiteral("Connected") : QStringLiteral("Connecting..."));
 
-    // Restore the last active session for the current repository, otherwise start fresh
+    // Always start with a clean new session; previous sessions for this repository stay in the Sessions list
     m_activeWorkspaceKey = KateCopilotSessions::SessionStore::normalizeWorkspaceKey(currentWorkspaceDir());
-    const QString lastId = m_sessionStore.lastActiveSessionId(m_activeWorkspaceKey);
-    if (!lastId.isEmpty()) {
-        loadSessionById(lastId);
-    } else {
-        refreshSessionsList();
-        renderConversation(true);
-    }
+    m_currentSessionWorkspace = m_activeWorkspaceKey;
+    refreshSessionsList();
+    renderConversation(true);
 }
 
 bool ChatWidget::isDarkTheme() const
@@ -1705,18 +1794,8 @@ void ChatWidget::syncWorkspaceSessions(bool allowAutoSwitch)
     if (allowAutoSwitch && !m_streaming && !m_showAllReposSessions && !newWs.isEmpty()) {
         const bool curBelongsToNewWs = !m_currentSessionId.isEmpty()
             && KateCopilotSessions::SessionStore::normalizeWorkspaceKey(m_currentSessionWorkspace) == newWs;
+        // Switching to a different repository always opens a fresh chat; old sessions remain in the sidebar list
         if (!curBelongsToNewWs) {
-            const QString wsLastId = m_sessionStore.lastActiveSessionId(newWs);
-            if (!wsLastId.isEmpty()) {
-                loadSessionById(wsLastId);
-                return;
-            }
-            const auto wsSessions = m_sessionStore.listSessions(newWs);
-            if (!wsSessions.isEmpty()) {
-                loadSessionById(wsSessions.first().id);
-                return;
-            }
-            // Brand-new repository with no saved sessions yet: open a clean chat for this repo
             if (!m_history.isEmpty() || !m_currentSessionId.isEmpty()) {
                 m_renderTimer.stop();
                 resetStreamingState();
@@ -1726,12 +1805,12 @@ void ChatWidget::syncWorkspaceSessions(bool allowAutoSwitch)
                 m_codeBlocks.clear();
                 m_currentSessionId.clear();
                 m_currentSessionTitle.clear();
-                m_currentSessionWorkspace = newWs;
                 m_currentSessionCreatedAt = 0;
                 updateSessionTitleDisplay();
                 updateContextFooter();
                 renderConversation(true);
             }
+            m_currentSessionWorkspace = newWs;
         }
     }
     refreshSessionsList();
@@ -1916,6 +1995,8 @@ void ChatWidget::refreshSessionsList()
         const QString wsName = s.workspace.isEmpty() ? QString() : QFileInfo(s.workspace).fileName();
         if (!filter.isEmpty()) {
             const bool match = s.title.toLower().contains(filter)
+                || s.summary.toLower().contains(filter)
+                || s.files.join(QLatin1Char(' ')).toLower().contains(filter)
                 || wsName.toLower().contains(filter)
                 || s.model.toLower().contains(filter);
             if (!match) {
@@ -1927,6 +2008,8 @@ void ChatWidget::refreshSessionsList()
         auto *item = new QListWidgetItem(m_sessionsList);
         item->setData(RoleSessionId, s.id);
         item->setData(RoleSessionTitle, s.title);
+        item->setData(RoleSessionSummary, s.summary);
+        item->setData(RoleSessionFiles, s.files);
         const QString rel = KateCopilotSessions::SessionStore::formatRelativeTime(s.updatedAt);
         const QString msgTxt = (s.messageCount == 1) ? QStringLiteral("1 msg") : QStringLiteral("%1 msgs").arg(s.messageCount);
         const QString sub = rel.isEmpty() ? msgTxt : QStringLiteral("%1 · %2").arg(rel, msgTxt);
@@ -1936,6 +2019,12 @@ void ChatWidget::refreshSessionsList()
         item->setData(RoleSessionActive, isActive);
 
         QString tip = s.title;
+        if (!s.summary.isEmpty()) {
+            tip.append(QStringLiteral("\n\n%1").arg(s.summary));
+        }
+        if (!s.files.isEmpty()) {
+            tip.append(QStringLiteral("\n\nFiles: %1").arg(s.files.join(QStringLiteral(", "))));
+        }
         if (!s.model.isEmpty()) {
             tip.append(QStringLiteral("\nModel: %1").arg(s.model));
         }
