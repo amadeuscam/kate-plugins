@@ -54,6 +54,7 @@ public:
     void setLastActiveSessionId(const QString &id, const QString &workspace = QString()) const;
 
     static QString normalizeWorkspaceKey(const QString &workspace);
+    static bool workspacesMatch(const QString &a, const QString &b);
     static QString generateSessionId();
     static QString deriveTitleFromPrompt(const QString &prompt);
     static QString buildSummaryExcerpt(const QVector<StoredTurn> &turns, int maxWords = 50);

@@ -791,6 +791,17 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     m_currentSessionWorkspace = m_activeWorkspaceKey;
     refreshSessionsList();
     renderConversation(true);
+
+    // Kate often restores File Explorer root & initial tabs slightly after plugin construction
+    QTimer::singleShot(300, this, [this]() { syncWorkspaceSessions(true); });
+    QTimer::singleShot(1200, this, [this]() {
+        syncWorkspaceSessions(true);
+        if (m_mainWindow) {
+            if (QObject *expView = m_mainWindow->pluginView(QStringLiteral("katefileexplorerplugin"))) {
+                connect(expView, SIGNAL(rootPathChanged(QString)), this, SLOT(refreshSessionsList()), Qt::UniqueConnection);
+            }
+        }
+    });
 }
 
 bool ChatWidget::isDarkTheme() const
@@ -1800,7 +1811,7 @@ void ChatWidget::syncWorkspaceSessions(bool allowAutoSwitch)
 
     if (allowAutoSwitch && !m_streaming && !m_showAllReposSessions && !newWs.isEmpty()) {
         const bool curBelongsToNewWs = !m_currentSessionId.isEmpty()
-            && KateCopilotSessions::SessionStore::normalizeWorkspaceKey(m_currentSessionWorkspace) == newWs;
+            && KateCopilotSessions::SessionStore::workspacesMatch(m_currentSessionWorkspace, newWs);
         // Switching to a different repository always opens a fresh chat; old sessions remain in the sidebar list
         if (!curBelongsToNewWs) {
             if (!m_history.isEmpty() || !m_currentSessionId.isEmpty()) {
@@ -1975,6 +1986,10 @@ void ChatWidget::refreshSessionsList()
 {
     if (!m_sessionsList) {
         return;
+    }
+    const QString latestWs = KateCopilotSessions::SessionStore::normalizeWorkspaceKey(currentWorkspaceDir());
+    if (!latestWs.isEmpty() && latestWs != m_activeWorkspaceKey) {
+        m_activeWorkspaceKey = latestWs;
     }
     const QString wsFilter = m_showAllReposSessions ? QString() : m_activeWorkspaceKey;
     const QString repoName = m_activeWorkspaceKey.isEmpty() ? QString() : QFileInfo(m_activeWorkspaceKey).fileName();
@@ -2234,37 +2249,56 @@ QString ChatWidget::currentWorkspaceDir() const
     if (!m_mainWindow) {
         return QDir::homePath();
     }
-    KTextEditor::View *activeView = contextEditorView();
-    KTextEditor::Document *activeDoc = activeView ? activeView->document() : nullptr;
-    if (activeDoc && !activeDoc->url().toLocalFile().isEmpty()) {
-        QDir dir = QFileInfo(activeDoc->url().toLocalFile()).absoluteDir();
-        QString ws = dir.absolutePath();
-        for (int depth = 0; depth < 8; ++depth) {
-            if (dir.exists(QStringLiteral(".git")) || dir.exists(QStringLiteral("CMakeLists.txt"))
-                || dir.exists(QStringLiteral("package.json")) || dir.exists(QStringLiteral("pyproject.toml"))
-                || dir.exists(QStringLiteral("Cargo.toml")) || dir.exists(QStringLiteral("go.mod"))
-                || dir.exists(QStringLiteral("setup.py"))) {
-                ws = dir.absolutePath();
-                break;
+
+    auto resolveRepoRoot = [](const QString &startDir) -> QString {
+        if (startDir.isEmpty()) {
+            return QString();
+        }
+        // Pass 1: always prefer the enclosing .git root (handles monorepos & nested subpackages like repo/lang/pyproject.toml)
+        QDir gitDir(startDir);
+        for (int depth = 0; depth < 12; ++depth) {
+            if (gitDir.exists(QStringLiteral(".git"))) {
+                return QDir::cleanPath(gitDir.absolutePath());
             }
-            if (!dir.cdUp()) {
+            if (!gitDir.cdUp()) {
                 break;
             }
         }
-        return ws;
+        // Pass 2: fallback to project manifest root when not inside a git repository
+        QDir manifestDir(startDir);
+        for (int depth = 0; depth < 8; ++depth) {
+            if (manifestDir.exists(QStringLiteral("CMakeLists.txt"))
+                || manifestDir.exists(QStringLiteral("package.json"))
+                || manifestDir.exists(QStringLiteral("pyproject.toml"))
+                || manifestDir.exists(QStringLiteral("Cargo.toml"))
+                || manifestDir.exists(QStringLiteral("go.mod"))
+                || manifestDir.exists(QStringLiteral("setup.py"))) {
+                return QDir::cleanPath(manifestDir.absolutePath());
+            }
+            if (!manifestDir.cdUp()) {
+                break;
+            }
+        }
+        return QDir::cleanPath(startDir);
+    };
+
+    KTextEditor::View *activeView = contextEditorView();
+    KTextEditor::Document *activeDoc = activeView ? activeView->document() : nullptr;
+    if (activeDoc && !activeDoc->url().toLocalFile().isEmpty()) {
+        return resolveRepoRoot(QFileInfo(activeDoc->url().toLocalFile()).absolutePath());
     }
 
     // Fallback to open File Explorer or Kate Project folder when no local file is active
     if (QObject *expView = m_mainWindow->pluginView(QStringLiteral("katefileexplorerplugin"))) {
         const QString root = expView->property("rootPath").toString();
         if (!root.isEmpty() && QFileInfo(root).isDir()) {
-            return QDir::cleanPath(root);
+            return resolveRepoRoot(root);
         }
     }
     if (QObject *projView = m_mainWindow->pluginView(QStringLiteral("kateprojectplugin"))) {
         const QString base = projView->property("projectBaseDir").toString();
         if (!base.isEmpty() && QFileInfo(base).isDir()) {
-            return QDir::cleanPath(base);
+            return resolveRepoRoot(base);
         }
     }
     return QDir::homePath();

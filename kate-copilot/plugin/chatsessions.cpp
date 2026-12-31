@@ -213,6 +213,23 @@ QString SessionStore::normalizeWorkspaceKey(const QString &workspace)
     return canon.isEmpty() ? cleaned : canon;
 }
 
+bool SessionStore::workspacesMatch(const QString &a, const QString &b)
+{
+    const QString na = normalizeWorkspaceKey(a);
+    const QString nb = normalizeWorkspaceKey(b);
+    if (na.isEmpty() || nb.isEmpty()) {
+        return false;
+    }
+    if (na == nb) {
+        return true;
+    }
+    // Match nested subprojects within the same repository (e.g. repo/subpkg <-> repo)
+    if (na.startsWith(nb + QLatin1Char('/')) || nb.startsWith(na + QLatin1Char('/'))) {
+        return true;
+    }
+    return false;
+}
+
 QVector<SessionSummary> SessionStore::listSessions(const QString &workspaceFilter) const
 {
     QVector<SessionSummary> result;
@@ -242,7 +259,7 @@ QVector<SessionSummary> SessionStore::listSessions(const QString &workspaceFilte
         if (parsed.meta.createdAt <= 0) {
             parsed.meta.createdAt = parsed.meta.updatedAt;
         }
-        if (!normFilter.isEmpty() && normalizeWorkspaceKey(parsed.meta.workspace) != normFilter) {
+        if (!normFilter.isEmpty() && !workspacesMatch(parsed.meta.workspace, normFilter)) {
             continue;
         }
         result.append(parsed.meta);
