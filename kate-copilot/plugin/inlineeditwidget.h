@@ -41,7 +41,9 @@ public:
                                          bool hasSelection,
                                          bool isDark,
                                          int &addedLines,
-                                         int &removedLines);
+                                         int &removedLines,
+                                         const QString &languageHint = QString(),
+                                         int contextLines = -1);
 
 Q_SIGNALS:
     void editAccepted();

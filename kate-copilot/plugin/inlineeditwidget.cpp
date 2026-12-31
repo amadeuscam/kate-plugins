@@ -635,7 +635,8 @@ void InlineEditWidget::updateDiffPreview(bool finalResult)
     const bool isDark = (m_view ? m_view->palette() : palette()).color(QPalette::Window).lightness() < 128;
     int added = 0;
     int removed = 0;
-    const QString html = renderUnifiedDiffHtml(m_originalText, candidate, m_hasSelection, isDark, added, removed);
+    const QString langHint = m_doc ? m_doc->highlightingMode() : QString();
+    const QString html = renderUnifiedDiffHtml(m_originalText, candidate, m_hasSelection, isDark, added, removed, langHint);
 
     auto *bar = m_diffView->verticalScrollBar();
     QWidget *vp = m_diffView->viewport();
@@ -689,101 +690,236 @@ QString InlineEditWidget::renderUnifiedDiffHtml(const QString &originalText,
                                                 bool hasSelection,
                                                 bool isDark,
                                                 int &addedLines,
-                                                int &removedLines)
+                                                int &removedLines,
+                                                const QString &languageHint,
+                                                int contextLines)
 {
     Q_UNUSED(isDark);
     addedLines = 0;
     removedLines = 0;
 
     const auto ep = KateCopilotUI::EditorPalette::fromEditor(QApplication::palette());
-    const QString addBg = ep.successBg.name();
-    const QString addFg = ep.successFg.name();
-    const QString remBg = ep.errorBg.name();
-    const QString remFg = ep.errorFg.name();
-    const QString normFg = ep.editorFg.name();
     const QString bgHex = ep.editorBg.name();
+    const QString normFg = ep.editorFg.name();
+    const QString gutterBg = ep.panelBg.name();
+    const QString gutterFg = ep.mutedFg.name();
+    const QString borderHex = ep.border.name();
+    const QString hunkBg = ep.accentSoftBg.name();
+    const QString hunkFg = ep.accentText.name();
+    const QString addBg = KateCopilotUI::blendColors(ep.editorBg, ep.successFg, ep.isDark ? 0.17 : 0.14).name();
+    const QString addSignBg = KateCopilotUI::blendColors(ep.editorBg, ep.successFg, ep.isDark ? 0.28 : 0.22).name();
+    const QString addFg = ep.successFg.name();
+    const QString remBg = KateCopilotUI::blendColors(ep.editorBg, ep.errorFg, ep.isDark ? 0.18 : 0.14).name();
+    const QString remSignBg = KateCopilotUI::blendColors(ep.editorBg, ep.errorFg, ep.isDark ? 0.29 : 0.22).name();
+    const QString remFg = ep.errorFg.name();
     const QString monoFam = ep.monoFont.family().isEmpty() ? QStringLiteral("monospace") : ep.monoFont.family();
-    const int diffPt = qBound(9, ep.monoFont.pointSize() > 0 ? ep.monoFont.pointSize() - 1 : 10, 13);
+    const int diffPt = qBound(9, ep.monoFont.pointSize() > 0 ? ep.monoFont.pointSize() : 10, 14);
+
+    auto normalizeText = [](QString s) -> QString {
+        s.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+        s.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+        return s;
+    };
+
+    const QString normOld = normalizeText(originalText);
+    const QString normNew = normalizeText(proposedText);
+    const QStringList oldLines = normOld.isEmpty() ? QStringList() : normOld.split(QLatin1Char('\n'));
+    const QStringList newLines = normNew.isEmpty() ? QStringList() : normNew.split(QLatin1Char('\n'));
+
+    // Syntax-highlight full before/after buffers once so multiline strings & comments keep accurate colors!
+    auto highlightLines = [&](const QString &fullText, const QStringList &plainLines) -> QStringList {
+        if (plainLines.isEmpty()) {
+            return {};
+        }
+        if (!languageHint.isEmpty()) {
+            const QString hlAll = KateCopilotUI::highlightCodeToHtml(fullText, languageHint, ep);
+            const QStringList hlList = hlAll.split(QLatin1Char('\n'));
+            if (hlList.size() == plainLines.size()) {
+                return hlList;
+            }
+        }
+        QStringList escaped;
+        escaped.reserve(plainLines.size());
+        for (const QString &ln : plainLines) {
+            QString e = ln;
+            e.replace(QLatin1Char('\t'), QStringLiteral("    "));
+            escaped.append(e.toHtmlEscaped());
+        }
+        return escaped;
+    };
+
+    const QStringList oldHl = highlightLines(normOld, oldLines);
+    const QStringList newHl = highlightLines(normNew, newLines);
+
+    struct DiffRow {
+        char kind = ' '; // ' ', '+', '-'
+        int oldLine = 0; // 1-based, 0 = empty
+        int newLine = 0; // 1-based, 0 = empty
+        QString codeHtml;
+    };
+
+    QVector<DiffRow> rows;
+    if (!hasSelection) {
+        rows.reserve(newLines.size());
+        for (int idx = 0; idx < newLines.size(); ++idx) {
+            ++addedLines;
+            rows.append({'+', 0, idx + 1, newHl.at(idx)});
+        }
+    } else {
+        const int m = static_cast<int>(oldLines.size());
+        const int n = static_cast<int>(newLines.size());
+
+        // Trim common prefix and suffix before LCS so even large files diff cleanly and fast
+        int pref = 0;
+        while (pref < m && pref < n && oldLines.at(pref) == newLines.at(pref)) {
+            ++pref;
+        }
+        int suf = 0;
+        while (suf < (m - pref) && suf < (n - pref) && oldLines.at(m - 1 - suf) == newLines.at(n - 1 - suf)) {
+            ++suf;
+        }
+
+        for (int p = 0; p < pref; ++p) {
+            rows.append({' ', p + 1, p + 1, newHl.at(p)});
+        }
+
+        const int midM = m - pref - suf;
+        const int midN = n - pref - suf;
+        if (static_cast<qint64>(midM) * static_cast<qint64>(midN) > 810000) {
+            for (int i = 0; i < midM; ++i) {
+                ++removedLines;
+                rows.append({'-', pref + i + 1, 0, oldHl.at(pref + i)});
+            }
+            for (int j = 0; j < midN; ++j) {
+                ++addedLines;
+                rows.append({'+', 0, pref + j + 1, newHl.at(pref + j)});
+            }
+        } else if (midM > 0 || midN > 0) {
+            std::vector<int> dp(static_cast<size_t>(midM + 1) * static_cast<size_t>(midN + 1), 0);
+            auto at = [&](int i, int j) -> int & {
+                return dp[static_cast<size_t>(i) * static_cast<size_t>(midN + 1) + static_cast<size_t>(j)];
+            };
+            for (int i = midM - 1; i >= 0; --i) {
+                for (int j = midN - 1; j >= 0; --j) {
+                    if (oldLines.at(pref + i) == newLines.at(pref + j)) {
+                        at(i, j) = at(i + 1, j + 1) + 1;
+                    } else {
+                        at(i, j) = std::max(at(i + 1, j), at(i, j + 1));
+                    }
+                }
+            }
+            int i = 0;
+            int j = 0;
+            while (i < midM || j < midN) {
+                if (i < midM && j < midN && oldLines.at(pref + i) == newLines.at(pref + j)) {
+                    rows.append({' ', pref + i + 1, pref + j + 1, newHl.at(pref + j)});
+                    ++i;
+                    ++j;
+                } else if (i < midM && (j == midN || at(i + 1, j) >= at(i, j + 1))) {
+                    ++removedLines;
+                    rows.append({'-', pref + i + 1, 0, oldHl.at(pref + i)});
+                    ++i;
+                } else {
+                    ++addedLines;
+                    rows.append({'+', 0, pref + j + 1, newHl.at(pref + j)});
+                    ++j;
+                }
+            }
+        }
+
+        for (int s = 0; s < suf; ++s) {
+            const int oi = m - suf + s;
+            const int ni = n - suf + s;
+            rows.append({' ', oi + 1, ni + 1, newHl.at(ni)});
+        }
+    }
+
+    // Decide which rows to show (collapse long unchanged stretches when contextLines >= 0)
+    const int totalRows = rows.size();
+    QVector<bool> visible(totalRows, true);
+    if (contextLines >= 0 && totalRows > 0) {
+        visible.fill(false);
+        bool anyChange = false;
+        for (int r = 0; r < totalRows; ++r) {
+            if (rows.at(r).kind != ' ') {
+                anyChange = true;
+                const int lo = qMax(0, r - contextLines);
+                const int hi = qMin(totalRows - 1, r + contextLines);
+                for (int k = lo; k <= hi; ++k) {
+                    visible[k] = true;
+                }
+            }
+        }
+        if (!anyChange) {
+            visible.fill(true);
+        }
+    }
 
     QString html = QStringLiteral(
                        "<html><body style=\"margin:0; background-color:%1; color:%2; font-family:'%3',monospace; font-size:%4pt;\">"
-                       "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"1\" style=\"border-collapse:collapse;\">")
+                       "<table cellspacing=\"0\" cellpadding=\"0\" style=\"border-collapse:collapse; width:100%;\">")
                        .arg(bgHex, normFg, monoFam)
                        .arg(diffPt);
 
-    auto appendRow = [&](const QString &marker, const QString &line, const QString &bgCss, const QString &fgCss) {
-        QString escaped = line.toHtmlEscaped();
-        escaped.replace(QLatin1Char(' '), QStringLiteral("&nbsp;"));
-        escaped.replace(QLatin1Char('\t'), QStringLiteral("&nbsp;&nbsp;&nbsp;&nbsp;"));
-        if (escaped.isEmpty()) {
-            escaped = QStringLiteral("&nbsp;");
-        }
+    auto appendHunkBanner = [&](int oldStart, int newStart, int skippedCount) {
+        const QString label = (skippedCount > 0)
+            ? QStringLiteral("@@ L%1 → L%2  ·  %3 unchanged lines hidden @@").arg(oldStart).arg(newStart).arg(skippedCount)
+            : QStringLiteral("@@ L%1 → L%2 @@").arg(oldStart).arg(newStart);
         html.append(QStringLiteral(
-                        "<tr style=\"background:%1;\">"
-                        "<td width=\"18\" style=\"color:%2; padding:0 4px; user-select:none;\">%3</td>"
-                        "<td style=\"color:%2; white-space:pre; padding:0 4px;\">%4</td>"
+                        "<tr style=\"background-color:%1;\">"
+                        "<td colspan=\"4\" style=\"color:%2; padding:4px 10px; font-size:10px; font-weight:600; "
+                        "border-top:1px solid %3; border-bottom:1px solid %3;\">%4</td>"
                         "</tr>")
-                        .arg(bgCss, fgCss, marker, escaped));
+                        .arg(hunkBg, hunkFg, borderHex, label.toHtmlEscaped()));
     };
 
-    const QStringList newLines = proposedText.isEmpty() ? QStringList() : proposedText.split(QLatin1Char('\n'));
-
-    if (!hasSelection) {
-        for (const QString &ln : newLines) {
-            ++addedLines;
-            appendRow(QStringLiteral("+"), ln, addBg, addFg);
+    auto appendCodeRow = [&](const DiffRow &row) {
+        QString rowBg = bgHex;
+        QString signBg = gutterBg;
+        QString signFg = gutterFg;
+        QString marker = QStringLiteral("&nbsp;");
+        if (row.kind == '+') {
+            rowBg = addBg;
+            signBg = addSignBg;
+            signFg = addFg;
+            marker = QStringLiteral("+");
+        } else if (row.kind == '-') {
+            rowBg = remBg;
+            signBg = remSignBg;
+            signFg = remFg;
+            marker = QStringLiteral("-");
         }
-        html.append(QStringLiteral("</table></body></html>"));
-        return html;
-    }
 
-    const QStringList oldLines = originalText.isEmpty() ? QStringList() : originalText.split(QLatin1Char('\n'));
-    const int m = static_cast<int>(oldLines.size());
-    const int n = static_cast<int>(newLines.size());
+        const QString oldNum = (row.oldLine > 0) ? QString::number(row.oldLine) : QStringLiteral("&nbsp;");
+        const QString newNum = (row.newLine > 0) ? QString::number(row.newLine) : QStringLiteral("&nbsp;");
+        const QString codeCell = row.codeHtml.isEmpty() ? QStringLiteral("&nbsp;") : row.codeHtml;
 
-    // For very large selections, fall back to a clean block replacement view to keep UI instant
-    if (m * n > 90000) {
-        for (const QString &ln : oldLines) {
-            ++removedLines;
-            appendRow(QStringLiteral("-"), ln, remBg, remFg);
-        }
-        for (const QString &ln : newLines) {
-            ++addedLines;
-            appendRow(QStringLiteral("+"), ln, addBg, addFg);
-        }
-        html.append(QStringLiteral("</table></body></html>"));
-        return html;
-    }
+        html.append(QStringLiteral(
+                        "<tr style=\"background-color:%1;\">"
+                        "<td align=\"right\" style=\"background-color:%2; color:%3; padding:1px 6px; font-size:10px; white-space:pre;\">%4</td>"
+                        "<td align=\"right\" style=\"background-color:%2; color:%3; padding:1px 6px; font-size:10px; border-right:1px solid %5; white-space:pre;\">%6</td>"
+                        "<td align=\"center\" style=\"background-color:%2; color:%7; padding:1px 6px; font-weight:700; white-space:pre;\">%8</td>"
+                        "<td style=\"background-color:%1; color:%9; padding:1px 8px; white-space:pre;\">%10</td>"
+                        "</tr>")
+                        .arg(rowBg, signBg, gutterFg, oldNum, borderHex, newNum, signFg, marker, normFg, codeCell));
+    };
 
-    // Standard LCS dynamic programming diff
-    std::vector<std::vector<int>> dp(static_cast<size_t>(m + 1), std::vector<int>(static_cast<size_t>(n + 1), 0));
-    for (int i = m - 1; i >= 0; --i) {
-        for (int j = n - 1; j >= 0; --j) {
-            if (oldLines.at(i) == newLines.at(j)) {
-                dp[static_cast<size_t>(i)][static_cast<size_t>(j)] = dp[static_cast<size_t>(i + 1)][static_cast<size_t>(j + 1)] + 1;
-            } else {
-                dp[static_cast<size_t>(i)][static_cast<size_t>(j)] =
-                    std::max(dp[static_cast<size_t>(i + 1)][static_cast<size_t>(j)], dp[static_cast<size_t>(i)][static_cast<size_t>(j + 1)]);
+    int r = 0;
+    while (r < totalRows) {
+        if (!visible.at(r)) {
+            int skipped = 0;
+            while (r < totalRows && !visible.at(r)) {
+                ++skipped;
+                ++r;
             }
+            if (r < totalRows) {
+                const DiffRow &nextRow = rows.at(r);
+                appendHunkBanner(qMax(1, nextRow.oldLine), qMax(1, nextRow.newLine), skipped);
+            }
+            continue;
         }
-    }
-
-    int i = 0;
-    int j = 0;
-    while (i < m || j < n) {
-        if (i < m && j < n && oldLines.at(i) == newLines.at(j)) {
-            appendRow(QStringLiteral(" "), oldLines.at(i), QStringLiteral("transparent"), QStringLiteral("inherit"));
-            ++i;
-            ++j;
-        } else if (i < m && (j == n || dp[static_cast<size_t>(i + 1)][static_cast<size_t>(j)] >= dp[static_cast<size_t>(i)][static_cast<size_t>(j + 1)])) {
-            ++removedLines;
-            appendRow(QStringLiteral("-"), oldLines.at(i), remBg, remFg);
-            ++i;
-        } else {
-            ++addedLines;
-            appendRow(QStringLiteral("+"), newLines.at(j), addBg, addFg);
-            ++j;
-        }
+        appendCodeRow(rows.at(r));
+        ++r;
     }
 
     html.append(QStringLiteral("</table></body></html>"));

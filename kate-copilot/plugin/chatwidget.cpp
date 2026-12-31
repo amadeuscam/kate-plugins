@@ -3352,7 +3352,11 @@ void ChatWidget::applyCodeBlockWithDiffApproval(int index)
     auto *vbox = new QVBoxLayout(&dlg);
     int added = 0;
     int removed = 0;
-    const QString diffHtml = InlineEditWidget::renderUnifiedDiffHtml(originalText, proposed, true, ep.isDark, added, removed);
+    const QString diffLang = (!doc->highlightingMode().isEmpty() && doc->highlightingMode() != QStringLiteral("None"))
+        ? doc->highlightingMode()
+        : QFileInfo(doc->url().toLocalFile()).suffix();
+    const QString diffHtml = InlineEditWidget::renderUnifiedDiffHtml(
+        originalText, proposed, true, ep.isDark, added, removed, diffLang, applyToSelection ? -1 : 5);
 
     auto *hdr = new QLabel(
         QStringLiteral("<b>%1</b> &nbsp; (<span style=\"color:%2;\">+%3</span> / <span style=\"color:%4;\">-%5</span> lines)")

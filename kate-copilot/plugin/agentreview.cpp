@@ -698,8 +698,14 @@ void AgentReviewManager::showDiffDialog(const QString &path, QWidget *dialogPare
     auto *vbox = new QVBoxLayout(&dlg);
     int added = 0;
     int removed = 0;
+    QString langHint;
+    if (entry.doc && !entry.doc->highlightingMode().isEmpty() && entry.doc->highlightingMode() != QStringLiteral("None")) {
+        langHint = entry.doc->highlightingMode();
+    } else {
+        langHint = QFileInfo(entry.path).suffix();
+    }
     const QString diffHtml = InlineEditWidget::renderUnifiedDiffHtml(
-        entry.originalText, entry.updatedText, true, ep.isDark, added, removed);
+        entry.originalText, entry.updatedText, true, ep.isDark, added, removed, langHint, /*contextLines=*/5);
 
     auto *hdr = new QLabel(
         QStringLiteral("<b>%1</b> &nbsp; (<span style=\"color:%2;\">+%3</span> / <span style=\"color:%4;\">-%5</span> lines)%6")
@@ -714,9 +720,18 @@ void AgentReviewManager::showDiffDialog(const QString &path, QWidget *dialogPare
     auto *browser = new QTextBrowser(&dlg);
     browser->setReadOnly(true);
     browser->setLineWrapMode(QTextEdit::NoWrap);
+    browser->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     browser->setStyleSheet(QStringLiteral(
-                               "QTextBrowser { background-color: %1; color: %2; border: 1px solid %3; border-radius: 6px; }")
-                               .arg(ep.editorBg.name(), ep.editorFg.name(), ep.border.name()));
+                               "QTextBrowser { background-color: %1; color: %2; border: 1px solid %3; border-radius: 6px; }"
+                               "QScrollBar:vertical { background: transparent; width: 9px; margin: 2px; }"
+                               "QScrollBar::handle:vertical { background: %4; border-radius: 4px; min-height: 24px; }"
+                               "QScrollBar::handle:vertical:hover { background: %5; }"
+                               "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+                               "QScrollBar:horizontal { background: transparent; height: 9px; margin: 2px; }"
+                               "QScrollBar::handle:horizontal { background: %4; border-radius: 4px; min-width: 24px; }"
+                               "QScrollBar::handle:horizontal:hover { background: %5; }"
+                               "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }")
+                               .arg(ep.editorBg.name(), ep.editorFg.name(), ep.border.name(), ep.scrollbarHandle.name(), ep.scrollbarHover.name()));
     browser->setHtml(diffHtml);
     vbox->addWidget(browser, 1);
 

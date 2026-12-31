@@ -835,7 +835,9 @@ class GitHubCopilotProvider(BaseProvider):
             if agent_write:
                 prompt_parts.append(
                     "Agent mode active: you have permission to edit files in the workspace directory. "
-                    "Apply the requested changes directly and briefly summarize what you modified."
+                    "Apply the requested changes directly. Kate immediately highlights the diff live in the editor "
+                    "with Keep / Undo controls, so do NOT paste or repeat the edited code blocks in your chat reply — "
+                    "just briefly summarize what you modified and why."
                 )
             else:
                 prompt_parts.append(

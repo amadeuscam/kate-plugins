@@ -16,7 +16,7 @@
 
 namespace
 {
-constexpr auto kExpectedBackendVersion = "0.3.4";
+constexpr auto kExpectedBackendVersion = "0.3.5";
 }
 
 CopilotClient::CopilotClient(QObject *parent)

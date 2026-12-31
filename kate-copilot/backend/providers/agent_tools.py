@@ -533,7 +533,12 @@ def execute_agent_tool(
             rel = _display_rel(ws, target)
             _record_agent_edit(target, rel, True, original, updated)
             return (
-                {"ok": True, "path": rel, "replacements": 1},
+                {
+                    "ok": True,
+                    "path": rel,
+                    "replacements": 1,
+                    "note": "Diff is already highlighted live in the Kate editor with Keep/Undo controls; summarize concisely without pasting the edited code block in chat.",
+                },
                 f"> **Edited:** `{rel}`",
             )
 
@@ -547,7 +552,12 @@ def execute_agent_tool(
             rel = _display_rel(ws, target)
             _record_agent_edit(target, rel, existed, original, content)
             return (
-                {"ok": True, "path": rel, "bytes": len(content.encode("utf-8"))},
+                {
+                    "ok": True,
+                    "path": rel,
+                    "bytes": len(content.encode("utf-8")),
+                    "note": "Diff is already highlighted live in the Kate editor with Keep/Undo controls; summarize concisely without pasting the full file code in chat.",
+                },
                 f"> **Written:** `{rel}`",
             )
 
@@ -787,7 +797,10 @@ def build_workspace_system_instructions(
             "CALL `read_file`, `search_code`, or `find_files` directly — never say you lack access to repository files."
             f"{subagent_hint}\n"
             "- When the user asks you to change, fix, or create code in a file, USE `edit_file` or `write_file` "
-            "directly on the file. After applying the change, briefly confirm what you modified."
+            "directly on the file.\n"
+            "- IMPORTANT: Kate immediately highlights your applied diff live inside the editor with Keep / Undo controls. "
+            "After using `edit_file` or `write_file`, do NOT paste or repeat the edited code or fenced code blocks in your chat reply "
+            "(unless the user explicitly asks to see code in chat) — provide only a short, clear summary of what you changed and why."
         )
 
     tools_list = "`read_file`, `search_code`, `find_files`, `list_files`" + (
