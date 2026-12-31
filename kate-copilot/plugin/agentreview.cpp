@@ -771,6 +771,11 @@ void AgentReviewManager::showDiffDialog(const QString &path, QWidget *dialogPare
     }
 }
 
+bool AgentReviewManager::hasPendingPath(const QString &path) const
+{
+    return m_pending.contains(normalizePath(path));
+}
+
 QVector<AgentReviewManager::PendingSummary> AgentReviewManager::pendingSummaries() const
 {
     QVector<PendingSummary> out;

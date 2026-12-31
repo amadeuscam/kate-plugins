@@ -32,35 +32,52 @@ def end_edit_recording(token: contextvars.Token[list[dict[str, Any]] | None]) ->
     _ACTIVE_EDIT_RECORDER.reset(token)
 
 
-def _count_diff_lines(original: str, updated: str) -> tuple[int, int]:
+def _diff_stats_and_range(original: str, updated: str) -> tuple[int, int, int, int]:
     orig_lines = original.splitlines()
     upd_lines = updated.splitlines()
     added = 0
     removed = 0
+    first_line: int | None = None
+    last_line: int | None = None
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, orig_lines, upd_lines).get_opcodes():
+        if tag == "equal":
+            continue
         if tag in ("replace", "insert"):
             added += j2 - j1
+            s = j1 + 1
+            e = max(s, j2)
+        else:
+            s = min(max(1, j1 + 1), max(1, len(upd_lines)))
+            e = s
         if tag in ("replace", "delete"):
             removed += i2 - i1
-    return added, removed
+        first_line = s if first_line is None else min(first_line, s)
+        last_line = e if last_line is None else max(last_line, e)
+    return added, removed, first_line or 1, last_line or (first_line or 1)
 
 
-def _record_agent_edit(target: Path, rel: str, existed: bool, original: str, updated: str) -> None:
+def _format_line_span(start_line: int, end_line: int) -> str:
+    return f"L{start_line}–L{end_line}" if end_line > start_line else f"L{start_line}"
+
+
+def _record_agent_edit(target: Path, rel: str, existed: bool, original: str, updated: str) -> tuple[int, int, int, int]:
+    added, removed, start_line, end_line = _diff_stats_and_range(original, updated)
     bucket = _ACTIVE_EDIT_RECORDER.get()
-    if bucket is None:
-        return
-    added, removed = _count_diff_lines(original, updated)
-    bucket.append(
-        {
-            "path": str(target.resolve()),
-            "rel_path": rel,
-            "existed": existed,
-            "original": original,
-            "updated": updated,
-            "added": added,
-            "removed": removed,
-        }
-    )
+    if bucket is not None:
+        bucket.append(
+            {
+                "path": str(target.resolve()),
+                "rel_path": rel,
+                "existed": existed,
+                "original": original,
+                "updated": updated,
+                "added": added,
+                "removed": removed,
+                "start_line": start_line,
+                "end_line": end_line,
+            }
+        )
+    return added, removed, start_line, end_line
 
 SKIP_DIRS = {
     ".git",
@@ -531,15 +548,19 @@ def execute_agent_tool(
             updated = original.replace(old_text, new_text, 1)
             target.write_text(updated, encoding="utf-8")
             rel = _display_rel(ws, target)
-            _record_agent_edit(target, rel, True, original, updated)
+            added, removed, s_line, e_line = _record_agent_edit(target, rel, True, original, updated)
+            span = _format_line_span(s_line, e_line)
             return (
                 {
                     "ok": True,
                     "path": rel,
                     "replacements": 1,
+                    "lines": span,
+                    "added": added,
+                    "removed": removed,
                     "note": "Diff is already highlighted live in the Kate editor with Keep/Undo controls; summarize concisely without pasting the edited code block in chat.",
                 },
-                f"> **Edited:** `{rel}`",
+                f"> **Edited:** `{rel}` ({span} · +{added} -{removed})",
             )
 
         if name == "write_file":
@@ -550,15 +571,19 @@ def execute_agent_tool(
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
             rel = _display_rel(ws, target)
-            _record_agent_edit(target, rel, existed, original, content)
+            added, removed, s_line, e_line = _record_agent_edit(target, rel, existed, original, content)
+            span = _format_line_span(s_line, e_line)
             return (
                 {
                     "ok": True,
                     "path": rel,
                     "bytes": len(content.encode("utf-8")),
+                    "lines": span,
+                    "added": added,
+                    "removed": removed,
                     "note": "Diff is already highlighted live in the Kate editor with Keep/Undo controls; summarize concisely without pasting the full file code in chat.",
                 },
-                f"> **Written:** `{rel}`",
+                f"> **Written:** `{rel}` ({span} · +{added} -{removed})",
             )
 
         if name == "read_file":

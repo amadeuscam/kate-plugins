@@ -49,6 +49,7 @@
 #include <QTextDocument>
 #include <QTextTable>
 #include <QToolButton>
+#include <QUrlQuery>
 #include <QVBoxLayout>
 
 namespace
@@ -1961,6 +1962,7 @@ void ChatWidget::saveCurrentSession()
         for (const ContextBadgeItem &ci : t.contextItems) {
             st.contextItems.append({ci.kind, ci.label});
         }
+        st.fileDiffs = t.fileDiffs;
         data.turns.append(st);
     }
 
@@ -2010,6 +2012,7 @@ void ChatWidget::loadSessionById(const QString &sessionId)
         for (const auto &ci : st.contextItems) {
             turn.contextItems.append({ci.kind, ci.label});
         }
+        turn.fileDiffs = st.fileDiffs;
         m_history.append(turn);
     }
 
@@ -2556,7 +2559,43 @@ void ChatWidget::onAgentEditReceived(const AgentFileEdit &edit)
         return;
     }
     const QString canon = QFileInfo(edit.path).canonicalFilePath();
-    m_agentTurnReportedPaths.insert(canon.isEmpty() ? QDir::cleanPath(edit.path) : canon);
+    const QString normPath = canon.isEmpty() ? QDir::cleanPath(edit.path) : canon;
+    m_agentTurnReportedPaths.insert(normPath);
+
+    // Record persistent file diff snapshot on the active assistant turn so Diff stays inspectable even in saved sessions
+    if (!m_history.isEmpty() && m_history.last().role == QStringLiteral("assistant")) {
+        auto &diffs = m_history.last().fileDiffs;
+        bool merged = false;
+        for (auto &d : diffs) {
+            const QString dc = QFileInfo(d.path).canonicalFilePath();
+            if ((dc.isEmpty() ? QDir::cleanPath(d.path) : dc) == normPath) {
+                d.updatedText = edit.updatedText;
+                if (!edit.relPath.isEmpty()) {
+                    d.relPath = edit.relPath;
+                }
+                d.startLine = qMin(d.startLine, edit.startLine);
+                d.endLine = qMax(d.endLine, edit.endLine);
+                d.addedLines += edit.addedLines;
+                d.removedLines += edit.removedLines;
+                merged = true;
+                break;
+            }
+        }
+        if (!merged) {
+            KateCopilotSessions::StoredFileDiff fd;
+            fd.path = normPath;
+            fd.relPath = edit.relPath.isEmpty() ? QFileInfo(normPath).fileName() : edit.relPath;
+            fd.existedBefore = edit.existedBefore;
+            fd.startLine = edit.startLine;
+            fd.endLine = edit.endLine;
+            fd.addedLines = edit.addedLines;
+            fd.removedLines = edit.removedLines;
+            fd.originalText = edit.originalText;
+            fd.updatedText = edit.updatedText;
+            diffs.append(fd);
+        }
+    }
+
     // Focus editor immediately in sidebar mode so the user sees the green diff + Keep/Undo bar live
     m_agentReview->recordAgentEdit(edit, !m_fullPageMode);
     updateContextFooter();
@@ -3271,6 +3310,25 @@ void ChatWidget::onAnchorClicked(const QUrl &url)
     }
     const QString action = url.host();
     const QString param = url.path().mid(1);
+    if (action == QStringLiteral("openfile")) {
+        const QUrlQuery q(url);
+        const QString targetPath = QUrl::fromPercentEncoding(q.queryItemValue(QStringLiteral("path"), QUrl::FullyEncoded).toUtf8());
+        const int line = qMax(1, q.queryItemValue(QStringLiteral("line")).toInt());
+        if (!targetPath.isEmpty()) {
+            openCitedFile(targetPath, line);
+        }
+        return;
+    }
+    if (action == QStringLiteral("opendiff")) {
+        const QUrlQuery q(url);
+        const QString targetPath = QUrl::fromPercentEncoding(q.queryItemValue(QStringLiteral("path"), QUrl::FullyEncoded).toUtf8());
+        bool okTurn = false;
+        const int turnIdx = q.queryItemValue(QStringLiteral("turn")).toInt(&okTurn);
+        if (!targetPath.isEmpty()) {
+            openCitedFileDiff(targetPath, okTurn ? turnIdx : -1);
+        }
+        return;
+    }
     if (action == QStringLiteral("opensession")) {
         if (!param.isEmpty()) {
             loadSessionById(param);
@@ -3316,6 +3374,151 @@ void ChatWidget::onAnchorClicked(const QUrl &url)
     } else if (action == QStringLiteral("copy")) {
         copyCodeBlock(idx);
     }
+}
+
+void ChatWidget::openCitedFile(const QString &relOrAbsPath, int lineOneBased)
+{
+    if (!m_mainWindow || relOrAbsPath.isEmpty()) {
+        return;
+    }
+    QString absPath;
+    if (QFileInfo(relOrAbsPath).isAbsolute() && QFileInfo::exists(relOrAbsPath)) {
+        absPath = QDir::cleanPath(relOrAbsPath);
+    } else {
+        // Check saved turn diffs first (preserves exact absolute path across sessions)
+        for (int i = m_history.size() - 1; i >= 0 && absPath.isEmpty(); --i) {
+            for (const auto &fd : m_history.at(i).fileDiffs) {
+                if ((fd.relPath == relOrAbsPath || QFileInfo(fd.path).fileName() == QFileInfo(relOrAbsPath).fileName())
+                    && QFileInfo::exists(fd.path)) {
+                    absPath = fd.path;
+                    break;
+                }
+            }
+        }
+        if (absPath.isEmpty()) {
+            const QString base = m_currentSessionWorkspace.isEmpty() ? currentWorkspaceDir() : m_currentSessionWorkspace;
+            const QString cand = QDir(base).filePath(relOrAbsPath);
+            if (QFileInfo::exists(cand)) {
+                absPath = QDir::cleanPath(cand);
+            }
+        }
+    }
+    if (absPath.isEmpty()) {
+        return;
+    }
+    if (KTextEditor::View *v = m_mainWindow->openUrl(QUrl::fromLocalFile(absPath))) {
+        const int targetLine = qMax(0, lineOneBased - 1);
+        v->setCursorPosition(KTextEditor::Cursor(targetLine, 0));
+        v->setFocus();
+    }
+}
+
+void ChatWidget::openCitedFileDiff(const QString &relOrAbsPath, int turnIdx)
+{
+    if (relOrAbsPath.isEmpty()) {
+        return;
+    }
+
+    // Resolve saved diff record from the cited turn (or latest matching turn)
+    KateCopilotSessions::StoredFileDiff found;
+    bool hasFound = false;
+    auto searchTurn = [&](int ti) {
+        if (ti < 0 || ti >= m_history.size()) {
+            return;
+        }
+        for (const auto &fd : m_history.at(ti).fileDiffs) {
+            if (fd.relPath == relOrAbsPath || fd.path == relOrAbsPath
+                || QFileInfo(fd.path).fileName() == QFileInfo(relOrAbsPath).fileName()) {
+                found = fd;
+                hasFound = true;
+                return;
+            }
+        }
+    };
+    if (turnIdx >= 0) {
+        searchTurn(turnIdx);
+    }
+    if (!hasFound) {
+        for (int ti = m_history.size() - 1; ti >= 0 && !hasFound; --ti) {
+            searchTurn(ti);
+        }
+    }
+
+    // 1. If this file still has a live pending Agent edit, open the interactive Keep/Undo Diff dialog!
+    QString candidateAbs = hasFound ? found.path : QString();
+    if (candidateAbs.isEmpty()) {
+        const QString base = m_currentSessionWorkspace.isEmpty() ? currentWorkspaceDir() : m_currentSessionWorkspace;
+        candidateAbs = QFileInfo(relOrAbsPath).isAbsolute() ? relOrAbsPath : QDir(base).filePath(relOrAbsPath);
+    }
+    if (m_agentReview && !candidateAbs.isEmpty() && m_agentReview->hasPendingPath(candidateAbs)) {
+        m_agentReview->showDiffDialog(candidateAbs, this);
+        return;
+    }
+
+    // 2. Otherwise show the saved historical syntax-highlighted Diff dialog for consulting past sessions!
+    if (!hasFound || (found.originalText.isEmpty() && found.updatedText.isEmpty())) {
+        openCitedFile(relOrAbsPath, hasFound ? found.startLine : 1);
+        return;
+    }
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("Saved Edit Diff — %1").arg(found.relPath));
+    dlg.resize(820, 560);
+
+    const auto ep = KateCopilotUI::EditorPalette::fromEditor(palette());
+    dlg.setStyleSheet(QStringLiteral("QDialog { background-color: %1; color: %2; }")
+                          .arg(ep.panelBg.name(), ep.editorFg.name()));
+
+    auto *vbox = new QVBoxLayout(&dlg);
+    int added = 0;
+    int removed = 0;
+    const QString langHint = QFileInfo(found.path.isEmpty() ? found.relPath : found.path).suffix();
+    const QString diffHtml = InlineEditWidget::renderUnifiedDiffHtml(
+        found.originalText, found.updatedText, true, ep.isDark, added, removed, langHint, /*contextLines=*/5);
+
+    const QString spanTxt = (found.endLine > found.startLine)
+        ? QStringLiteral("L%1–L%2").arg(found.startLine).arg(found.endLine)
+        : QStringLiteral("L%1").arg(found.startLine);
+
+    auto *hdr = new QLabel(
+        QStringLiteral("<b>%1</b> &nbsp;<span style=\"color:%2;\">%3</span> &nbsp; "
+                       "(<span style=\"color:%4;\">+%5</span> / <span style=\"color:%6;\">-%7</span> lines)")
+            .arg(found.relPath.toHtmlEscaped(), ep.mutedFg.name(), spanTxt, ep.successFg.name())
+            .arg(added)
+            .arg(ep.errorFg.name())
+            .arg(removed),
+        &dlg);
+    vbox->addWidget(hdr);
+
+    auto *browser = new QTextBrowser(&dlg);
+    browser->setReadOnly(true);
+    browser->setLineWrapMode(QTextEdit::NoWrap);
+    browser->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    browser->setStyleSheet(QStringLiteral(
+                               "QTextBrowser { background-color: %1; color: %2; border: 1px solid %3; border-radius: 6px; }"
+                               "QScrollBar:vertical { background: transparent; width: 9px; margin: 2px; }"
+                               "QScrollBar::handle:vertical { background: %4; border-radius: 4px; min-height: 24px; }"
+                               "QScrollBar::handle:vertical:hover { background: %5; }"
+                               "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+                               "QScrollBar:horizontal { background: transparent; height: 9px; margin: 2px; }"
+                               "QScrollBar::handle:horizontal { background: %4; border-radius: 4px; min-width: 24px; }"
+                               "QScrollBar::handle:horizontal:hover { background: %5; }"
+                               "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }")
+                               .arg(ep.editorBg.name(), ep.editorFg.name(), ep.border.name(), ep.scrollbarHandle.name(), ep.scrollbarHover.name()));
+    browser->setHtml(diffHtml);
+    vbox->addWidget(browser, 1);
+
+    auto *buttons = new QDialogButtonBox(&dlg);
+    auto *openBtn = buttons->addButton(QStringLiteral("Open File at %1").arg(spanTxt), QDialogButtonBox::ActionRole);
+    connect(openBtn, &QPushButton::clicked, &dlg, [&]() {
+        dlg.accept();
+        openCitedFile(found.path.isEmpty() ? found.relPath : found.path, found.startLine);
+    });
+    buttons->addButton(QStringLiteral("Close"), QDialogButtonBox::RejectRole);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    vbox->addWidget(buttons);
+
+    dlg.exec();
 }
 
 void ChatWidget::applyCodeBlockWithDiffApproval(int index)

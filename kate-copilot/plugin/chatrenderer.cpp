@@ -7,9 +7,11 @@
 #include <KSyntaxHighlighting/State>
 #include <KTextEditor/Editor>
 
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QHash>
 #include <QRegularExpression>
+#include <QUrl>
 #include <QtMath>
 #include <algorithm>
 
@@ -1376,12 +1378,107 @@ QString renderMarkdownToHtml(const QString &markdown,
             continue;
         }
 
-        // 5. Blockquote (> ...)
+        // 5. Blockquote (> ...) — with rich clickable cards for Agent Edited / Written file citations
         if (quoteRe.match(line).hasMatch()) {
+            static const QRegularExpression editCiteRe(
+                QStringLiteral("^\\s*\\*\\*(Edited|Written):\\*\\*\\s*`([^`]+)`(?:\\s*\\((L\\d+(?:[–-]L?\\d+)?)\\s*·\\s*\\+(\\d+)\\s*-(\\d+)\\))?\\s*$"));
+            const auto firstQm = quoteRe.match(line);
+            const auto em = editCiteRe.match(firstQm.captured(1));
+            if (em.hasMatch()) {
+                const QString verb = em.captured(1);
+                const QString relPath = em.captured(2).trimmed();
+                const QString lineSpan = em.captured(3);
+                const QString addedStr = em.captured(4);
+                const QString removedStr = em.captured(5);
+
+                int jumpLine = 1;
+                if (!lineSpan.isEmpty()) {
+                    static const QRegularExpression firstNumRe(QStringLiteral("(\\d+)"));
+                    const auto nm = firstNumRe.match(lineSpan);
+                    if (nm.hasMatch()) {
+                        jumpLine = qMax(1, nm.captured(1).toInt());
+                    }
+                }
+
+                const QString fileName = QFileInfo(relPath).fileName();
+                const QString dirPart = QFileInfo(relPath).path();
+                const bool hasSubdir = !dirPart.isEmpty() && dirPart != QStringLiteral(".");
+
+                const QString encPath = QString::fromLatin1(QUrl::toPercentEncoding(relPath));
+                const QString openUrl = QStringLiteral("copilot://openfile/go?path=%1&line=%2").arg(encPath).arg(jumpLine);
+                const QString diffUrl = QStringLiteral("copilot://opendiff/go?path=%1&turn=%2").arg(encPath).arg(turnIndex);
+
+                QString spanPill;
+                if (!lineSpan.isEmpty()) {
+                    spanPill = QStringLiteral(
+                                   "&nbsp;&nbsp;<span style=\"background-color:%1; color:%2; font-size:10px; font-weight:600;\">&nbsp;%3&nbsp;</span>")
+                                   .arg(cssHex(pal.inlineCodeBg), cssHex(pal.inlineCodeFg), lineSpan.toHtmlEscaped());
+                }
+
+                QString statsHtml;
+                if (!addedStr.isEmpty() && !removedStr.isEmpty()) {
+                    statsHtml = QStringLiteral(
+                                    "&nbsp;&nbsp;<span style=\"color:%1; font-size:11px; font-weight:700;\">+%2</span>"
+                                    "&nbsp;<span style=\"color:%3; font-size:11px; font-weight:700;\">-%4</span>")
+                                    .arg(cssHex(pal.successFg), addedStr, cssHex(pal.errorFg), removedStr);
+                }
+
+                QString subPathHtml;
+                if (hasSubdir) {
+                    subPathHtml = QStringLiteral(
+                                      "<div style=\"margin-top:2px; font-size:10px; color:%1;\">%2</div>")
+                                      .arg(cssHex(pal.mutedFg), relPath.toHtmlEscaped());
+                }
+
+                const QString verbTag = (verb == QStringLiteral("Written"))
+                    ? QStringLiteral("Created")
+                    : QStringLiteral("Edited");
+
+                out.append(QStringLiteral(
+                               "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
+                               "style=\"margin:6px 0; border:1px solid %1; background-color:%2;\">"
+                               "<tr>"
+                               "<td width=\"3\" style=\"background-color:%3;\"></td>"
+                               "<td style=\"padding:6px 10px;\">"
+                               "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\"><tr>"
+                               "<td align=\"left\" style=\"font-size:12px;\">"
+                               "<img src=\"copilot-icon://file\" width=\"12\" height=\"12\" style=\"vertical-align:middle;\"/>&nbsp;"
+                               "<span style=\"color:%4; font-size:10px; font-weight:600;\">%5</span>&nbsp;&nbsp;"
+                               "<a href=\"%6\" style=\"color:%7; font-weight:700; text-decoration:none;\">%8</a>"
+                               "%9%10"
+                               "</td>"
+                               "<td align=\"right\" style=\"font-size:11px; white-space:nowrap;\">"
+                               "<a href=\"%6\" style=\"color:%4; text-decoration:none;\">Open</a>"
+                               "&nbsp;&nbsp;<span style=\"color:%11;\">·</span>&nbsp;&nbsp;"
+                               "<a href=\"%12\" style=\"color:%7; text-decoration:none; font-weight:700;\">Diff</a>"
+                               "</td>"
+                               "</tr></table>"
+                               "%13"
+                               "</td></tr></table>")
+                               .arg(cssHex(pal.border),
+                                    cssHex(pal.blockquoteBg),
+                                    cssHex(pal.successFg),
+                                    cssHex(pal.mutedFg),
+                                    verbTag,
+                                    openUrl,
+                                    cssHex(pal.accentText),
+                                    fileName.isEmpty() ? relPath.toHtmlEscaped() : fileName.toHtmlEscaped(),
+                                    spanPill,
+                                    statsHtml,
+                                    cssHex(pal.strongBorder),
+                                    diffUrl,
+                                    subPathHtml));
+                ++i;
+                continue;
+            }
+
             QStringList qLines;
             while (i < n) {
                 const auto qm = quoteRe.match(lines.at(i));
                 if (!qm.hasMatch()) {
+                    break;
+                }
+                if (editCiteRe.match(qm.captured(1)).hasMatch()) {
                     break;
                 }
                 qLines.append(formatInlineMarkdown(qm.captured(1), pal));

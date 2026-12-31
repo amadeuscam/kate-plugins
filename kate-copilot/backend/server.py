@@ -41,7 +41,7 @@ from providers.agent_tools import begin_edit_recording, end_edit_recording  # no
 from providers.github_copilot import get_copilot_lsp_bridge  # noqa: E402
 
 LOG = logging.getLogger("kate-copilot-backend")
-BACKEND_VERSION = "0.3.5"
+BACKEND_VERSION = "0.3.6"
 
 
 class UsageTracker:

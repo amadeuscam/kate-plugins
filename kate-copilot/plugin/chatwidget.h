@@ -137,6 +137,7 @@ private:
         QString content;
         QVector<ContextBadgeItem> contextItems;
         QString modelLabel;
+        QVector<KateCopilotSessions::StoredFileDiff> fileDiffs;
         QString cachedHtml;
         QStringList cachedCodeBlocks;
         QString cachedThemeName;
@@ -173,6 +174,8 @@ private:
     void snapshotOpenDocsForAgent();
     void reconcileExternalAgentEdits();
     void applyCodeBlockWithDiffApproval(int index);
+    void openCitedFile(const QString &relOrAbsPath, int lineOneBased);
+    void openCitedFileDiff(const QString &relOrAbsPath, int turnIdx);
     void insertCodeBlock(int index, bool replaceSelection);
     void copyCodeBlock(int index);
     void setStreamingUi(bool streaming);

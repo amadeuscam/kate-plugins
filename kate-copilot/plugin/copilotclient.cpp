@@ -16,7 +16,7 @@
 
 namespace
 {
-constexpr auto kExpectedBackendVersion = "0.3.5";
+constexpr auto kExpectedBackendVersion = "0.3.6";
 }
 
 CopilotClient::CopilotClient(QObject *parent)
@@ -394,6 +394,8 @@ void CopilotClient::processSseBuffer()
             edit.updatedText = eo.value(QStringLiteral("updated")).toString();
             edit.addedLines = eo.value(QStringLiteral("added")).toInt();
             edit.removedLines = eo.value(QStringLiteral("removed")).toInt();
+            edit.startLine = eo.value(QStringLiteral("start_line")).toInt(1);
+            edit.endLine = eo.value(QStringLiteral("end_line")).toInt(edit.startLine);
             if (!edit.path.isEmpty()) {
                 Q_EMIT agentEditReceived(edit);
             }

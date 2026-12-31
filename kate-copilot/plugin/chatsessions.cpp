@@ -70,6 +70,26 @@ SessionData parseSessionJson(const QJsonObject &obj, const QString &fallbackId)
                 t.contextItems.append(b);
             }
         }
+        const QJsonArray diffsArr = to.value(QStringLiteral("file_diffs")).toArray();
+        for (const QJsonValue &dv : diffsArr) {
+            if (!dv.isObject()) {
+                continue;
+            }
+            const QJsonObject d = dv.toObject();
+            StoredFileDiff fd;
+            fd.path = d.value(QStringLiteral("path")).toString();
+            fd.relPath = d.value(QStringLiteral("rel_path")).toString();
+            fd.existedBefore = d.value(QStringLiteral("existed")).toBool(true);
+            fd.startLine = d.value(QStringLiteral("start_line")).toInt(1);
+            fd.endLine = d.value(QStringLiteral("end_line")).toInt(fd.startLine);
+            fd.addedLines = d.value(QStringLiteral("added")).toInt();
+            fd.removedLines = d.value(QStringLiteral("removed")).toInt();
+            fd.originalText = d.value(QStringLiteral("original")).toString();
+            fd.updatedText = d.value(QStringLiteral("updated")).toString();
+            if (!fd.path.isEmpty() || !fd.relPath.isEmpty()) {
+                t.fileDiffs.append(fd);
+            }
+        }
         if (!t.role.isEmpty()) {
             data.turns.append(t);
         }
@@ -153,6 +173,26 @@ QJsonObject serializeSessionJson(const SessionData &session)
                 ctxArr.append(co);
             }
             to.insert(QStringLiteral("context"), ctxArr);
+        }
+        if (!t.fileDiffs.isEmpty()) {
+            QJsonArray diffsArr;
+            for (const StoredFileDiff &fd : t.fileDiffs) {
+                QJsonObject d;
+                d.insert(QStringLiteral("path"), fd.path);
+                d.insert(QStringLiteral("rel_path"), fd.relPath);
+                d.insert(QStringLiteral("existed"), fd.existedBefore);
+                d.insert(QStringLiteral("start_line"), fd.startLine);
+                d.insert(QStringLiteral("end_line"), fd.endLine);
+                d.insert(QStringLiteral("added"), fd.addedLines);
+                d.insert(QStringLiteral("removed"), fd.removedLines);
+                // Keep session JSON lightweight (cap raw snapshot per edit at 160 KB)
+                if (fd.originalText.size() + fd.updatedText.size() <= 160000) {
+                    d.insert(QStringLiteral("original"), fd.originalText);
+                    d.insert(QStringLiteral("updated"), fd.updatedText);
+                }
+                diffsArr.append(d);
+            }
+            to.insert(QStringLiteral("file_diffs"), diffsArr);
         }
         turnsArr.append(to);
     }
@@ -496,6 +536,15 @@ QStringList SessionStore::extractConsultedFiles(const QVector<StoredTurn> &turns
             }
             if (!name.isEmpty() && !files.contains(name)) {
                 files.append(name);
+                if (files.size() >= 6) {
+                    return files;
+                }
+            }
+        }
+        for (const StoredFileDiff &fd : t.fileDiffs) {
+            const QString fname = QFileInfo(fd.relPath.isEmpty() ? fd.path : fd.relPath).fileName();
+            if (!fname.isEmpty() && !files.contains(fname)) {
+                files.append(fname);
                 if (files.size() >= 6) {
                     return files;
                 }

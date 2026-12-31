@@ -63,6 +63,8 @@ struct AgentFileEdit {
     QString updatedText;
     int addedLines = 0;
     int removedLines = 0;
+    int startLine = 1;
+    int endLine = 1;
 };
 
 class CopilotClient : public QObject

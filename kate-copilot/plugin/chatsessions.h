@@ -12,11 +12,24 @@ struct StoredContextBadge {
     QString label;
 };
 
+struct StoredFileDiff {
+    QString path;
+    QString relPath;
+    bool existedBefore = true;
+    int startLine = 1;
+    int endLine = 1;
+    int addedLines = 0;
+    int removedLines = 0;
+    QString originalText;
+    QString updatedText;
+};
+
 struct StoredTurn {
     QString role; // "user", "assistant", "error"
     QString content;
     QString modelLabel;
     QVector<StoredContextBadge> contextItems;
+    QVector<StoredFileDiff> fileDiffs;
 };
 
 struct SessionSummary {

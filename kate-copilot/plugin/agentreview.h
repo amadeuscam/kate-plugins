@@ -50,6 +50,7 @@ public:
     void navigateHunk(const QString &path, int delta);
 
     bool hasPendingEdits() const { return !m_pending.isEmpty(); }
+    bool hasPendingPath(const QString &path) const;
     QVector<PendingSummary> pendingSummaries() const;
 
 Q_SIGNALS:
