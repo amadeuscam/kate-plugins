@@ -55,6 +55,7 @@ private:
     QPushButton *m_colorBtn = nullptr;
     QCheckBox *m_chkRow = nullptr;
     QCheckBox *m_chkBranches = nullptr;
+    QCheckBox *m_chkSingleClick = nullptr;
     QDoubleSpinBox *m_spinWidth = nullptr;
     QSpinBox *m_spinOpacity = nullptr;
 };
@@ -311,6 +312,14 @@ FileExplorerConfigPage::FileExplorerConfigPage(FileExplorerPlugin *plugin, QWidg
     });
     form->addRow(QStringLiteral("Row background opacity:"), m_spinOpacity);
 
+    m_chkSingleClick = new QCheckBox(QStringLiteral("Open files with a single click"), box);
+    connect(m_chkSingleClick, &QCheckBox::toggled, this, [this]() {
+        if (!m_loading) {
+            Q_EMIT changed();
+        }
+    });
+    form->addRow(QString(), m_chkSingleClick);
+
     root->addWidget(box);
     root->addStretch();
 
@@ -337,6 +346,7 @@ void FileExplorerConfigPage::loadToUi(const ExplorerStyleSettings &s)
     m_chkRow->setChecked(s.highlightActiveRow);
     m_spinWidth->setValue(s.branchLineWidth);
     m_spinOpacity->setValue(s.rowFillOpacityPct);
+    m_chkSingleClick->setChecked(s.singleClickOpen);
     m_loading = false;
 }
 
@@ -351,6 +361,7 @@ void FileExplorerConfigPage::apply()
     s.highlightActiveRow = m_chkRow->isChecked();
     s.branchLineWidth = m_spinWidth->value();
     s.rowFillOpacityPct = m_spinOpacity->value();
+    s.singleClickOpen = m_chkSingleClick->isChecked();
     m_plugin->applySettings(s);
 }
 

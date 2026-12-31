@@ -199,6 +199,7 @@ ExplorerWidget::ExplorerWidget(KTextEditor::MainWindow *mainWindow, QWidget *par
         m_tree->hideColumn(col);
     }
 
+    connect(m_tree, &QTreeView::clicked, this, &ExplorerWidget::onItemClicked);
     connect(m_tree, &QTreeView::activated, this, &ExplorerWidget::onItemActivated);
     connect(m_tree, &QTreeView::customContextMenuRequested, this, &ExplorerWidget::onContextMenuRequested);
     connect(m_fsModel, &ExplorerFileModel::filesDropped, this, &ExplorerWidget::onFilesDropped, Qt::QueuedConnection);
@@ -382,6 +383,7 @@ void ExplorerWidget::syncOpenDocuments(const QString &excludePath)
 
 void ExplorerWidget::applyStyleSettings(const ExplorerStyleSettings &settings)
 {
+    m_singleClickOpen = settings.singleClickOpen;
     if (m_delegate) {
         m_delegate->setStyleSettings(settings);
     }
@@ -691,6 +693,18 @@ void ExplorerWidget::updateOpenDocumentsAfterMove(const QString &oldPath, const 
     }
 }
 
+void ExplorerWidget::onItemClicked(const QModelIndex &proxyIndex)
+{
+    if (!m_singleClickOpen || !proxyIndex.isValid()) {
+        return;
+    }
+    // Preserve Ctrl+Click / Shift+Click multi-selection without opening files
+    if (QApplication::keyboardModifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) {
+        return;
+    }
+    onItemActivated(proxyIndex);
+}
+
 void ExplorerWidget::onItemActivated(const QModelIndex &proxyIndex)
 {
     if (!proxyIndex.isValid() || !m_mainWindow) {
@@ -703,6 +717,11 @@ void ExplorerWidget::onItemActivated(const QModelIndex &proxyIndex)
     const QString path = FileOps::normalizeCleanPath(m_fsModel->filePath(srcIdx));
     QFileInfo fi(path);
     if (fi.isFile()) {
+        if (m_lastOpenTimer.isValid() && m_lastOpenTimer.elapsed() < 250 && m_lastOpenedPath == path) {
+            return;
+        }
+        m_lastOpenedPath = path;
+        m_lastOpenTimer.restart();
         m_mainWindow->openUrl(QUrl::fromLocalFile(path));
         syncOpenDocuments();
         QTimer::singleShot(0, this, [this]() {

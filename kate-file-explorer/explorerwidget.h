@@ -2,6 +2,7 @@
 
 #include "explorersettings.h"
 
+#include <QElapsedTimer>
 #include <QPointer>
 #include <QString>
 #include <QStringList>
@@ -46,6 +47,7 @@ Q_SIGNALS:
     void rootPathChanged(const QString &path);
 
 private Q_SLOTS:
+    void onItemClicked(const QModelIndex &proxyIndex);
     void onItemActivated(const QModelIndex &proxyIndex);
     void onContextMenuRequested(const QPoint &pos);
     void onFilesDropped(const QStringList &sources, const QString &targetDir, Qt::DropAction action);
@@ -101,4 +103,7 @@ private:
     bool m_rootUserPinned = false;
     bool m_rootIsFallback = true;
     bool m_showHidden = true;
+    bool m_singleClickOpen = true;
+    QString m_lastOpenedPath;
+    QElapsedTimer m_lastOpenTimer;
 };

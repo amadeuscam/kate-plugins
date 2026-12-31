@@ -9,6 +9,7 @@ struct ExplorerStyleSettings {
     bool highlightBranchLines = true;
     double branchLineWidth = 1.75;
     int rowFillOpacityPct = 22;
+    bool singleClickOpen = true;
 
     static ExplorerStyleSettings defaults();
     static ExplorerStyleSettings load();
