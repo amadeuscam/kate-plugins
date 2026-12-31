@@ -410,9 +410,12 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
 
     m_sessionsBtn = new QToolButton(this);
     m_sessionsBtn->setIcon(QIcon::fromTheme(QStringLiteral("view-history"), QIcon::fromTheme(QStringLiteral("sidebar-expand-left"))));
+    m_sessionsBtn->setText(QStringLiteral("Sessions"));
+    m_sessionsBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    m_sessionsBtn->setIconSize(QSize(14, 14));
     m_sessionsBtn->setCheckable(true);
     m_sessionsBtn->setChecked(false);
-    m_sessionsBtn->setToolTip(QStringLiteral("Toggle chat sessions history"));
+    m_sessionsBtn->setToolTip(QStringLiteral("Show or hide saved chat sessions for this repository"));
     connect(m_sessionsBtn, &QToolButton::toggled, this, &ChatWidget::onToggleSessionsPanel);
     headerRow->addWidget(m_sessionsBtn);
 
@@ -433,7 +436,7 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     m_modelCombo = new QComboBox(this);
     m_modelCombo->setEditable(true);
     m_modelCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_modelCombo->setMinimumContentsLength(12);
+    m_modelCombo->setMinimumContentsLength(8);
     m_modelCombo->setToolTip(QStringLiteral("Chat model (same as VS Code)"));
     connect(m_modelCombo, &QComboBox::textActivated, this, &ChatWidget::onQuickModelChanged);
     if (m_modelCombo->lineEdit()) {
@@ -1740,9 +1743,13 @@ void ChatWidget::setFullPageMode(bool fullPage)
     if (m_fullPageBtn) {
         if (fullPage) {
             m_fullPageBtn->setIcon(QIcon::fromTheme(QStringLiteral("view-restore"), QIcon::fromTheme(QStringLiteral("window-restore"))));
+            m_fullPageBtn->setText(QStringLiteral("Sidebar"));
+            m_fullPageBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
             m_fullPageBtn->setToolTip(QStringLiteral("Dock Kate Copilot back to sidebar (Ctrl+Alt+Shift+K)"));
         } else {
             m_fullPageBtn->setIcon(QIcon::fromTheme(QStringLiteral("view-fullscreen")));
+            m_fullPageBtn->setText(QString());
+            m_fullPageBtn->setToolButtonStyle(Qt::ToolButtonIconOnly);
             m_fullPageBtn->setToolTip(QStringLiteral("Open Kate Copilot in a full-page tab (Ctrl+Alt+Shift+K)"));
         }
     }
@@ -1814,6 +1821,9 @@ void ChatWidget::syncWorkspaceSessions(bool allowAutoSwitch)
         }
     }
     refreshSessionsList();
+    if (m_history.isEmpty()) {
+        renderConversation(false);
+    }
 }
 
 void ChatWidget::onNewSession()
@@ -2059,10 +2069,14 @@ void ChatWidget::refreshSessionsList()
         }
     }
     if (m_sessionsBtn) {
+        const QString label = sessions.isEmpty()
+            ? QStringLiteral("Sessions")
+            : QStringLiteral("Sessions (%1)").arg(sessions.size());
+        m_sessionsBtn->setText(label);
         m_sessionsBtn->setToolTip(
             sessions.isEmpty()
-                ? QStringLiteral("Toggle chat sessions history")
-                : QStringLiteral("Toggle chat sessions history (%1 in %2)")
+                ? QStringLiteral("Show or hide saved chat sessions")
+                : QStringLiteral("Show or hide saved chat sessions (%1 in %2)")
                       .arg(sessions.size())
                       .arg((!m_showAllReposSessions && !repoName.isEmpty()) ? repoName : QStringLiteral("all repos")));
     }
@@ -2761,22 +2775,99 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
         html.append(QStringLiteral(
                         "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
                         "style=\"margin-top:6px; border:1px solid %1; background-color:%2;\">"
-                        "<tr><td style=\"padding:12px 14px;\">"
-                        "<p style=\"margin:0 0 6px 0; font-size:14px; font-weight:700; color:%3;\">"
+                        "<tr><td style=\"padding:11px 13px;\">"
+                        "<p style=\"margin:0 0 5px 0; font-size:14px; font-weight:700; color:%3;\">"
                         "<img src=\"copilot-icon://bot\" width=\"15\" height=\"15\" style=\"vertical-align:middle;\"/>&nbsp; Kate Copilot ready</p>"
-                        "<p style=\"margin:0 0 8px 0; font-size:12px; color:%4; line-height:1.5;\">"
-                        "Synced with editor theme: <b style=\"color:%5;\">%6</b></p>"
-                        "<p style=\"margin:0 0 6px 0; font-size:12px; color:%4; line-height:1.55;\">"
-                        "• Use the <b>Context</b> chips below to include or exclude the active file in one click, or attach other files.<br/>"
-                        "• Press <code style=\"%7\">&nbsp;Ctrl+Alt+I&nbsp;</code> for <b>Inline Edit</b> with diff preview.<br/>"
-                        "• <b>Ghost text:</b> "
-                        "<code style=\"%7\">&nbsp;Tab&nbsp;</code> accept · "
-                        "<code style=\"%7\">&nbsp;Ctrl+→&nbsp;</code> word · "
-                        "<code style=\"%7\">&nbsp;Alt+]&nbsp;</code> next · "
-                        "<code style=\"%7\">&nbsp;Esc&nbsp;</code> dismiss · "
-                        "<code style=\"%7\">&nbsp;Alt+\\&nbsp;</code> trigger"
+                        "<p style=\"margin:0 0 6px 0; font-size:11.5px; color:%4; line-height:1.45;\">"
+                        "Theme: <b style=\"color:%5;\">%6</b> · "
+                        "<code style=\"%7\">&nbsp;Ctrl+Alt+I&nbsp;</code> Inline Edit · "
+                        "<code style=\"%7\">&nbsp;Tab&nbsp;</code> Ghost text · "
+                        "<code style=\"%7\">&nbsp;Ctrl+Alt+Shift+K&nbsp;</code> Full Page"
                         "</p></td></tr></table>")
                         .arg(asstBorder, asstBg, badgeCol, mutedCol, ep.editorFg.name(), ep.themeName.toHtmlEscaped(), kbdStyle));
+
+        // Show recent saved sessions for the current repository right on the New Chat screen
+        const QString wsFilter = m_showAllReposSessions ? QString() : m_activeWorkspaceKey;
+        const QVector<KateCopilotSessions::SessionSummary> recent = m_sessionStore.listSessions(wsFilter);
+        if (!recent.isEmpty()) {
+            const QString repoName = m_activeWorkspaceKey.isEmpty() ? QString() : QFileInfo(m_activeWorkspaceKey).fileName();
+            const QString sectionTitle = (!m_showAllReposSessions && !repoName.isEmpty())
+                ? QStringLiteral("RECENT SESSIONS IN %1").arg(repoName.toUpper().toHtmlEscaped())
+                : QStringLiteral("RECENT SESSIONS");
+
+            html.append(QStringLiteral(
+                            "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" style=\"margin-top:12px; margin-bottom:4px;\">"
+                            "<tr>"
+                            "<td align=\"left\" style=\"font-size:10px; font-weight:700; color:%1; letter-spacing:0.6px;\">%2</td>"
+                            "<td align=\"right\" style=\"font-size:11px;\">"
+                            "<a href=\"copilot://togglesessions/1\" style=\"color:%3; text-decoration:none; font-weight:600;\">All (%4) →</a>"
+                            "</td>"
+                            "</tr></table>")
+                            .arg(mutedCol, sectionTitle, badgeCol)
+                            .arg(recent.size()));
+
+            const int maxCards = qMin(5, recent.size());
+            for (int ri = 0; ri < maxCards; ++ri) {
+                const auto &s = recent.at(ri);
+                const QString rel = KateCopilotSessions::SessionStore::formatRelativeTime(s.updatedAt);
+                const QString msgTxt = (s.messageCount == 1) ? QStringLiteral("1 msg") : QStringLiteral("%1 msgs").arg(s.messageCount);
+                const QString metaTxt = rel.isEmpty() ? msgTxt : QStringLiteral("%1 · %2").arg(rel, msgTxt);
+
+                QString summaryHtml;
+                if (!s.summary.isEmpty()) {
+                    QString excerpt = s.summary;
+                    if (excerpt.size() > 140) {
+                        excerpt = excerpt.left(139).trimmed() + QStringLiteral("…");
+                    }
+                    summaryHtml = QStringLiteral(
+                                      "<div style=\"margin-top:3px; font-size:11px; color:%1; line-height:1.35;\">%2</div>")
+                                      .arg(mutedCol, excerpt.toHtmlEscaped());
+                }
+
+                QString filesHtml;
+                if (!s.files.isEmpty()) {
+                    QStringList chips;
+                    const int maxFiles = qMin(3, s.files.size());
+                    for (int fi = 0; fi < maxFiles; ++fi) {
+                        chips.append(QStringLiteral(
+                                         "<span style=\"background-color:%1; color:%2; font-size:10px;\">"
+                                         "&nbsp;<img src=\"copilot-icon://file\" width=\"10\" height=\"10\" style=\"vertical-align:middle;\"/>"
+                                         "&nbsp;%3&nbsp;</span>")
+                                         .arg(chipBg, ep.inlineCodeFg.name(), s.files.at(fi).toHtmlEscaped()));
+                    }
+                    if (s.files.size() > maxFiles) {
+                        chips.append(QStringLiteral(
+                                         "<span style=\"color:%1; font-size:10px;\">&nbsp;+%2</span>")
+                                         .arg(mutedCol)
+                                         .arg(s.files.size() - maxFiles));
+                    }
+                    filesHtml = QStringLiteral("<div style=\"margin-top:5px;\">%1</div>").arg(chips.join(QStringLiteral("&nbsp; ")));
+                }
+
+                html.append(QStringLiteral(
+                                "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
+                                "style=\"margin-top:5px; margin-bottom:2px; border:1px solid %1; background-color:%2;\">"
+                                "<tr>"
+                                "<td width=\"3\" style=\"background-color:%3;\"></td>"
+                                "<td style=\"padding:7px 10px;\">"
+                                "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\"><tr>"
+                                "<td align=\"left\"><a href=\"copilot://opensession/%4\" style=\"color:%5; font-size:12px; font-weight:700; text-decoration:none;\">%6</a></td>"
+                                "<td align=\"right\" style=\"font-size:10px; color:%7; white-space:nowrap;\">%8</td>"
+                                "</tr></table>"
+                                "%9%10"
+                                "</td></tr></table>")
+                                .arg(asstBorder,
+                                     asstBg,
+                                     accentCol,
+                                     s.id.toHtmlEscaped(),
+                                     badgeCol,
+                                     s.title.toHtmlEscaped(),
+                                     mutedCol,
+                                     metaTxt.toHtmlEscaped(),
+                                     summaryHtml,
+                                     filesHtml));
+            }
+        }
     } else {
         for (int tIdx = 0; tIdx < m_history.size(); ++tIdx) {
             ChatTurn &turn = m_history[tIdx];
@@ -2944,8 +3035,23 @@ void ChatWidget::onAnchorClicked(const QUrl &url)
         return;
     }
     const QString action = url.host();
+    const QString param = url.path().mid(1);
+    if (action == QStringLiteral("opensession")) {
+        if (!param.isEmpty()) {
+            loadSessionById(param);
+        }
+        return;
+    }
+    if (action == QStringLiteral("togglesessions")) {
+        if (m_sessionsBtn) {
+            m_sessionsBtn->setChecked(true);
+        } else {
+            onToggleSessionsPanel(true);
+        }
+        return;
+    }
     bool ok = false;
-    const int idx = url.path().mid(1).toInt(&ok);
+    const int idx = param.toInt(&ok);
     if (!ok) {
         return;
     }
