@@ -736,11 +736,11 @@ void GitLensWidget::setupUi()
     connect(m_tabs, &QTabWidget::currentChanged, this, [this](int idx) {
         if (idx == 0) {
             refreshStatus();
-        } else if (idx == 1 && m_commits.isEmpty()) {
+        } else if (idx == 1 && (m_commitsDirty || m_commits.isEmpty())) {
             refreshCommits();
-        } else if (idx == 2) {
+        } else if (idx == 2 && (m_historyDirty || m_fileHistory.isEmpty())) {
             refreshFileHistory();
-        } else if (idx == 3) {
+        } else if (idx == 3 && m_refsDirty) {
             refreshRefs();
         }
     });
@@ -1145,24 +1145,12 @@ void GitLensWidget::setupUi()
     connect(m_statusDelegate, &GitFileRowDelegate::stageClicked, this, [this](const QString &rel) {
         m_statusClickTimer.stop();
         m_pendingStatusDiffRel.clear();
-        QString err;
-        if (GitEngine::stageFile(m_repoRoot, rel, &err)) {
-            refreshStatus();
-            Q_EMIT repoMutated();
-        } else {
-            showToast(err, true);
-        }
+        runGitMutation([rel](const QString &root, QString *err) { return GitEngine::stageFile(root, rel, err); }, {}, false);
     });
     connect(m_statusDelegate, &GitFileRowDelegate::unstageClicked, this, [this](const QString &rel) {
         m_statusClickTimer.stop();
         m_pendingStatusDiffRel.clear();
-        QString err;
-        if (GitEngine::unstageFile(m_repoRoot, rel, &err)) {
-            refreshStatus();
-            Q_EMIT repoMutated();
-        } else {
-            showToast(err, true);
-        }
+        runGitMutation([rel](const QString &root, QString *err) { return GitEngine::unstageFile(root, rel, err); }, {}, false);
     });
     connect(m_statusDelegate, &GitFileRowDelegate::discardClicked, this, [this](const QString &rel, bool untracked) {
         m_statusClickTimer.stop();
@@ -1171,13 +1159,7 @@ void GitLensWidget::setupUi()
             != QMessageBox::Yes) {
             return;
         }
-        QString err;
-        if (GitEngine::discardFile(m_repoRoot, rel, untracked, &err)) {
-            refreshStatus();
-            Q_EMIT repoMutated();
-        } else {
-            showToast(err, true);
-        }
+        runGitMutation([rel, untracked](const QString &root, QString *err) { return GitEngine::discardFile(root, rel, untracked, err); }, {}, false);
     });
     m_statusTree->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_statusTree, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *, QTreeWidgetItem *) {
@@ -1378,6 +1360,8 @@ void GitLensWidget::setActiveDocument(const QString &absFilePath, int zeroBasedL
             refreshAll();
         } else if (m_tabs->currentIndex() == 2) {
             refreshFileHistory();
+        } else {
+            m_historyDirty = true;
         }
         return;
     }
@@ -1390,6 +1374,8 @@ void GitLensWidget::setActiveDocument(const QString &absFilePath, int zeroBasedL
     }
     if (m_tabs->currentIndex() == 2) {
         refreshFileHistory();
+    } else {
+        m_historyDirty = true;
     }
 }
 
@@ -1414,6 +1400,9 @@ void GitLensWidget::setBlameGutterChecked(bool checked)
 
 void GitLensWidget::refreshAll()
 {
+    m_commitsDirty = true;
+    m_historyDirty = true;
+    m_refsDirty = true;
     if (m_repoRoot.isEmpty()) {
         m_summary = {};
         m_statusEntries.clear();
@@ -1427,10 +1416,16 @@ void GitLensWidget::refreshAll()
         m_refsTree->clear();
         return;
     }
+    // Always refresh status (header badges + Changes tab counter); lazily refresh only the currently visible secondary tab.
     refreshStatus();
-    refreshCommits();
-    refreshFileHistory();
-    refreshRefs();
+    const int curTab = m_tabs ? m_tabs->currentIndex() : 0;
+    if (curTab == 1) {
+        refreshCommits();
+    } else if (curTab == 2) {
+        refreshFileHistory();
+    } else if (curTab == 3) {
+        refreshRefs();
+    }
 }
 
 void GitLensWidget::refreshStatus()
@@ -1471,6 +1466,7 @@ void GitLensWidget::refreshStatus()
 
 void GitLensWidget::refreshCommits()
 {
+    m_commitsDirty = false;
     if (m_repoRoot.isEmpty()) {
         m_commits.clear();
         m_graphRows.clear();
@@ -1510,6 +1506,7 @@ void GitLensWidget::refreshCommits()
 
 void GitLensWidget::refreshFileHistory()
 {
+    m_historyDirty = false;
     if (m_repoRoot.isEmpty() || m_activeRelFile.isEmpty()) {
         m_fileHistory.clear();
         populateFileHistoryList();
@@ -1551,6 +1548,7 @@ void GitLensWidget::refreshFileHistory()
 
 void GitLensWidget::refreshRefs()
 {
+    m_refsDirty = false;
     if (m_repoRoot.isEmpty()) {
         m_refsTree->clear();
         return;
@@ -2129,18 +2127,76 @@ void GitLensWidget::showFileHistoryTab(bool lineHistoryMode)
     refreshFileHistory();
 }
 
+void GitLensWidget::runGitMutation(std::function<bool(const QString &root, QString *err)> op,
+                                   const QString &successToast,
+                                   bool refreshAllTabs,
+                                   std::function<void()> onSuccess)
+{
+    if (m_repoRoot.isEmpty() || !op) {
+        return;
+    }
+    const QString root = m_repoRoot;
+    QPointer<GitLensWidget> self(this);
+    (void)QtConcurrent::run(&m_pool, [self, root, op = std::move(op), successToast, refreshAllTabs, onSuccess = std::move(onSuccess)]() {
+        QString err;
+        const bool ok = op(root, &err);
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            self,
+            [self, ok, err, successToast, refreshAllTabs, onSuccess]() {
+                if (!self) {
+                    return;
+                }
+                if (ok) {
+                    if (onSuccess) {
+                        onSuccess();
+                    }
+                    if (!successToast.isEmpty()) {
+                        self->showToast(successToast);
+                    }
+                    if (refreshAllTabs) {
+                        self->refreshAll();
+                    } else {
+                        self->refreshStatus();
+                    }
+                    Q_EMIT self->repoMutated();
+                } else {
+                    self->showToast(err.isEmpty() ? QStringLiteral("Git operation failed.") : err, true);
+                }
+            },
+            Qt::QueuedConnection);
+    });
+}
+
 void GitLensWidget::openFileAtRevision(const QString &hash, const QString &relPath)
 {
     if (m_repoRoot.isEmpty() || hash.isEmpty() || relPath.isEmpty()) {
         return;
     }
-    QString err;
-    const QString content = GitEngine::loadFileAtRevision(m_repoRoot, hash, relPath, &err);
-    if (!err.isEmpty()) {
-        showToast(err, true);
-        return;
-    }
-    Q_EMIT openRevisionContentRequested(QStringLiteral("%1@%2").arg(QFileInfo(relPath).fileName(), hash.left(7)), content);
+    const QString root = m_repoRoot;
+    QPointer<GitLensWidget> self(this);
+    (void)QtConcurrent::run(&m_pool, [self, root, hash, relPath]() {
+        QString err;
+        const QString content = GitEngine::loadFileAtRevision(root, hash, relPath, &err);
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            self,
+            [self, hash, relPath, content, err]() {
+                if (!self) {
+                    return;
+                }
+                if (!err.isEmpty()) {
+                    self->showToast(err, true);
+                    return;
+                }
+                Q_EMIT self->openRevisionContentRequested(QStringLiteral("%1@%2").arg(QFileInfo(relPath).fileName(), hash.left(7)), content);
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 void GitLensWidget::doStageSelected()
@@ -2153,13 +2209,7 @@ void GitLensWidget::doStageSelected()
     if (rel.isEmpty()) {
         return;
     }
-    QString err;
-    if (GitEngine::stageFile(m_repoRoot, rel, &err)) {
-        refreshStatus();
-        Q_EMIT repoMutated();
-    } else {
-        showToast(err, true);
-    }
+    runGitMutation([rel](const QString &root, QString *err) { return GitEngine::stageFile(root, rel, err); }, {}, false);
 }
 
 void GitLensWidget::doUnstageSelected()
@@ -2172,13 +2222,7 @@ void GitLensWidget::doUnstageSelected()
     if (rel.isEmpty()) {
         return;
     }
-    QString err;
-    if (GitEngine::unstageFile(m_repoRoot, rel, &err)) {
-        refreshStatus();
-        Q_EMIT repoMutated();
-    } else {
-        showToast(err, true);
-    }
+    runGitMutation([rel](const QString &root, QString *err) { return GitEngine::unstageFile(root, rel, err); }, {}, false);
 }
 
 void GitLensWidget::doDiscardSelected()
@@ -2196,13 +2240,7 @@ void GitLensWidget::doDiscardSelected()
         != QMessageBox::Yes) {
         return;
     }
-    QString err;
-    if (GitEngine::discardFile(m_repoRoot, rel, untracked, &err)) {
-        refreshStatus();
-        Q_EMIT repoMutated();
-    } else {
-        showToast(err, true);
-    }
+    runGitMutation([rel, untracked](const QString &root, QString *err) { return GitEngine::discardFile(root, rel, untracked, err); }, {}, false);
 }
 
 void GitLensWidget::doStashPush()
@@ -2215,14 +2253,9 @@ void GitLensWidget::doStashPush()
     if (!ok) {
         return;
     }
-    QString err;
-    if (GitEngine::stashPush(m_repoRoot, msg, &err)) {
-        showToast(QStringLiteral("Stashed working changes"));
-        refreshAll();
-        Q_EMIT repoMutated();
-    } else {
-        showToast(err, true);
-    }
+    runGitMutation([msg](const QString &root, QString *err) { return GitEngine::stashPush(root, msg, err); },
+                   QStringLiteral("Stashed working changes"),
+                   true);
 }
 
 void GitLensWidget::doRemoteOp(const QString &op)
@@ -2271,11 +2304,7 @@ void GitLensWidget::showCommitContextMenu(const QPoint &pos)
     const GitCommit c = m_commits.at(idx);
     QMenu menu(this);
     menu.addAction(QIcon::fromTheme(QStringLiteral("vcs-diff")), QStringLiteral("Open Full Commit Diff in Tab"), this, [this, c]() {
-        const GitCommitDetails details = GitEngine::loadCommitDetails(m_repoRoot, c.hash);
-        Q_EMIT openDiffTabRequested(QStringLiteral("%1 — %2").arg(c.shortHash, c.summary),
-                                    QStringLiteral("%1 · %2").arg(c.author, c.dateTime),
-                                    details.diffText,
-                                    c.hash);
+        openCommitDiffInTab(c.hash);
     });
     if (!m_activeRelFile.isEmpty()) {
         menu.addAction(QIcon::fromTheme(QStringLiteral("document-swap")), QStringLiteral("Compare Active File with Working Tree"), this, [this, c]() {
@@ -2288,14 +2317,9 @@ void GitLensWidget::showCommitContextMenu(const QPoint &pos)
         if (!ok || name.isEmpty()) {
             return;
         }
-        QString err;
-        if (GitEngine::createBranch(m_repoRoot, name, c.hash, &err)) {
-            showToast(QStringLiteral("Checked out new branch '%1'").arg(name));
-            refreshAll();
-            Q_EMIT repoMutated();
-        } else {
-            showToast(err, true);
-        }
+        runGitMutation([name, hash = c.hash](const QString &root, QString *err) { return GitEngine::createBranch(root, name, hash, err); },
+                       QStringLiteral("Checked out new branch '%1'").arg(name),
+                       true);
     });
     menu.addSeparator();
     menu.addAction(QIcon::fromTheme(QStringLiteral("edit-copy")), QStringLiteral("Copy Full SHA"), this, [this, c]() {
@@ -2382,14 +2406,9 @@ void GitLensWidget::showRefsContextMenu(const QPoint &pos)
     QMenu menu(this);
     if (kind == QLatin1String("branch") || kind == QLatin1String("remote")) {
         menu.addAction(QIcon::fromTheme(QStringLiteral("vcs-branch")), QStringLiteral("Checkout '%1'").arg(name), this, [this, name]() {
-            QString err;
-            if (GitEngine::checkoutBranch(m_repoRoot, name, &err)) {
-                showToast(QStringLiteral("Switched to %1").arg(name));
-                refreshAll();
-                Q_EMIT repoMutated();
-            } else {
-                showToast(err, true);
-            }
+            runGitMutation([name](const QString &root, QString *err) { return GitEngine::checkoutBranch(root, name, err); },
+                           QStringLiteral("Switched to %1").arg(name),
+                           true);
         });
         menu.addAction(QIcon::fromTheme(QStringLiteral("list-add")), QStringLiteral("Create New Branch from Here…"), this, [this, name]() {
             bool ok = false;
@@ -2397,51 +2416,47 @@ void GitLensWidget::showRefsContextMenu(const QPoint &pos)
             if (!ok || newName.isEmpty()) {
                 return;
             }
-            QString err;
-            if (GitEngine::createBranch(m_repoRoot, newName, name, &err)) {
-                showToast(QStringLiteral("Created and switched to %1").arg(newName));
-                refreshAll();
-                Q_EMIT repoMutated();
-            } else {
-                showToast(err, true);
-            }
+            runGitMutation([newName, name](const QString &root, QString *err) { return GitEngine::createBranch(root, newName, name, err); },
+                           QStringLiteral("Created and switched to %1").arg(newName),
+                           true);
         });
     } else if (kind == QLatin1String("stash")) {
-        menu.addAction(QIcon::fromTheme(QStringLiteral("vcs-diff")), QStringLiteral("Show Stash Diff"), this, [this, name, item, hash]() {
-            const QString diff = GitEngine::loadStashDiff(m_repoRoot, name);
-            Q_EMIT openDiffTabRequested(QStringLiteral("Stash %1").arg(name), item->text(0), diff, hash);
+        const QString stashLabel = item->text(0);
+        menu.addAction(QIcon::fromTheme(QStringLiteral("vcs-diff")), QStringLiteral("Show Stash Diff"), this, [this, name, stashLabel, hash]() {
+            const QString root = m_repoRoot;
+            QPointer<GitLensWidget> self(this);
+            (void)QtConcurrent::run(&m_pool, [self, root, name, stashLabel, hash]() {
+                const QString diff = GitEngine::loadStashDiff(root, name);
+                if (!self) {
+                    return;
+                }
+                QMetaObject::invokeMethod(
+                    self,
+                    [self, name, stashLabel, diff, hash]() {
+                        if (self) {
+                            Q_EMIT self->openDiffTabRequested(QStringLiteral("Stash %1").arg(name), stashLabel, diff, hash);
+                        }
+                    },
+                    Qt::QueuedConnection);
+            });
         });
         menu.addAction(QIcon::fromTheme(QStringLiteral("dialog-ok-apply")), QStringLiteral("Apply Stash"), this, [this, name]() {
-            QString err;
-            if (GitEngine::stashAction(m_repoRoot, QStringLiteral("apply"), name, &err)) {
-                showToast(QStringLiteral("Applied %1").arg(name));
-                refreshAll();
-                Q_EMIT repoMutated();
-            } else {
-                showToast(err, true);
-            }
+            runGitMutation([name](const QString &root, QString *err) { return GitEngine::stashAction(root, QStringLiteral("apply"), name, err); },
+                           QStringLiteral("Applied %1").arg(name),
+                           true);
         });
         menu.addAction(QIcon::fromTheme(QStringLiteral("go-up")), QStringLiteral("Pop Stash"), this, [this, name]() {
-            QString err;
-            if (GitEngine::stashAction(m_repoRoot, QStringLiteral("pop"), name, &err)) {
-                showToast(QStringLiteral("Popped %1").arg(name));
-                refreshAll();
-                Q_EMIT repoMutated();
-            } else {
-                showToast(err, true);
-            }
+            runGitMutation([name](const QString &root, QString *err) { return GitEngine::stashAction(root, QStringLiteral("pop"), name, err); },
+                           QStringLiteral("Popped %1").arg(name),
+                           true);
         });
         menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Drop Stash…"), this, [this, name]() {
             if (QMessageBox::question(this, QStringLiteral("Drop Stash"), QStringLiteral("Permanently drop %1?").arg(name)) != QMessageBox::Yes) {
                 return;
             }
-            QString err;
-            if (GitEngine::stashAction(m_repoRoot, QStringLiteral("drop"), name, &err)) {
-                showToast(QStringLiteral("Dropped %1").arg(name));
-                refreshRefs();
-            } else {
-                showToast(err, true);
-            }
+            runGitMutation([name](const QString &root, QString *err) { return GitEngine::stashAction(root, QStringLiteral("drop"), name, err); },
+                           QStringLiteral("Dropped %1").arg(name),
+                           true);
         });
     }
 
@@ -2459,14 +2474,9 @@ void GitLensWidget::doStageAll()
     if (m_repoRoot.isEmpty()) {
         return;
     }
-    QString err;
-    if (GitEngine::stageAll(m_repoRoot, &err)) {
-        showToast(QStringLiteral("Staged all changes"));
-        refreshStatus();
-        Q_EMIT repoMutated();
-    } else {
-        showToast(err, true);
-    }
+    runGitMutation([](const QString &root, QString *err) { return GitEngine::stageAll(root, err); },
+                   QStringLiteral("Staged all changes"),
+                   false);
 }
 
 void GitLensWidget::doCommit()
@@ -2487,15 +2497,37 @@ void GitLensWidget::doCommit()
         }
         return;
     }
-    QString err;
-    if (GitEngine::commitStaged(m_repoRoot, msg, &err)) {
-        m_commitMsgEdit->clear();
-        showToast(QStringLiteral("Committed successfully"));
-        refreshAll();
-        Q_EMIT repoMutated();
-    } else {
-        showToast(err, true);
+    if (m_commitBtn) {
+        m_commitBtn->setEnabled(false);
     }
+    const QString root = m_repoRoot;
+    QPointer<GitLensWidget> self(this);
+    (void)QtConcurrent::run(&m_pool, [self, root, msg]() {
+        QString err;
+        const bool ok = GitEngine::commitStaged(root, msg, &err);
+        if (!self) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            self,
+            [self, ok, err]() {
+                if (!self) {
+                    return;
+                }
+                if (self->m_commitBtn) {
+                    self->m_commitBtn->setEnabled(true);
+                }
+                if (ok) {
+                    self->m_commitMsgEdit->clear();
+                    self->showToast(QStringLiteral("Committed successfully"));
+                    self->refreshAll();
+                    Q_EMIT self->repoMutated();
+                } else {
+                    self->showToast(err.isEmpty() ? QStringLiteral("Commit failed.") : err, true);
+                }
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 void GitLensWidget::updateAiCommitButtonUi()

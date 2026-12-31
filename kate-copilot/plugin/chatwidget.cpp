@@ -35,6 +35,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollBar>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QTextBrowser>
 #include <QTextDocument>
@@ -457,6 +458,14 @@ QString ChatWidget::activeEditorLanguage() const
         }
     }
     return QString();
+}
+
+void ChatWidget::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    if (m_client) {
+        m_client->ensureStarted();
+    }
 }
 
 void ChatWidget::changeEvent(QEvent *event)

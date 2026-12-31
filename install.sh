@@ -165,7 +165,11 @@ if [[ ${#BUILT_SOS[@]} -gt 0 ]]; then
     if [[ "$MODE" == "user" ]]; then
         mkdir -p "$TARGET_KTE_DIR"
         for so in "${BUILT_SOS[@]}"; do
-            install -m 755 "$so" "$TARGET_KTE_DIR/$(basename "$so")"
+            DEST_SO="$TARGET_KTE_DIR/$(basename "$so")"
+            install -m 755 "$so" "$DEST_SO"
+            if command -v strip >/dev/null 2>&1; then
+                strip --strip-unneeded "$DEST_SO" 2>/dev/null || true
+            fi
         done
 
         mkdir -p "$HOME/.config/environment.d"
@@ -178,7 +182,11 @@ EOF
     else
         sudo mkdir -p "$TARGET_KTE_DIR"
         for so in "${BUILT_SOS[@]}"; do
-            sudo install -m 755 "$so" "$TARGET_KTE_DIR/$(basename "$so")"
+            DEST_SO="$TARGET_KTE_DIR/$(basename "$so")"
+            sudo install -m 755 "$so" "$DEST_SO"
+            if command -v strip >/dev/null 2>&1; then
+                sudo strip --strip-unneeded "$DEST_SO" 2>/dev/null || true
+            fi
         done
     fi
 fi
@@ -222,8 +230,14 @@ if [[ "$HAS_SIGHELP" -eq 1 ]]; then
         if [[ "$MODE" == "user" ]]; then
             mkdir -p "$HOME/.local/bin"
             install -m 755 "$BRIDGE_BIN" "$HOME/.local/bin/kate-lsp-bridge"
+            if command -v strip >/dev/null 2>&1; then
+                strip --strip-unneeded "$HOME/.local/bin/kate-lsp-bridge" 2>/dev/null || true
+            fi
         else
             sudo install -m 755 "$BRIDGE_BIN" "/usr/local/bin/kate-lsp-bridge"
+            if command -v strip >/dev/null 2>&1; then
+                sudo strip --strip-unneeded "/usr/local/bin/kate-lsp-bridge" 2>/dev/null || true
+            fi
         fi
     fi
 fi

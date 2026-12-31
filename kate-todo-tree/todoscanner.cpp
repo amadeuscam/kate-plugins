@@ -63,14 +63,25 @@ TodoScanner::TodoScanner(QObject *parent)
 
 TodoScanner::~TodoScanner()
 {
-    cancel();
+    if (m_proc && m_proc->state() != QProcess::NotRunning) {
+        m_proc->disconnect(this);
+        m_proc->kill();
+        m_proc->waitForFinished(250);
+    }
 }
 
 void TodoScanner::cancel()
 {
-    if (m_proc && m_proc->state() != QProcess::NotRunning) {
-        m_proc->kill();
-        m_proc->waitForFinished(300);
+    if (m_proc) {
+        QProcess *old = m_proc;
+        m_proc = nullptr;
+        old->disconnect(this);
+        if (old->state() != QProcess::NotRunning) {
+            connect(old, &QProcess::finished, old, &QObject::deleteLater);
+            old->kill();
+        } else {
+            old->deleteLater();
+        }
     }
 }
 
@@ -227,6 +238,9 @@ void TodoScanner::scanAsync(const QString &rootDir)
     m_proc->setWorkingDirectory(cleanRoot);
     connect(m_proc, &QProcess::finished, this, [this, proc = m_proc, cleanRoot](int exitCode, QProcess::ExitStatus exitStatus) {
         const QByteArray out = proc ? proc->readAllStandardOutput() : QByteArray();
+        if (proc == m_proc) {
+            m_proc = nullptr;
+        }
         if (proc) {
             proc->deleteLater();
         }

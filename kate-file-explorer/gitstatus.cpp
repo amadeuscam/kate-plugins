@@ -116,14 +116,24 @@ void GitStatusTracker::refreshNow()
 
 void GitStatusTracker::resolveGitRootAndRun()
 {
-    if (m_rootProc && m_rootProc->state() != QProcess::NotRunning) {
-        m_rootProc->kill();
-        m_rootProc->waitForFinished(200);
+    if (m_rootProc) {
+        QProcess *old = m_rootProc;
+        m_rootProc = nullptr;
+        old->disconnect(this);
+        if (old->state() != QProcess::NotRunning) {
+            connect(old, &QProcess::finished, old, &QObject::deleteLater);
+            old->kill();
+        } else {
+            old->deleteLater();
+        }
     }
     m_rootProc = new QProcess(this);
     const QString targetRoot = m_rootPath;
     connect(m_rootProc, &QProcess::finished, this, [this, proc = m_rootProc, targetRoot](int exitCode, QProcess::ExitStatus exitStatus) {
         const QByteArray out = proc ? proc->readAllStandardOutput() : QByteArray();
+        if (proc == m_rootProc) {
+            m_rootProc = nullptr;
+        }
         if (proc) {
             proc->deleteLater();
         }
@@ -151,14 +161,24 @@ void GitStatusTracker::runGitStatus()
     if (m_gitTopLevel.isEmpty()) {
         return;
     }
-    if (m_statusProc && m_statusProc->state() != QProcess::NotRunning) {
-        m_statusProc->kill();
-        m_statusProc->waitForFinished(200);
+    if (m_statusProc) {
+        QProcess *old = m_statusProc;
+        m_statusProc = nullptr;
+        old->disconnect(this);
+        if (old->state() != QProcess::NotRunning) {
+            connect(old, &QProcess::finished, old, &QObject::deleteLater);
+            old->kill();
+        } else {
+            old->deleteLater();
+        }
     }
     m_statusProc = new QProcess(this);
     const QString top = m_gitTopLevel;
     connect(m_statusProc, &QProcess::finished, this, [this, proc = m_statusProc, top](int exitCode, QProcess::ExitStatus exitStatus) {
         const QByteArray out = proc ? proc->readAllStandardOutput() : QByteArray();
+        if (proc == m_statusProc) {
+            m_statusProc = nullptr;
+        }
         if (proc) {
             proc->deleteLater();
         }

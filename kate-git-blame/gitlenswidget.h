@@ -10,6 +10,7 @@
 #include <QThreadPool>
 #include <QTimer>
 #include <QWidget>
+#include <functional>
 
 class AiCommitGenerator;
 class GitDiffWidget;
@@ -101,6 +102,10 @@ private:
     void doDiscardSelected();
     void doStashPush();
     void doRemoteOp(const QString &op);
+    void runGitMutation(std::function<bool(const QString &root, QString *err)> op,
+                        const QString &successToast,
+                        bool refreshAllTabs,
+                        std::function<void()> onSuccess = {});
     void openFileAtRevision(const QString &hash, const QString &relPath);
     void showToast(const QString &msg, bool isError = false);
 
@@ -125,6 +130,9 @@ private:
     quint64 m_historyGen = 0;
     quint64 m_detailGen = 0;
     quint64 m_aiGen = 0;
+    bool m_commitsDirty = true;
+    bool m_historyDirty = true;
+    bool m_refsDirty = true;
     bool m_aiContextLoading = false;
     int m_aiAnimPhase = 0;
     AiCommitGenerator *m_aiGenerator = nullptr;

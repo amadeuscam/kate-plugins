@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Concurrent Test)
 find_package(KF6CoreAddons REQUIRED)
 find_package(KF6TextEditor REQUIRED)
 find_package(KF6XmlGui REQUIRED)
@@ -21,6 +21,7 @@ target_link_libraries(katepythonenvplugin PRIVATE
     KF6::CoreAddons
     KF6::XmlGui
     Qt6::Widgets
+    Qt6::Concurrent
 )
 if(TARGET KF6::Parts)
     target_link_libraries(katepythonenvplugin PRIVATE KF6::Parts)

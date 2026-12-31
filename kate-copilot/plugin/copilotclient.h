@@ -66,6 +66,7 @@ public:
     void setConfig(const CopilotConfig &config);
     const CopilotConfig &config() const { return m_config; }
 
+    void ensureStarted();
     void checkHealthAndAutoStart();
     bool isBackendOnline() const { return m_online; }
 
@@ -127,6 +128,7 @@ private:
     QNetworkAccessManager m_nam;
     QProcess *m_process = nullptr;
     bool m_online = false;
+    bool m_startRequested = false;
     int m_startRetries = 0;
 
     int m_nextCompletionId = 1;

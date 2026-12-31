@@ -32,6 +32,7 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QUrl>
+#include <QtConcurrent/QtConcurrentRun>
 #include <functional>
 #include <memory>
 
@@ -106,6 +107,7 @@ private Q_SLOTS:
         if (!m_statusButton) {
             return;
         }
+        // Kick off an async background refresh without blocking menu open
         refreshEnvironments();
 
         QMenu menu(m_statusButton);
@@ -187,7 +189,7 @@ private Q_SLOTS:
 
         QAction *refreshAct = menu.addAction(QIcon::fromTheme(QStringLiteral("view-refresh")),
                                              QStringLiteral("Refresh Environments"));
-        connect(refreshAct, &QAction::triggered, this, &PythonEnvView::refreshEnvironments);
+        connect(refreshAct, &QAction::triggered, this, [this]() { refreshEnvironments(); });
 
         menu.exec(m_statusButton->mapToGlobal(QPoint(0, -menu.sizeHint().height())));
     }
@@ -314,14 +316,50 @@ private:
         refreshEnvironments();
     }
 
-    void refreshEnvironments()
+    void refreshEnvironments(const QString &selectVenvAfter = QString())
     {
         QSettings settings(QStringLiteral("kate-plugins"), QStringLiteral("kate-python-env"));
         const QStringList customPaths = settings.value(QStringLiteral("customInterpreters")).toStringList();
-        m_envs = EnvDetector::discoverEnvironments(m_projectRoot, customPaths);
+        const QString projectRoot = m_projectRoot;
+        const quint64 gen = ++m_discoverGen;
+        QPointer<PythonEnvView> self(this);
+
+        (void)QtConcurrent::run([self, gen, projectRoot, customPaths, selectVenvAfter]() {
+            const QList<PythonEnv> discovered = EnvDetector::discoverEnvironments(projectRoot, customPaths);
+            if (!self) {
+                return;
+            }
+            QMetaObject::invokeMethod(
+                self,
+                [self, gen, projectRoot, discovered, selectVenvAfter]() {
+                    if (!self || gen != self->m_discoverGen) {
+                        return;
+                    }
+                    self->applyDiscoveredEnvironments(projectRoot, discovered, selectVenvAfter);
+                },
+                Qt::QueuedConnection);
+        });
+    }
+
+    void applyDiscoveredEnvironments(const QString &projectRoot,
+                                     const QList<PythonEnv> &discovered,
+                                     const QString &selectVenvAfter)
+    {
+        m_envs = discovered;
+
+        if (!selectVenvAfter.isEmpty()) {
+            const QString normTarget = EnvDetector::normalizePath(selectVenvAfter);
+            for (const auto &env : m_envs) {
+                if (EnvDetector::normalizePath(env.venvDir) == normTarget) {
+                    selectEnvironment(env, true);
+                    return;
+                }
+            }
+        }
 
         // Restore saved selection for this project, otherwise pick first project-local venv, else first env
-        const QString savedKey = m_projectRoot.isEmpty() ? QStringLiteral("global") : m_projectRoot;
+        QSettings settings(QStringLiteral("kate-plugins"), QStringLiteral("kate-python-env"));
+        const QString savedKey = projectRoot.isEmpty() ? QStringLiteral("global") : projectRoot;
         const QString savedPy = settings.value(QStringLiteral("selected/") + savedKey).toString();
 
         PythonEnv chosen;
@@ -584,13 +622,7 @@ private:
             const QString errOut = QString::fromUtf8(proc->readAllStandardError()).trimmed();
             proc->deleteLater();
             if (exitStatus == QProcess::NormalExit && exitCode == 0) {
-                refreshEnvironments();
-                for (const auto &env : m_envs) {
-                    if (EnvDetector::normalizePath(env.venvDir) == EnvDetector::normalizePath(targetVenv)) {
-                        selectEnvironment(env, true);
-                        break;
-                    }
-                }
+                refreshEnvironments(targetVenv);
             } else {
                 updateStatusButton();
                 QMessageBox::warning(m_mainWindow ? m_mainWindow->window() : nullptr,
@@ -607,6 +639,7 @@ private:
     QString m_projectRoot;
     QList<PythonEnv> m_envs;
     PythonEnv m_activeEnv;
+    quint64 m_discoverGen = 0;
 };
 
 class PythonEnvPlugin : public KTextEditor::Plugin

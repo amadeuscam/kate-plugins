@@ -44,6 +44,7 @@ void CopilotClient::setConfig(const CopilotConfig &config)
     m_config = config;
     if (endpointChanged) {
         m_online = false;
+        m_startRequested = false;
         if (m_process && m_process->state() != QProcess::NotRunning) {
             m_process->terminate();
             m_process->waitForFinished(1000);
@@ -51,7 +52,18 @@ void CopilotClient::setConfig(const CopilotConfig &config)
         checkHealthAndAutoStart();
     } else if (m_online) {
         pushConfigToBackend();
+    } else if (config.completionEnabled) {
+        ensureStarted();
     }
+}
+
+void CopilotClient::ensureStarted()
+{
+    if (m_online || m_startRequested) {
+        return;
+    }
+    m_startRequested = true;
+    checkHealthAndAutoStart();
 }
 
 QString CopilotClient::findBackendScript() const
@@ -73,6 +85,7 @@ QString CopilotClient::findBackendScript() const
 
 void CopilotClient::checkHealthAndAutoStart()
 {
+    m_startRequested = true;
     QUrl url(m_config.baseUrl() + QStringLiteral("/health"));
     QNetworkRequest req(url);
     req.setTransferTimeout(2500);
@@ -109,6 +122,7 @@ void CopilotClient::checkHealthAndAutoStart()
         } else if (m_process && m_process->state() != QProcess::NotRunning && m_startRetries < 10) {
             scheduleHealthRetry();
         } else {
+            m_startRequested = false;
             Q_EMIT backendStatusChanged(false, QStringLiteral("Backend disconnected: %1").arg(errStr));
         }
     });

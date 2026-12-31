@@ -65,6 +65,7 @@ Q_SIGNALS:
 
 protected:
     void changeEvent(QEvent *event) override;
+    void showEvent(QShowEvent *event) override;
 
 public Q_SLOTS:
     void onBackendStatusChanged(bool online, const QString &message);

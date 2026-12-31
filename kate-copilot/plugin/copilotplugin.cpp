@@ -49,7 +49,15 @@ KateCopilotPlugin::KateCopilotPlugin(QObject *parent, const QVariantList &)
     m_config = CopilotConfig::load();
     m_client = new CopilotClient(this);
     m_client->setConfig(m_config);
-    m_client->checkHealthAndAutoStart();
+    // Defer backend startup off the critical Kate launch path; when Ghost Text is disabled,
+    // stay 100% lazy (0 Python RAM) until Chat, Inline Edit, or manual trigger is used.
+    if (m_config.completionEnabled) {
+        QTimer::singleShot(1200, this, [this]() {
+            if (m_client) {
+                m_client->ensureStarted();
+            }
+        });
+    }
 }
 
 KateCopilotPlugin::~KateCopilotPlugin() = default;
@@ -62,6 +70,9 @@ QObject *KateCopilotPlugin::createView(KTextEditor::MainWindow *mainWindow)
 KTextEditor::ConfigPage *KateCopilotPlugin::configPage(int number, QWidget *parent)
 {
     if (number == 0) {
+        if (m_client) {
+            m_client->ensureStarted();
+        }
         return new CopilotConfigPage(this, parent);
     }
     return nullptr;
@@ -801,6 +812,9 @@ void KateCopilotView::onCompletionError(int requestId, const QString &)
 
 void KateCopilotView::triggerCompletionNow()
 {
+    if (m_plugin && m_plugin->client()) {
+        m_plugin->client()->ensureStarted();
+    }
     KTextEditor::View *view = m_mainWindow->activeView();
     if (!view) {
         return;
@@ -858,6 +872,9 @@ void KateCopilotView::askCopilotAboutSelection()
 
 void KateCopilotView::openChatPanel()
 {
+    if (m_plugin && m_plugin->client()) {
+        m_plugin->client()->ensureStarted();
+    }
     if (m_toolView) {
         m_mainWindow->showToolView(m_toolView);
     }
@@ -865,6 +882,9 @@ void KateCopilotView::openChatPanel()
 
 void KateCopilotView::openInlineEdit()
 {
+    if (m_plugin && m_plugin->client()) {
+        m_plugin->client()->ensureStarted();
+    }
     KTextEditor::View *view = m_mainWindow ? m_mainWindow->activeView() : nullptr;
     if (!view || !view->document()) {
         return;

@@ -1,8 +1,12 @@
 #include "envdetector.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
+#include <QMutex>
+#include <QMutexLocker>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSet>
@@ -149,6 +153,21 @@ QString detectVersionExact(const QString &pythonPath)
     if (pythonPath.isEmpty()) {
         return QString();
     }
+
+    const QFileInfo fi(pythonPath);
+    const QString cacheKey = fi.canonicalFilePath().isEmpty() ? pythonPath : fi.canonicalFilePath();
+    const qint64 mtime = fi.exists() ? fi.lastModified().toMSecsSinceEpoch() : 0;
+
+    static QMutex s_cacheMutex;
+    static QHash<QString, QPair<qint64, QString>> s_versionCache;
+    {
+        QMutexLocker lock(&s_cacheMutex);
+        const auto it = s_versionCache.constFind(cacheKey);
+        if (it != s_versionCache.constEnd() && it.value().first == mtime) {
+            return it.value().second;
+        }
+    }
+
     QProcess proc;
     proc.start(pythonPath, {QStringLiteral("--version")});
     if (!proc.waitForFinished(1500)) {
@@ -156,7 +175,12 @@ QString detectVersionExact(const QString &pythonPath)
         return QString();
     }
     const QString out = QString::fromUtf8(proc.readAllStandardOutput() + proc.readAllStandardError());
-    return extractShortVersion(out);
+    const QString ver = extractShortVersion(out);
+    if (!ver.isEmpty()) {
+        QMutexLocker lock(&s_cacheMutex);
+        s_versionCache.insert(cacheKey, qMakePair(mtime, ver));
+    }
+    return ver;
 }
 
 QString activationCommand(const PythonEnv &env)
