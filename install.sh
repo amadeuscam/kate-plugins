@@ -210,16 +210,21 @@ if [[ "$HAS_COPILOT" -eq 1 ]]; then
     fi
 fi
 
-if [[ "$HAS_SIGHELP" -eq 1 && -f "$ROOT_DIR/kate-signature-help/lsp/kate-lsp-bridge" ]]; then
-    echo "==> Installing kate-lsp-bridge helper..."
-    if [[ "$MODE" == "user" ]]; then
-        mkdir -p "$HOME/.local/bin"
-        install -m 755 "$ROOT_DIR/kate-signature-help/lsp/kate-lsp-bridge" "$HOME/.local/bin/kate-lsp-bridge"
-        if [[ -f "$ROOT_DIR/kate-signature-help/lsp/kate_tyruff.py" && -d "$HOME/.config/kate/lspclient" ]]; then
-            install -m 644 "$ROOT_DIR/kate-signature-help/lsp/kate_tyruff.py" "$HOME/.config/kate/lspclient/kate_tyruff.py"
+if [[ "$HAS_SIGHELP" -eq 1 ]]; then
+    BRIDGE_BIN="$ROOT_DIR/kate-signature-help/build/kate-lsp-bridge"
+    if [[ ! -x "$BRIDGE_BIN" && -f "$ROOT_DIR/kate-signature-help/CMakeLists.txt" ]]; then
+        echo "==> Building native C++ kate-lsp-bridge..."
+        cmake -S "$ROOT_DIR/kate-signature-help" -B "$ROOT_DIR/kate-signature-help/build" -DCMAKE_BUILD_TYPE=Release
+        cmake --build "$ROOT_DIR/kate-signature-help/build" --target kate-lsp-bridge -j"$JOBS"
+    fi
+    if [[ -x "$BRIDGE_BIN" ]]; then
+        echo "==> Installing native C++ kate-lsp-bridge binary..."
+        if [[ "$MODE" == "user" ]]; then
+            mkdir -p "$HOME/.local/bin"
+            install -m 755 "$BRIDGE_BIN" "$HOME/.local/bin/kate-lsp-bridge"
+        else
+            sudo install -m 755 "$BRIDGE_BIN" "/usr/local/bin/kate-lsp-bridge"
         fi
-    else
-        sudo install -m 755 "$ROOT_DIR/kate-signature-help/lsp/kate-lsp-bridge" "/usr/local/bin/kate-lsp-bridge"
     fi
 fi
 

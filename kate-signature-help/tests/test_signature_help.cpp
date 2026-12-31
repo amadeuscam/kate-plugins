@@ -1,18 +1,26 @@
 #include "completionstyler.h"
+#include "lsp_bridge_core.h"
 #include "signatureparser.h"
 
 #include <KTextEditor/Document>
 #include <KTextEditor/Editor>
 #include <KTextEditor/View>
 
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QFrame>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalSocket>
 #include <QPluginLoader>
+#include <QProcess>
 #include <QStackedWidget>
+#include <QTemporaryDir>
 #include <QTextBrowser>
 #include <QTreeView>
+#include <QUrl>
 #include <QtTest>
 #include <memory>
 
@@ -221,6 +229,201 @@ private Q_SLOTS:
                  "CompletionStyler must install CompletionItemDelegate on KateCompletionWidget's QTreeView");
         QVERIFY2(docTip != nullptr, "Expected DocTip QFrame on real KTextEditor::View");
         QVERIFY2(!docTip->styleSheet().isEmpty(), "CompletionStyler must style Kate's DocTip frame");
+    }
+
+    void testLspBridgeHelpers()
+    {
+        // 1. LspFramer fragmented + batched parsing
+        LspBridge::LspFramer framer;
+        const QByteArray m1 = LspBridge::LspFramer::encode("{\"id\":1,\"method\":\"ping\"}");
+        const QByteArray m2 = LspBridge::LspFramer::encode("{\"id\":2,\"result\":\"pong\"}");
+        const QByteArray combined = m1 + m2;
+        framer.append(combined.left(12));
+        QByteArray out;
+        QVERIFY(!framer.takeMessage(out));
+        framer.append(combined.mid(12));
+        QVERIFY(framer.takeMessage(out));
+        QCOMPARE(out, QByteArray("{\"id\":1,\"method\":\"ping\"}"));
+        QVERIFY(framer.takeMessage(out));
+        QCOMPARE(out, QByteArray("{\"id\":2,\"result\":\"pong\"}"));
+        QVERIFY(!framer.takeMessage(out));
+
+        // 2. CodeAction raw diagnostic restoration & quickfix narrowing
+        const QJsonObject rawDiag = QJsonDocument::fromJson(
+                                        "{\"range\":{\"start\":{\"line\":3,\"character\":0},\"end\":{\"line\":3,\"character\":12}},\"code\":\"F401\",\"source\":\"Ruff\",\"data\":{\"fix\":{}}}")
+                                        .object();
+        const QJsonObject origParams = QJsonDocument::fromJson(
+                                           "{\"textDocument\":{\"uri\":\"file:///tmp/a.py\"},\"range\":{\"start\":{\"line\":3,\"character\":2},\"end\":{\"line\":3,\"character\":2}},\"context\":{\"diagnostics\":[]}}")
+                                           .object();
+        bool wantsSource = true;
+        const QJsonObject enriched = LspBridge::enrichCodeActionParams(origParams, QJsonArray{rawDiag}, &wantsSource);
+        QVERIFY(!wantsSource);
+        const QJsonObject ctx = enriched.value(QStringLiteral("context")).toObject();
+        QCOMPARE(ctx.value(QStringLiteral("diagnostics")).toArray().size(), 1);
+        QCOMPARE(ctx.value(QStringLiteral("diagnostics")).toArray().first().toObject().value(QStringLiteral("code")).toString(), QStringLiteral("F401"));
+        QCOMPARE(ctx.value(QStringLiteral("only")).toArray().first().toString(), QStringLiteral("quickfix"));
+
+        const QJsonArray actions = QJsonDocument::fromJson(
+                                       "[{\"title\":\"Remove unused import\",\"kind\":\"quickfix\"},{\"title\":\"Organize Imports\",\"kind\":\"source.organizeImports.ruff\"}]")
+                                       .array();
+        const QJsonArray filtered = LspBridge::filterNonSourceCodeActions(actions, false);
+        QCOMPARE(filtered.size(), 1);
+        QCOMPARE(filtered.first().toObject().value(QStringLiteral("title")).toString(), QStringLiteral("Remove unused import"));
+        QCOMPARE(LspBridge::filterNonSourceCodeActions(actions, true).size(), 2);
+
+        // 3. Capability merge (ty + ruff)
+        const QJsonObject tyCaps = QJsonDocument::fromJson(
+                                       "{\"textDocumentSync\":{\"openClose\":true,\"change\":2},\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\"]},\"executeCommandProvider\":{\"commands\":[\"ty.debug\"]}}")
+                                       .object();
+        const QJsonObject ruffCaps = QJsonDocument::fromJson(
+                                         "{\"textDocumentSync\":{\"openClose\":true,\"change\":2},\"documentFormattingProvider\":true,\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.fixAll.ruff\"],\"resolveProvider\":true},\"executeCommandProvider\":{\"commands\":[\"ruff.applyFormat\"]}}")
+                                         .object();
+        const QJsonObject merged = LspBridge::mergeCapabilities({tyCaps, ruffCaps});
+        QVERIFY(merged.value(QStringLiteral("documentFormattingProvider")).toBool());
+        QVERIFY(merged.value(QStringLiteral("completionProvider")).isObject());
+        QVERIFY(merged.value(QStringLiteral("codeActionProvider")).toObject().value(QStringLiteral("resolveProvider")).toBool());
+        QCOMPARE(merged.value(QStringLiteral("executeCommandProvider")).toObject().value(QStringLiteral("commands")).toArray().size(), 2);
+
+        // 4. Hover merge
+        const QJsonObject h1 = QJsonDocument::fromJson("{\"contents\":{\"kind\":\"markdown\",\"value\":\"`int`\"}}").object();
+        const QJsonObject h2 = QJsonDocument::fromJson("{\"contents\":{\"kind\":\"markdown\",\"value\":\"Ruff rule F401\"}}").object();
+        const QJsonObject mh = LspBridge::mergeHoverResponses({h1, h2}).toObject();
+        QVERIFY(mh.value(QStringLiteral("contents")).toObject().value(QStringLiteral("value")).toString().contains(QStringLiteral("Ruff rule F401")));
+    }
+
+    void testNativeBridgeLiveTyRuff()
+    {
+        const QString tyExe = LspBridge::resolveExecutable(QStringLiteral("ty"));
+        const QString ruffExe = LspBridge::resolveExecutable(QStringLiteral("ruff"));
+        if (!QFileInfo(tyExe).isExecutable() || !QFileInfo(ruffExe).isExecutable()) {
+            QSKIP("ty or ruff not installed on PATH; skipping live mux test");
+        }
+
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString pyFile = tmp.filePath(QStringLiteral("sample.py"));
+        const QString pySrc = QStringLiteral("import os\n\ndef greet(name: str, times: int = 1) -> str:\n    \"\"\"Return greeting.\"\"\"\n    return name * times\n\ngreet(\n");
+        {
+            QFile f(pyFile);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+            f.write(pySrc.toUtf8());
+        }
+        const QString fileUri = QUrl::fromLocalFile(pyFile).toString();
+        const QString rootUri = QUrl::fromLocalFile(tmp.path()).toString();
+
+        QProcess bridge;
+        bridge.start(QStringLiteral(BRIDGE_BIN_PATH), {QStringLiteral("--quiet-server"), QStringLiteral("--ty-ruff")});
+        QVERIFY2(bridge.waitForStarted(3000), qPrintable(bridge.errorString()));
+
+        LspBridge::LspFramer rx;
+        auto waitResponse = [&](int expectedId, int timeoutMs = 6000) -> QJsonObject {
+            QElapsedTimer t;
+            t.start();
+            while (t.elapsed() < timeoutMs) {
+                QByteArray payload;
+                while (rx.takeMessage(payload)) {
+                    const QJsonObject obj = QJsonDocument::fromJson(payload).object();
+                    if (!obj.contains(QStringLiteral("method")) && obj.value(QStringLiteral("id")).toInt(-999) == expectedId) {
+                        return obj;
+                    }
+                }
+                if (bridge.waitForReadyRead(100)) {
+                    rx.append(bridge.readAllStandardOutput());
+                }
+            }
+            return {};
+        };
+
+        // 1. initialize
+        const QJsonObject initReq = QJsonDocument::fromJson(
+                                        QStringLiteral(
+                                            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"processId\":null,\"rootUri\":\"%1\",\"capabilities\":{\"textDocument\":{\"semanticTokens\":{\"requests\":{\"full\":true},\"tokenTypes\":[],\"tokenModifiers\":[],\"formats\":[\"relative\"]}}}}}")
+                                            .arg(rootUri)
+                                            .toUtf8())
+                                        .object();
+        bridge.write(LspBridge::LspFramer::encodeJson(initReq));
+        const QJsonObject initResp = waitResponse(1);
+        QVERIFY2(!initResp.isEmpty(), "Did not receive initialize response from native kate-lsp-bridge");
+        const QJsonObject caps = initResp.value(QStringLiteral("result")).toObject().value(QStringLiteral("capabilities")).toObject();
+        QVERIFY2(caps.value(QStringLiteral("documentFormattingProvider")).toBool(), "Merged caps must include ruff documentFormattingProvider");
+        QVERIFY2(caps.value(QStringLiteral("completionProvider")).isObject(), "Merged caps must include ty completionProvider");
+        QVERIFY2(caps.value(QStringLiteral("signatureHelpProvider")).isObject(), "Merged caps must include ty signatureHelpProvider");
+        QVERIFY2(caps.value(QStringLiteral("semanticTokensProvider")).isObject(), "Merged caps must include ty semanticTokensProvider");
+
+        // 2. initialized + didOpen
+        bridge.write(LspBridge::LspFramer::encodeJson(QJsonDocument::fromJson("{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}").object()));
+        QJsonObject didOpen;
+        didOpen.insert(QStringLiteral("jsonrpc"), QStringLiteral("2.0"));
+        didOpen.insert(QStringLiteral("method"), QStringLiteral("textDocument/didOpen"));
+        QJsonObject td;
+        td.insert(QStringLiteral("uri"), fileUri);
+        td.insert(QStringLiteral("languageId"), QStringLiteral("python"));
+        td.insert(QStringLiteral("version"), 1);
+        td.insert(QStringLiteral("text"), pySrc);
+        didOpen.insert(QStringLiteral("params"), QJsonObject{{QStringLiteral("textDocument"), td}});
+        bridge.write(LspBridge::LspFramer::encodeJson(didOpen));
+        bridge.waitForBytesWritten(1000);
+
+        // 3. Query live signatureHelp & semanticTokens via Unix side-channel socket
+        const QString sockPath = LspBridge::sigHelpSocketDir() + QStringLiteral("/%1.sock").arg(bridge.processId());
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(sockPath), 2000);
+
+        auto querySocket = [&](const QJsonObject &reqObj) -> QJsonObject {
+            QLocalSocket sock;
+            sock.connectToServer(sockPath);
+            if (!sock.waitForConnected(2000)) {
+                return {};
+            }
+            QByteArray raw = QJsonDocument(reqObj).toJson(QJsonDocument::Compact);
+            raw.append('\n');
+            sock.write(raw);
+            sock.flush();
+            QByteArray respBuf;
+            QElapsedTimer t;
+            t.start();
+            while (t.elapsed() < 4000 && !respBuf.contains('\n')) {
+                if (sock.waitForReadyRead(100)) {
+                    respBuf.append(sock.readAll());
+                }
+            }
+            return QJsonDocument::fromJson(respBuf.left(respBuf.indexOf('\n'))).object();
+        };
+
+        // Wait briefly until didOpen is processed on the bridge
+        QJsonObject sigResp;
+        QElapsedTimer wt;
+        wt.start();
+        while (wt.elapsed() < 3000) {
+            sigResp = querySocket(QJsonObject{
+                {QStringLiteral("method"), QStringLiteral("signatureHelp")},
+                {QStringLiteral("uri"), fileUri},
+                {QStringLiteral("line"), 6},
+                {QStringLiteral("character"), 6},
+            });
+            if (sigResp.value(QStringLiteral("matched")).toBool()) {
+                break;
+            }
+            QTest::qWait(50);
+        }
+        QVERIFY2(sigResp.value(QStringLiteral("matched")).toBool(), "Unix socket side-channel did not match open document URI");
+        QVERIFY2(!sigResp.value(QStringLiteral("result")).toObject().value(QStringLiteral("signatures")).toArray().isEmpty(),
+                 "Expected live ty signatureHelp result via native C++ bridge");
+
+        const QJsonObject semResp = querySocket(QJsonObject{
+            {QStringLiteral("method"), QStringLiteral("semanticTokens")},
+            {QStringLiteral("uri"), fileUri},
+        });
+        QVERIFY(semResp.value(QStringLiteral("matched")).toBool());
+        QVERIFY(semResp.value(QStringLiteral("supported")).toBool());
+        QVERIFY(!semResp.value(QStringLiteral("result")).toObject().value(QStringLiteral("data")).toArray().isEmpty());
+
+        // 4. Clean shutdown removes Unix socket
+        bridge.write(LspBridge::LspFramer::encodeJson(QJsonDocument::fromJson("{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"shutdown\",\"params\":null}").object()));
+        QVERIFY(!waitResponse(99).isEmpty());
+        bridge.write(LspBridge::LspFramer::encodeJson(QJsonDocument::fromJson("{\"jsonrpc\":\"2.0\",\"method\":\"exit\",\"params\":null}").object()));
+        bridge.closeWriteChannel();
+        QVERIFY(bridge.waitForFinished(3000));
+        QVERIFY(!QFileInfo::exists(sockPath));
     }
 
     void testPluginBinaryLoads()
