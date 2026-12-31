@@ -650,7 +650,7 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     bottomRow->setSpacing(6);
 
     m_chkAgentWrite = new QCheckBox(QStringLiteral("Agent (edit)"), m_composerFrame);
-    m_chkAgentWrite->setChecked(false);
+    m_chkAgentWrite->setChecked(true);
     m_chkAgentWrite->setToolTip(
         QStringLiteral("Allow the model to edit project files with live VS Code-style in-editor diff highlights and Keep / Undo review.\n"
                        "Disabled: proposes code in chat with a [✓ Apply] button and diff preview."));
