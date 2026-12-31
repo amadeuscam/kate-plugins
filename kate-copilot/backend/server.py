@@ -37,10 +37,11 @@ from providers.base import (  # noqa: E402
     clean_commit_message,
     clean_inline_edit,
 )
+from providers.agent_tools import begin_edit_recording, end_edit_recording  # noqa: E402
 from providers.github_copilot import get_copilot_lsp_bridge  # noqa: E402
 
 LOG = logging.getLogger("kate-copilot-backend")
-BACKEND_VERSION = "0.3.3"
+BACKEND_VERSION = "0.3.4"
 
 
 class UsageTracker:
@@ -471,10 +472,16 @@ class CopilotRequestHandler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         out_chars = 0
+        pending_edits: list[dict[str, Any]] = []
+        edit_token = begin_edit_recording(pending_edits)
         try:
             for chunk in provider.stream_chat(req):
+                while pending_edits:
+                    write_sse({"agent_edit": pending_edits.pop(0)})
                 out_chars += len(chunk)
                 write_sse({"delta": chunk})
+            while pending_edits:
+                write_sse({"agent_edit": pending_edits.pop(0)})
             state.usage.record_chat(provider_name, model, input_chars, out_chars)
             write_sse({"done": True, "provider": provider_name, "model": model})
         except (BrokenPipeError, ConnectionResetError):
@@ -482,15 +489,21 @@ class CopilotRequestHandler(BaseHTTPRequestHandler):
         except ProviderError as exc:
             LOG.warning("Chat stream error (%s/%s): %s", provider_name, model, exc)
             try:
+                while pending_edits:
+                    write_sse({"agent_edit": pending_edits.pop(0)})
                 write_sse({"error": str(exc), "done": True})
             except OSError:
                 pass
         except Exception as exc:  # noqa: BLE001
             LOG.exception("Unexpected error in /chat")
             try:
+                while pending_edits:
+                    write_sse({"agent_edit": pending_edits.pop(0)})
                 write_sse({"error": str(exc), "done": True})
             except OSError:
                 pass
+        finally:
+            end_edit_recording(edit_token)
 
     def _handle_edit(self, body: dict[str, Any], cfg: dict[str, Any]) -> None:
         chat_cfg = cfg["chat"]

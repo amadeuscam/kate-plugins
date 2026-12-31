@@ -376,6 +376,29 @@ class TestProviders(unittest.TestCase):
             self.assertIn("Done, URL updated.", out)
             self.assertEqual(nested.read_text(encoding="utf-8"), 'url = "https://example.com"\n')
 
+            # Verify edit recorder captures original/updated snapshot & diff line counts for Keep/Undo review
+            from providers.agent_tools import begin_edit_recording, end_edit_recording, execute_agent_tool
+
+            recorded: list[dict] = []
+            tok = begin_edit_recording(recorded)
+            try:
+                res, _ = execute_agent_tool(
+                    "edit_file",
+                    {"path": "document_loaders.py", "old_text": "https://example.com", "new_text": "https://kate-editor.org"},
+                    tmp,
+                    str(nested),
+                    allow_write=True,
+                )
+            finally:
+                end_edit_recording(tok)
+            self.assertTrue(res["ok"])
+            self.assertEqual(len(recorded), 1)
+            self.assertTrue(recorded[0]["existed"])
+            self.assertEqual(recorded[0]["original"], 'url = "https://example.com"\n')
+            self.assertEqual(recorded[0]["updated"], 'url = "https://kate-editor.org"\n')
+            self.assertEqual(recorded[0]["added"], 1)
+            self.assertEqual(recorded[0]["removed"], 1)
+
     def test_readonly_repo_tools_and_explore_subagent(self) -> None:
         from providers.agent_tools import execute_agent_tool
 

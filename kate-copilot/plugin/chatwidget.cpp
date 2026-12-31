@@ -1,5 +1,6 @@
 #include "chatwidget.h"
 
+#include "agentreview.h"
 #include "chatrenderer.h"
 #include "copilotclient.h"
 #include "copilotplugin.h"
@@ -614,6 +615,18 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     registerTranscriptIcons();
     m_chatPaneLayout->addWidget(m_transcript, 1);
 
+    // VS Code Copilot Edits-style Pending Agent Changes review strip (Keep All / Undo All / per-file Diff · Keep · Undo)
+    m_agentReview = new AgentReviewManager(m_mainWindow, this);
+    connect(m_agentReview, &AgentReviewManager::pendingEditsChanged, this, &ChatWidget::refreshAgentReviewStrip);
+
+    m_agentReviewStrip = new QFrame(m_chatPane);
+    m_agentReviewStrip->setObjectName(QStringLiteral("copilotAgentReviewStrip"));
+    m_agentReviewLayout = new QVBoxLayout(m_agentReviewStrip);
+    m_agentReviewLayout->setContentsMargins(8, 6, 8, 6);
+    m_agentReviewLayout->setSpacing(4);
+    m_agentReviewStrip->setVisible(false);
+    m_chatPaneLayout->addWidget(m_agentReviewStrip);
+
     // VS Code-style unified composer (context chips + input + agent/send bar)
     m_composerFrame = new QFrame(m_chatPane);
     m_composerFrame->setObjectName(QStringLiteral("copilotComposer"));
@@ -639,7 +652,7 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     m_chkAgentWrite = new QCheckBox(QStringLiteral("Agent (edit)"), m_composerFrame);
     m_chkAgentWrite->setChecked(false);
     m_chkAgentWrite->setToolTip(
-        QStringLiteral("Allow the model to edit project files directly on disk (GitHub Copilot, llama-server, and OpenAI with tool calling).\n"
+        QStringLiteral("Allow the model to edit project files with live VS Code-style in-editor diff highlights and Keep / Undo review.\n"
                        "Disabled: proposes code in chat with a [✓ Apply] button and diff preview."));
     bottomRow->addWidget(m_chkAgentWrite);
 
@@ -692,6 +705,7 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     connect(m_client, &CopilotClient::modelsReceived, this, &ChatWidget::onModelsReceived);
     connect(m_client, &CopilotClient::modelInfoReceived, this, &ChatWidget::onModelInfoReceived);
     connect(m_client, &CopilotClient::chatDelta, this, &ChatWidget::onChatDelta);
+    connect(m_client, &CopilotClient::agentEditReceived, this, &ChatWidget::onAgentEditReceived);
     connect(m_client, &CopilotClient::chatFinished, this, &ChatWidget::onChatFinished);
     connect(m_client, &CopilotClient::chatError, this, &ChatWidget::onChatError);
 
@@ -1017,6 +1031,9 @@ void ChatWidget::applyThemePolish()
     }
     if (m_sessionsList && m_sessionsList->viewport()) {
         m_sessionsList->viewport()->update();
+    }
+    if (m_agentReviewStrip && m_agentReviewStrip->isVisible()) {
+        refreshAgentReviewStrip();
     }
 
     m_lastWindowBg = QApplication::palette().color(QPalette::Window);
@@ -2494,9 +2511,225 @@ void ChatWidget::onSendOrStop()
     m_history.append({QStringLiteral("assistant"), QString(), {}, modelTag});
     resetStreamingState();
     setStreamingUi(true);
+    snapshotOpenDocsForAgent();
     renderConversation(true);
 
     m_client->startChatStream(messages, ctx);
+}
+
+void ChatWidget::snapshotOpenDocsForAgent()
+{
+    m_preAgentDocSnapshots.clear();
+    m_agentTurnReportedPaths.clear();
+    if (!m_chkAgentWrite || !m_chkAgentWrite->isChecked() || !m_mainWindow) {
+        return;
+    }
+    for (KTextEditor::View *v : m_mainWindow->views()) {
+        if (KTextEditor::Document *doc = v ? v->document() : nullptr) {
+            const QString lp = doc->url().toLocalFile();
+            if (lp.isEmpty()) {
+                continue;
+            }
+            const QString canon = QFileInfo(lp).canonicalFilePath();
+            const QString key = canon.isEmpty() ? QDir::cleanPath(lp) : canon;
+            if (!m_preAgentDocSnapshots.contains(key)) {
+                m_preAgentDocSnapshots.insert(key, doc->text());
+            }
+        }
+    }
+}
+
+void ChatWidget::onAgentEditReceived(const AgentFileEdit &edit)
+{
+    if (!m_agentReview || edit.path.isEmpty()) {
+        return;
+    }
+    const QString canon = QFileInfo(edit.path).canonicalFilePath();
+    m_agentTurnReportedPaths.insert(canon.isEmpty() ? QDir::cleanPath(edit.path) : canon);
+    // Focus editor immediately in sidebar mode so the user sees the green diff + Keep/Undo bar live
+    m_agentReview->recordAgentEdit(edit, !m_fullPageMode);
+    updateContextFooter();
+}
+
+void ChatWidget::reconcileExternalAgentEdits()
+{
+    if (!m_chkAgentWrite || !m_chkAgentWrite->isChecked() || !m_agentReview || m_preAgentDocSnapshots.isEmpty()) {
+        return;
+    }
+    // Catch files modified by external CLI agents (e.g. GitHub Copilot CLI) that didn't emit SSE agent_edit
+    for (auto it = m_preAgentDocSnapshots.constBegin(); it != m_preAgentDocSnapshots.constEnd(); ++it) {
+        const QString &pathKey = it.key();
+        if (m_agentTurnReportedPaths.contains(pathKey)) {
+            continue;
+        }
+        QFile f(pathKey);
+        if (!f.open(QIODevice::ReadOnly)) {
+            continue;
+        }
+        const QString diskText = QString::fromUtf8(f.readAll());
+        if (diskText != it.value()) {
+            AgentFileEdit edit;
+            edit.path = pathKey;
+            edit.relPath = QFileInfo(pathKey).fileName();
+            edit.existedBefore = true;
+            edit.originalText = it.value();
+            edit.updatedText = diskText;
+            m_agentReview->recordAgentEdit(edit, !m_fullPageMode);
+        }
+    }
+    m_preAgentDocSnapshots.clear();
+    m_agentTurnReportedPaths.clear();
+}
+
+void ChatWidget::refreshAgentReviewStrip()
+{
+    if (!m_agentReviewStrip || !m_agentReviewLayout || !m_agentReview) {
+        return;
+    }
+
+    // Clear previous strip rows cleanly
+    while (QLayoutItem *item = m_agentReviewLayout->takeAt(0)) {
+        if (QWidget *w = item->widget()) {
+            w->deleteLater();
+        } else if (QLayout *l = item->layout()) {
+            while (QLayoutItem *sub = l->takeAt(0)) {
+                if (QWidget *sw = sub->widget()) {
+                    sw->deleteLater();
+                }
+                delete sub;
+            }
+            delete l;
+        }
+        delete item;
+    }
+
+    const auto pending = m_agentReview->pendingSummaries();
+    if (pending.isEmpty()) {
+        m_agentReviewStrip->setVisible(false);
+        return;
+    }
+
+    const auto ep = KateCopilotUI::EditorPalette::fromEditor(palette());
+    const QColor keepFg = (ep.successFg.lightness() > 135) ? QColor(QStringLiteral("#0b0f17")) : QColor(Qt::white);
+
+    m_agentReviewStrip->setStyleSheet(
+        QStringLiteral(
+            "QFrame#copilotAgentReviewStrip { background-color: %1; border: 1px solid %2; border-radius: 8px; }"
+            "QPushButton#reviewFileLink { background: transparent; color: %3; border: none; text-align: left; padding: 2px 3px; font-size: 11px; font-weight: 600; }"
+            "QPushButton#reviewFileLink:hover { color: %4; text-decoration: underline; }"
+            "QPushButton#reviewMiniDiff { background-color: %5; color: %3; border: 1px solid %6; border-radius: 5px; padding: 2px 7px; font-size: 10px; font-weight: 600; }"
+            "QPushButton#reviewMiniDiff:hover { background-color: %7; border-color: %2; color: %4; }"
+            "QPushButton#reviewMiniKeep { background-color: %8; color: %9; border: none; border-radius: 5px; padding: 2px 8px; font-size: 10px; font-weight: 700; }"
+            "QPushButton#reviewMiniKeep:hover { background-color: %10; }"
+            "QPushButton#reviewMiniUndo { background-color: %11; color: %12; border: 1px solid %13; border-radius: 5px; padding: 2px 7px; font-size: 10px; font-weight: 600; }"
+            "QPushButton#reviewMiniUndo:hover { background-color: %12; color: #ffffff; }")
+            .arg(ep.cardBg.name(),
+                 ep.accentBorder.name(),
+                 ep.editorFg.name(),
+                 ep.accentText.name(),
+                 ep.inputBg.name(),
+                 ep.strongBorder.name(),
+                 ep.accentSoftBg.name(),
+                 ep.successFg.name(),
+                 keepFg.name(),
+                 ep.isDark ? ep.successFg.lighter(112).name() : ep.successFg.darker(110).name(),
+                 ep.errorBg.name(),
+                 ep.errorFg.name(),
+                 ep.errorBorder.name()));
+
+    // Header row: "✦ N file(s) changed" + Keep All / Undo All
+    auto *hdrRow = new QHBoxLayout();
+    hdrRow->setContentsMargins(0, 0, 0, 2);
+    hdrRow->setSpacing(5);
+
+    const QString countText = (pending.size() == 1)
+        ? QStringLiteral("<span style=\"color:%1; font-weight:700;\">✦ 1 file edited</span>")
+              .arg(ep.accentText.name())
+        : QStringLiteral("<span style=\"color:%1; font-weight:700;\">✦ %2 files edited</span>")
+              .arg(ep.accentText.name())
+              .arg(pending.size());
+    auto *hdrLbl = new QLabel(countText, m_agentReviewStrip);
+    hdrLbl->setStyleSheet(QStringLiteral("font-size: 11px;"));
+    hdrRow->addWidget(hdrLbl, 1);
+
+    auto *keepAllBtn = new QPushButton(pending.size() == 1 ? QStringLiteral("✓ Keep") : QStringLiteral("✓ Keep All"), m_agentReviewStrip);
+    keepAllBtn->setObjectName(QStringLiteral("reviewMiniKeep"));
+    connect(keepAllBtn, &QPushButton::clicked, m_agentReview, &AgentReviewManager::keepAll);
+    hdrRow->addWidget(keepAllBtn);
+
+    auto *undoAllBtn = new QPushButton(pending.size() == 1 ? QStringLiteral("↩ Undo") : QStringLiteral("↩ Undo All"), m_agentReviewStrip);
+    undoAllBtn->setObjectName(QStringLiteral("reviewMiniUndo"));
+    connect(undoAllBtn, &QPushButton::clicked, m_agentReview, &AgentReviewManager::undoAll);
+    hdrRow->addWidget(undoAllBtn);
+
+    m_agentReviewLayout->addLayout(hdrRow);
+
+    // Per-file rows
+    for (const auto &s : pending) {
+        auto *row = new QHBoxLayout();
+        row->setContentsMargins(0, 1, 0, 1);
+        row->setSpacing(5);
+
+        auto *fileBtn = new QPushButton(QIcon(QStringLiteral(":/icons/copilot-file.svg")),
+                                        QFileInfo(s.path).fileName(),
+                                        m_agentReviewStrip);
+        fileBtn->setObjectName(QStringLiteral("reviewFileLink"));
+        fileBtn->setIconSize(QSize(12, 12));
+        fileBtn->setCursor(Qt::PointingHandCursor);
+        fileBtn->setToolTip(QStringLiteral("Jump to changes in %1").arg(s.relPath));
+        const QString p = s.path;
+        connect(fileBtn, &QPushButton::clicked, this, [this, p]() {
+            if (m_agentReview) {
+                m_agentReview->focusFile(p);
+            }
+        });
+        row->addWidget(fileBtn, 1);
+
+        auto *statLbl = new QLabel(
+            QStringLiteral("<span style=\"color:%1; font-weight:600;\">+%2</span>&nbsp;<span style=\"color:%3; font-weight:600;\">-%4</span>")
+                .arg(ep.successFg.name())
+                .arg(s.addedLines)
+                .arg(ep.errorFg.name())
+                .arg(s.removedLines),
+            m_agentReviewStrip);
+        statLbl->setStyleSheet(QStringLiteral("font-size: 10px;"));
+        row->addWidget(statLbl);
+
+        auto *diffBtn = new QPushButton(QStringLiteral("Diff"), m_agentReviewStrip);
+        diffBtn->setObjectName(QStringLiteral("reviewMiniDiff"));
+        connect(diffBtn, &QPushButton::clicked, this, [this, p]() {
+            if (m_agentReview) {
+                m_agentReview->showDiffDialog(p, this);
+            }
+        });
+        row->addWidget(diffBtn);
+
+        if (pending.size() > 1) {
+            auto *kBtn = new QPushButton(QStringLiteral("✓"), m_agentReviewStrip);
+            kBtn->setObjectName(QStringLiteral("reviewMiniKeep"));
+            kBtn->setToolTip(QStringLiteral("Keep changes in %1").arg(s.relPath));
+            connect(kBtn, &QPushButton::clicked, this, [this, p]() {
+                if (m_agentReview) {
+                    m_agentReview->keepFile(p);
+                }
+            });
+            row->addWidget(kBtn);
+
+            auto *uBtn = new QPushButton(QStringLiteral("↩"), m_agentReviewStrip);
+            uBtn->setObjectName(QStringLiteral("reviewMiniUndo"));
+            uBtn->setToolTip(QStringLiteral("Undo changes in %1").arg(s.relPath));
+            connect(uBtn, &QPushButton::clicked, this, [this, p]() {
+                if (m_agentReview) {
+                    m_agentReview->undoFile(p);
+                }
+            });
+            row->addWidget(uBtn);
+        }
+
+        m_agentReviewLayout->addLayout(row);
+    }
+
+    m_agentReviewStrip->setVisible(true);
 }
 
 void ChatWidget::resetStreamingState()
@@ -2790,21 +3023,9 @@ void ChatWidget::onChatFinished()
     resetStreamingState();
     setStreamingUi(false);
     saveCurrentSession();
+    reconcileExternalAgentEdits();
     updateContextFooter();
     renderConversation(false);
-    // If Agent mode edited files on disk, reload open unmodified documents so Kate reflects changes immediately
-    if (m_chkAgentWrite && m_chkAgentWrite->isChecked() && m_mainWindow) {
-        QSet<KTextEditor::Document *> reloaded;
-        for (KTextEditor::View *v : m_mainWindow->views()) {
-            if (KTextEditor::Document *doc = v ? v->document() : nullptr) {
-                if (!reloaded.contains(doc) && !doc->isModified() && !doc->url().toLocalFile().isEmpty()) {
-                    reloaded.insert(doc);
-                    doc->documentReload();
-                }
-            }
-        }
-        updateContextFooter();
-    }
 }
 
 void ChatWidget::onChatError(const QString &error)

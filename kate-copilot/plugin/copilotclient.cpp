@@ -16,7 +16,7 @@
 
 namespace
 {
-constexpr auto kExpectedBackendVersion = "0.3.3";
+constexpr auto kExpectedBackendVersion = "0.3.4";
 }
 
 CopilotClient::CopilotClient(QObject *parent)
@@ -383,6 +383,21 @@ void CopilotClient::processSseBuffer()
         if (obj.contains(QStringLiteral("error"))) {
             Q_EMIT chatError(obj.value(QStringLiteral("error")).toString());
             return;
+        }
+        if (obj.contains(QStringLiteral("agent_edit")) && obj.value(QStringLiteral("agent_edit")).isObject()) {
+            const QJsonObject eo = obj.value(QStringLiteral("agent_edit")).toObject();
+            AgentFileEdit edit;
+            edit.path = eo.value(QStringLiteral("path")).toString();
+            edit.relPath = eo.value(QStringLiteral("rel_path")).toString();
+            edit.existedBefore = eo.value(QStringLiteral("existed")).toBool(true);
+            edit.originalText = eo.value(QStringLiteral("original")).toString();
+            edit.updatedText = eo.value(QStringLiteral("updated")).toString();
+            edit.addedLines = eo.value(QStringLiteral("added")).toInt();
+            edit.removedLines = eo.value(QStringLiteral("removed")).toInt();
+            if (!edit.path.isEmpty()) {
+                Q_EMIT agentEditReceived(edit);
+            }
+            continue;
         }
         const QString delta = obj.value(QStringLiteral("delta")).toString();
         if (!delta.isEmpty()) {

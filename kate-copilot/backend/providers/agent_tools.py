@@ -9,6 +9,8 @@ Supports two safety tiers:
 
 from __future__ import annotations
 
+import contextvars
+import difflib
 import fnmatch
 import os
 import re
@@ -16,6 +18,49 @@ import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
+
+_ACTIVE_EDIT_RECORDER: contextvars.ContextVar[list[dict[str, Any]] | None] = contextvars.ContextVar(
+    "kate_copilot_edit_recorder", default=None
+)
+
+
+def begin_edit_recording(bucket: list[dict[str, Any]]) -> contextvars.Token[list[dict[str, Any]] | None]:
+    return _ACTIVE_EDIT_RECORDER.set(bucket)
+
+
+def end_edit_recording(token: contextvars.Token[list[dict[str, Any]] | None]) -> None:
+    _ACTIVE_EDIT_RECORDER.reset(token)
+
+
+def _count_diff_lines(original: str, updated: str) -> tuple[int, int]:
+    orig_lines = original.splitlines()
+    upd_lines = updated.splitlines()
+    added = 0
+    removed = 0
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, orig_lines, upd_lines).get_opcodes():
+        if tag in ("replace", "insert"):
+            added += j2 - j1
+        if tag in ("replace", "delete"):
+            removed += i2 - i1
+    return added, removed
+
+
+def _record_agent_edit(target: Path, rel: str, existed: bool, original: str, updated: str) -> None:
+    bucket = _ACTIVE_EDIT_RECORDER.get()
+    if bucket is None:
+        return
+    added, removed = _count_diff_lines(original, updated)
+    bucket.append(
+        {
+            "path": str(target.resolve()),
+            "rel_path": rel,
+            "existed": existed,
+            "original": original,
+            "updated": updated,
+            "added": added,
+            "removed": removed,
+        }
+    )
 
 SKIP_DIRS = {
     ".git",
@@ -486,6 +531,7 @@ def execute_agent_tool(
             updated = original.replace(old_text, new_text, 1)
             target.write_text(updated, encoding="utf-8")
             rel = _display_rel(ws, target)
+            _record_agent_edit(target, rel, True, original, updated)
             return (
                 {"ok": True, "path": rel, "replacements": 1},
                 f"> **Edited:** `{rel}`",
@@ -493,10 +539,13 @@ def execute_agent_tool(
 
         if name == "write_file":
             target = resolve_workspace_path(workspace_dir, str(args.get("path", "")), active_file_path, must_exist=False)
+            existed = target.is_file()
+            original = target.read_text(encoding="utf-8", errors="replace") if existed else ""
             content = str(args.get("content", ""))
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
             rel = _display_rel(ws, target)
+            _record_agent_edit(target, rel, existed, original, content)
             return (
                 {"ok": True, "path": rel, "bytes": len(content.encode("utf-8"))},
                 f"> **Written:** `{rel}`",

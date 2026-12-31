@@ -1,13 +1,16 @@
 #pragma once
 
 #include "chatsessions.h"
+#include "copilotclient.h"
 
 #include <KTextEditor/Range>
 #include <QColor>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPlainTextEdit>
 #include <QPointer>
+#include <QSet>
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
@@ -28,6 +31,7 @@ class QTextBrowser;
 class QToolButton;
 class QVBoxLayout;
 
+class AgentReviewManager;
 class CopilotClient;
 class KateCopilotPlugin;
 
@@ -97,6 +101,7 @@ private Q_SLOTS:
     void onModelsReceived(const QString &provider, const QStringList &models);
     void onModelInfoReceived(const QString &provider, const QString &model, int contextWindow);
     void onChatDelta(const QString &delta);
+    void onAgentEditReceived(const AgentFileEdit &edit);
     void onChatFinished();
     void onChatError(const QString &error);
     void onAnchorClicked(const QUrl &url);
@@ -164,6 +169,9 @@ private:
     void loadSessionById(const QString &sessionId);
     void syncWorkspaceSessions(bool allowAutoSwitch);
     void updateSessionTitleDisplay();
+    void refreshAgentReviewStrip();
+    void snapshotOpenDocsForAgent();
+    void reconcileExternalAgentEdits();
     void applyCodeBlockWithDiffApproval(int index);
     void insertCodeBlock(int index, bool replaceSelection);
     void copyCodeBlock(int index);
@@ -185,6 +193,12 @@ private:
     bool m_updatingCombo = false;
     QCheckBox *m_chkAgentWrite = nullptr;
     QComboBox *m_reasoningCombo = nullptr;
+
+    QFrame *m_agentReviewStrip = nullptr;
+    QVBoxLayout *m_agentReviewLayout = nullptr;
+    AgentReviewManager *m_agentReview = nullptr;
+    QHash<QString, QString> m_preAgentDocSnapshots;
+    QSet<QString> m_agentTurnReportedPaths;
 
     QFrame *m_composerFrame = nullptr;
     QWidget *m_contextBar = nullptr;

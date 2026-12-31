@@ -5,6 +5,7 @@ kcoreaddons_add_plugin(katecopilotplugin
         copilotclient.cpp
         ghosttextprovider.cpp
         inlineeditwidget.cpp
+        agentreview.cpp
         chatrenderer.cpp
         chatsessions.cpp
         chatwidget.cpp

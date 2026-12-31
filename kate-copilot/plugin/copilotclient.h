@@ -55,6 +55,16 @@ struct InlineEditPayload {
     int endLine = 1;
 };
 
+struct AgentFileEdit {
+    QString path;
+    QString relPath;
+    bool existedBefore = true;
+    QString originalText;
+    QString updatedText;
+    int addedLines = 0;
+    int removedLines = 0;
+};
+
 class CopilotClient : public QObject
 {
     Q_OBJECT
@@ -98,6 +108,7 @@ Q_SIGNALS:
     void completionItemsReady(int requestId, const QList<CompletionItem> &items);
     void completionError(int requestId, const QString &error);
     void chatDelta(const QString &text);
+    void agentEditReceived(const AgentFileEdit &edit);
     void chatFinished();
     void chatError(const QString &error);
     void inlineEditDelta(const QString &text);
