@@ -1,12 +1,26 @@
-"""Workspace-sandboxed file tools for Agent mode on OpenAI-compatible providers."""
+"""Workspace-sandboxed repository inspection and editing tools for Kate Copilot.
+
+Supports two safety tiers:
+- Read-only repository access (default in Chat mode): `read_file`, `search_code`,
+  `find_files`, `list_files`. Lets the LLM inspect any file or symbol across the
+  active repository on demand without stuffing the whole repo into the prompt.
+- Agent mode (`agent_write=True`): adds `edit_file` and `write_file`.
+"""
 
 from __future__ import annotations
 
+import fnmatch
+import os
+import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
 SKIP_DIRS = {
     ".git",
+    ".hg",
+    ".svn",
     ".venv",
     "venv",
     "__pycache__",
@@ -14,12 +28,148 @@ SKIP_DIRS = {
     ".ruff_cache",
     ".pytest_cache",
     ".mypy_cache",
+    ".tox",
+    ".nox",
     "build",
     "dist",
     "target",
+    ".next",
+    ".nuxt",
+    ".cache",
 }
 
-AGENT_TOOLS_OPENAI: list[dict[str, Any]] = [
+READ_ONLY_TOOL_NAMES = frozenset({"read_file", "search_code", "find_files", "list_files"})
+WRITE_TOOL_NAMES = frozenset({"edit_file", "write_file"})
+SUBAGENT_TOOL_NAME = "explore_repo"
+
+EXPLORE_SUBAGENT_TOOL_OPENAI: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": SUBAGENT_TOOL_NAME,
+        "description": (
+            "Delegate a broad or multi-file repository investigation to an isolated read-only Repo Explorer subagent. "
+            "It searches files and reads code in its own context window (without bloating your main chat), "
+            "then returns a concise cited report with exact file paths, line numbers, and key excerpts. "
+            "Use this for architecture questions or multi-file investigations; use `read_file` directly for a single known file."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "question": {
+                    "type": "string",
+                    "description": "Specific research question to investigate across the repository.",
+                },
+                "focus_subdir": {
+                    "type": "string",
+                    "description": "Optional subdirectory relative to workspace root to focus the search.",
+                },
+            },
+            "required": ["question"],
+        },
+    },
+}
+
+READ_ONLY_TOOLS_OPENAI: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "read_file",
+            "description": (
+                "Read lines from a file inside the workspace/repository. "
+                "Use this whenever you need to inspect another file (e.g. imported modules, configs, prompts, tests)."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Path to the file (relative to workspace root, relative to current file's folder, or unique filename).",
+                    },
+                    "start_line": {
+                        "type": "integer",
+                        "description": "Optional 1-based start line (default 1).",
+                    },
+                    "end_line": {
+                        "type": "integer",
+                        "description": "Optional 1-based end line inclusive (default 300).",
+                    },
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_code",
+            "description": (
+                "Search for a text or regex pattern across files in the repository. "
+                "Ideal for finding symbol definitions, imports, constants, or usages."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Text or regular expression to search for.",
+                    },
+                    "subdir": {
+                        "type": "string",
+                        "description": "Optional subdirectory relative to workspace root.",
+                    },
+                    "file_glob": {
+                        "type": "string",
+                        "description": "Optional filename glob filter such as '*.py' or '*.cpp'.",
+                    },
+                    "max_results": {
+                        "type": "integer",
+                        "description": "Maximum matching lines to return (default 40, max 80).",
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "find_files",
+            "description": "Find files inside the repository matching a filename or glob pattern (e.g. '*prompt*', '*.py').",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {
+                        "type": "string",
+                        "description": "Case-insensitive glob or substring pattern to match file names/paths.",
+                    },
+                    "subdir": {
+                        "type": "string",
+                        "description": "Optional subdirectory relative to workspace root.",
+                    },
+                },
+                "required": ["pattern"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_files",
+            "description": "List files inside the workspace or a subdirectory to understand repository structure.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "subdir": {
+                        "type": "string",
+                        "description": "Optional subdirectory relative to workspace root.",
+                    },
+                },
+            },
+        },
+    },
+]
+
+WRITE_TOOLS_OPENAI: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
@@ -69,78 +219,134 @@ AGENT_TOOLS_OPENAI: list[dict[str, Any]] = [
             },
         },
     },
-    {
-        "type": "function",
-        "function": {
-            "name": "read_file",
-            "description": "Read a file inside the workspace to inspect its contents before editing.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {
-                        "type": "string",
-                        "description": "Path to the file (relative to workspace root or absolute inside workspace).",
-                    },
-                    "start_line": {
-                        "type": "integer",
-                        "description": "Optional 1-based start line (default 1).",
-                    },
-                    "end_line": {
-                        "type": "integer",
-                        "description": "Optional 1-based end line inclusive (default 300).",
-                    },
-                },
-                "required": ["path"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "list_files",
-            "description": "List files inside the workspace or a subdirectory.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "subdir": {
-                        "type": "string",
-                        "description": "Optional subdirectory relative to workspace root.",
-                    },
-                },
-            },
-        },
-    },
 ]
+
+AGENT_TOOLS_OPENAI: list[dict[str, Any]] = WRITE_TOOLS_OPENAI + READ_ONLY_TOOLS_OPENAI
+
+
+def tools_for_openai(allow_write: bool, *, include_subagent: bool = True) -> list[dict[str, Any]]:
+    base = list(AGENT_TOOLS_OPENAI if allow_write else READ_ONLY_TOOLS_OPENAI)
+    if include_subagent:
+        base.append(EXPLORE_SUBAGENT_TOOL_OPENAI)
+    return base
+
+
+def tools_for_anthropic(allow_write: bool, *, include_subagent: bool = True) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for item in tools_for_openai(allow_write, include_subagent=include_subagent):
+        fn = item["function"]
+        out.append(
+            {
+                "name": fn["name"],
+                "description": fn["description"],
+                "input_schema": fn["parameters"],
+            }
+        )
+    return out
+
+
+def tools_for_gemini(allow_write: bool, *, include_subagent: bool = True) -> list[dict[str, Any]]:
+    decls: list[dict[str, Any]] = []
+    for item in tools_for_openai(allow_write, include_subagent=include_subagent):
+        fn = item["function"]
+        decls.append(
+            {
+                "name": fn["name"],
+                "description": fn["description"],
+                "parameters": fn["parameters"],
+            }
+        )
+    return [{"functionDeclarations": decls}]
+
+
+def _is_within(ws: Path, candidate: Path) -> bool:
+    try:
+        candidate.relative_to(ws)
+        return True
+    except ValueError:
+        return False
+
+
+def _iter_workspace_files(base: Path, ws: Path, limit: int = 2000) -> list[Path]:
+    """Walk `base` skipping common build/env directories, strictly inside `ws`."""
+    found: list[Path] = []
+    for root, dirs, files in os.walk(base):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        root_p = Path(root)
+        for fname in sorted(files):
+            fp = root_p / fname
+            if _is_within(ws, fp.resolve()):
+                found.append(fp)
+                if len(found) >= limit:
+                    return found
+    return found
 
 
 def resolve_workspace_path(
     workspace_dir: str,
     raw_path: str,
     active_file_path: str = "",
+    *,
+    must_exist: bool = False,
 ) -> Path:
-    """Resolve `raw_path` strictly inside `workspace_dir`, preventing path traversal."""
+    """Resolve `raw_path` strictly inside `workspace_dir`, preventing path traversal.
+
+    For reads (`must_exist=True`), also checks:
+    1. Path relative to `active_file_path`'s directory (common when inspecting local imports like `prompts.py`).
+    2. Unique filename match anywhere inside `workspace_dir`.
+    """
     ws = Path(workspace_dir).resolve()
     cleaned = (raw_path or "").strip()
     if not cleaned:
         raise ValueError("path is required")
 
-    # If the model passed only the basename of the active file, map directly to the active file.
+    af: Path | None = None
     if active_file_path:
-        af = Path(active_file_path).resolve()
-        if cleaned == af.name or cleaned == str(af):
-            try:
-                af.relative_to(ws)
+        cand_af = Path(active_file_path).resolve()
+        if _is_within(ws, cand_af):
+            af = cand_af
+            if cleaned == af.name or cleaned == str(af):
                 return af
-            except ValueError:
-                pass
 
     p = Path(cleaned)
-    candidate = p.resolve() if p.is_absolute() else (ws / p).resolve()
-    try:
-        candidate.relative_to(ws)
-    except ValueError as exc:
-        raise ValueError(f"Path outside workspace: {raw_path}") from exc
-    return candidate
+    direct = p.resolve() if p.is_absolute() else (ws / p).resolve()
+    if not _is_within(ws, direct):
+        raise ValueError(f"Path outside workspace: {raw_path}")
+
+    if direct.exists() or not must_exist:
+        # Even for writes (like edit_file), if direct doesn't exist yet, check sibling of active file.
+        if direct.exists() or p.is_absolute():
+            return direct
+        if af is not None:
+            sibling = (af.parent / p).resolve()
+            if _is_within(ws, sibling) and sibling.exists():
+                return sibling
+        if not must_exist:
+            return direct
+
+    # 1. Check relative to active file's folder (e.g. rag_system.py importing prompts.py)
+    if af is not None and not p.is_absolute():
+        sibling = (af.parent / p).resolve()
+        if _is_within(ws, sibling) and sibling.exists():
+            return sibling
+
+    # 2. If basename or suffix path didn't exist directly, search workspace for a unique match
+    if must_exist and not p.is_absolute():
+        norm = cleaned.replace("\\", "/").lstrip("./")
+        matches: list[Path] = []
+        for fp in _iter_workspace_files(ws, ws, limit=2500):
+            rel = _display_rel(ws, fp)
+            if rel == norm or fp.name == norm or rel.endswith("/" + norm):
+                matches.append(fp)
+                if len(matches) > 6:
+                    break
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            rels = ", ".join(f"`{_display_rel(ws, m)}`" for m in matches[:5])
+            raise FileNotFoundError(f"Multiple files match '{raw_path}': {rels}. Please pass a more specific relative path.")
+
+    return direct
 
 
 def _display_rel(ws: Path, target: Path) -> str:
@@ -150,21 +356,120 @@ def _display_rel(ws: Path, target: Path) -> str:
         return target.name
 
 
+def _search_code_in_workspace(
+    ws: Path,
+    base: Path,
+    query: str,
+    file_glob: str,
+    max_results: int,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Search files under `base` using ripgrep when available, else pure Python."""
+    rg_bin = shutil.which("rg")
+    if rg_bin:
+        cmd = [
+            rg_bin,
+            "--line-number",
+            "--no-heading",
+            "--color=never",
+            "--max-filesize=1M",
+            "--smart-case",
+        ]
+        for d in sorted(SKIP_DIRS):
+            cmd.extend(["--glob", f"!{d}/**"])
+        if file_glob:
+            cmd.extend(["--glob", file_glob])
+        cmd.extend(["-e", query, str(base)])
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=6.0,
+                check=False,
+            )
+            if proc.returncode in (0, 1):
+                matches: list[dict[str, Any]] = []
+                truncated = False
+                for raw_line in proc.stdout.splitlines():
+                    parts = raw_line.split(":", 2)
+                    if len(parts) < 3:
+                        continue
+                    fpath, lineno_s, snippet = parts
+                    try:
+                        lineno = int(lineno_s)
+                    except ValueError:
+                        continue
+                    rp = Path(fpath).resolve()
+                    if not _is_within(ws, rp):
+                        continue
+                    matches.append(
+                        {
+                            "path": _display_rel(ws, rp),
+                            "line": lineno,
+                            "text": snippet.strip()[:260],
+                        }
+                    )
+                    if len(matches) >= max_results:
+                        truncated = True
+                        break
+                return matches, truncated
+        except Exception:  # noqa: BLE001
+            pass
+
+    # Pure-Python fallback (zero external dependencies)
+    try:
+        rx = re.compile(query, re.IGNORECASE if query.islower() else 0)
+    except re.error:
+        rx = re.compile(re.escape(query), re.IGNORECASE)
+
+    matches = []
+    truncated = False
+    for fp in _iter_workspace_files(base, ws, limit=1500):
+        if file_glob and not fnmatch.fnmatch(fp.name, file_glob):
+            continue
+        try:
+            if fp.stat().st_size > 1_000_000:
+                continue
+            raw = fp.read_bytes()
+            if b"\x00" in raw[:512]:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        rel = _display_rel(ws, fp)
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if rx.search(line):
+                matches.append({"path": rel, "line": lineno, "text": line.strip()[:260]})
+                if len(matches) >= max_results:
+                    return matches, True
+    return matches, truncated
+
+
 def execute_agent_tool(
     name: str,
     args: dict[str, Any],
     workspace_dir: str,
     active_file_path: str = "",
+    *,
+    allow_write: bool = True,
 ) -> tuple[dict[str, Any], str]:
-    """Execute an agent tool inside `workspace_dir`.
+    """Execute a workspace tool inside `workspace_dir`.
 
     Returns `(json_result_for_llm, markdown_status_note_for_ui)`.
     """
     ws = Path(workspace_dir).resolve()
 
     try:
+        if name in WRITE_TOOL_NAMES and not allow_write:
+            return (
+                {"ok": False, "error": "Write tools are disabled in read-only chat mode. Ask the user to enable Agent mode to edit files directly."},
+                "",
+            )
+
         if name == "edit_file":
-            target = resolve_workspace_path(workspace_dir, str(args.get("path", "")), active_file_path)
+            target = resolve_workspace_path(workspace_dir, str(args.get("path", "")), active_file_path, must_exist=True)
             if not target.is_file():
                 return {"ok": False, "error": f"File not found: {target.name}"}, f"> **Edit error:** `{target.name}` does not exist"
             old_text = str(args.get("old_text", ""))
@@ -187,7 +492,7 @@ def execute_agent_tool(
             )
 
         if name == "write_file":
-            target = resolve_workspace_path(workspace_dir, str(args.get("path", "")), active_file_path)
+            target = resolve_workspace_path(workspace_dir, str(args.get("path", "")), active_file_path, must_exist=False)
             content = str(args.get("content", ""))
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
@@ -198,10 +503,14 @@ def execute_agent_tool(
             )
 
         if name == "read_file":
-            target = resolve_workspace_path(workspace_dir, str(args.get("path", "")), active_file_path)
+            target = resolve_workspace_path(workspace_dir, str(args.get("path", "")), active_file_path, must_exist=True)
             if not target.is_file():
-                return {"ok": False, "error": f"File not found: {target.name}"}, f"> **Not found:** `{target.name}`"
-            lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+                return {"ok": False, "error": f"File not found: {args.get('path', '')}"}, f"> **Not found:** `{args.get('path', '')}`"
+            raw = target.read_bytes()
+            if b"\x00" in raw[:512]:
+                rel = _display_rel(ws, target)
+                return {"ok": False, "error": f"Binary file cannot be read as text: {rel}"}, f"> **Skipped binary:** `{rel}`"
+            lines = raw.decode("utf-8", errors="replace").splitlines()
             start = max(1, int(args.get("start_line") or 1))
             end = min(len(lines), int(args.get("end_line") or 300))
             snippet = "\n".join(lines[start - 1 : end])[:32000]
@@ -211,19 +520,57 @@ def execute_agent_tool(
                 f"> **Read:** `{rel}` (L{start}–L{end})",
             )
 
-        if name == "list_files":
+        if name == "search_code":
+            query = str(args.get("query") or "").strip()
+            if not query:
+                return {"ok": False, "error": "query is required"}, ""
             subdir = str(args.get("subdir") or "").strip()
-            base = resolve_workspace_path(workspace_dir, subdir, "") if subdir else ws
+            base = resolve_workspace_path(workspace_dir, subdir, "", must_exist=True) if subdir else ws
             if not base.is_dir():
                 return {"ok": False, "error": f"Directory not found: {subdir}"}, ""
+            file_glob = str(args.get("file_glob") or "").strip()
+            max_results = max(1, min(80, int(args.get("max_results") or 40)))
+            matches, truncated = _search_code_in_workspace(ws, base, query, file_glob, max_results)
+            return (
+                {"ok": True, "query": query, "matches": matches, "count": len(matches), "truncated": truncated},
+                f"> **Searched:** `{query}` ({len(matches)} matches)",
+            )
+
+        if name == "find_files":
+            pattern = str(args.get("pattern") or "").strip()
+            if not pattern:
+                return {"ok": False, "error": "pattern is required"}, ""
+            subdir = str(args.get("subdir") or "").strip()
+            base = resolve_workspace_path(workspace_dir, subdir, "", must_exist=True) if subdir else ws
+            if not base.is_dir():
+                return {"ok": False, "error": f"Directory not found: {subdir}"}, ""
+            pat_lower = pattern.lower()
+            has_glob = any(ch in pat_lower for ch in ("*", "?", "["))
             found: list[str] = []
-            for item in sorted(base.rglob("*")):
-                if any(part in SKIP_DIRS for part in item.relative_to(ws).parts):
-                    continue
-                if item.is_file():
-                    found.append(_display_rel(ws, item))
-                    if len(found) >= 120:
+            for fp in _iter_workspace_files(base, ws, limit=2500):
+                rel = _display_rel(ws, fp)
+                name_l = fp.name.lower()
+                rel_l = rel.lower()
+                matched = (
+                    fnmatch.fnmatch(name_l, pat_lower) or fnmatch.fnmatch(rel_l, pat_lower)
+                    if has_glob
+                    else (pat_lower in name_l or pat_lower in rel_l)
+                )
+                if matched:
+                    found.append(rel)
+                    if len(found) >= 80:
                         break
+            return (
+                {"ok": True, "pattern": pattern, "files": found, "truncated": len(found) >= 80},
+                f"> **Found:** {len(found)} files matching `{pattern}`",
+            )
+
+        if name == "list_files":
+            subdir = str(args.get("subdir") or "").strip()
+            base = resolve_workspace_path(workspace_dir, subdir, "", must_exist=True) if subdir else ws
+            if not base.is_dir():
+                return {"ok": False, "error": f"Directory not found: {subdir}"}, ""
+            found = [_display_rel(ws, fp) for fp in _iter_workspace_files(base, ws, limit=120)]
             return (
                 {"ok": True, "files": found, "truncated": len(found) >= 120},
                 f"> **Listed:** {len(found)} files in `{subdir or '.'}`",
@@ -234,8 +581,133 @@ def execute_agent_tool(
         return {"ok": False, "error": str(exc)}, f"> **Error ({name}):** {exc}"
 
 
-def build_agent_system_instructions(workspace_dir: str, active_file_path: str = "") -> str:
-    """Return system prompt instructions enabling direct workspace editing via tools."""
+def _compact_repo_snapshot(ws: Path, active_file_path: str = "") -> str:
+    """Build a tiny (~100 token) snapshot of top-level entries & sibling files so the LLM knows what exists."""
+    lines: list[str] = []
+    try:
+        top_entries = []
+        for entry in sorted(ws.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+            if entry.name in SKIP_DIRS or entry.name.startswith("."):
+                continue
+            top_entries.append(f"{entry.name}/" if entry.is_dir() else entry.name)
+            if len(top_entries) >= 24:
+                break
+        if top_entries:
+            lines.append("- Top-level workspace entries: " + ", ".join(f"`{e}`" for e in top_entries))
+    except OSError:
+        pass
+
+    if active_file_path:
+        try:
+            af = Path(active_file_path).resolve()
+            if _is_within(ws, af) and af.parent != ws and af.parent.is_dir():
+                siblings = []
+                for entry in sorted(af.parent.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+                    if entry.name in SKIP_DIRS or entry.name.startswith(".") or entry == af:
+                        continue
+                    siblings.append(f"{entry.name}/" if entry.is_dir() else entry.name)
+                    if len(siblings) >= 18:
+                        break
+                if siblings:
+                    rel_dir = _display_rel(ws, af.parent)
+                    lines.append(f"- Sibling entries in `{rel_dir}/`: " + ", ".join(f"`{e}`" for e in siblings))
+        except OSError:
+            pass
+    return "\n".join(lines)
+
+
+def run_repo_subagent(
+    provider: Any,
+    parent_req: Any,
+    args: dict[str, Any],
+    workspace_dir: str,
+    active_file_path: str = "",
+) -> tuple[dict[str, Any], str]:
+    """Run an isolated read-only Repo Explorer subagent using the active provider/model."""
+    from .base import ChatMessage, ChatRequest
+
+    question = str(args.get("question") or "").strip()
+    if not question:
+        return {"ok": False, "error": "question is required"}, ""
+
+    focus_subdir = str(args.get("focus_subdir") or "").strip()
+    target_ws = workspace_dir
+    if focus_subdir:
+        try:
+            sub_p = resolve_workspace_path(workspace_dir, focus_subdir, "", must_exist=True)
+            if sub_p.is_dir():
+                target_ws = str(sub_p)
+        except Exception:  # noqa: BLE001
+            pass
+
+    sub_max_tokens = 2048
+    if getattr(parent_req, "max_tokens", 0) and parent_req.max_tokens > 0:
+        sub_max_tokens = min(int(parent_req.max_tokens), 2048)
+
+    sub_system = (
+        "You are an isolated Read-Only Repo Explorer Subagent inside Kate Copilot.\n"
+        "Your ONLY job is to investigate the repository using `list_files`, `find_files`, `search_code`, and `read_file` "
+        "to answer the research question accurately.\n"
+        "Rules:\n"
+        "- Be thorough but concise: cite exact relative file paths, line numbers, symbol names, and key code snippets.\n"
+        "- Do not invent or guess code you have not read.\n"
+        "- Output a clean structured summary for the parent assistant."
+    )
+    sub_req = ChatRequest(
+        model=parent_req.model,
+        messages=[ChatMessage(role="user", content=question)],
+        system_prompt=sub_system,
+        context={
+            "workspace_dir": target_ws,
+            "repo_access": True,
+            "agent_write": False,
+            "is_subagent": True,
+            "max_tool_rounds": 6,
+            "active_file": {"path": active_file_path} if active_file_path else {},
+        },
+        temperature=min(float(getattr(parent_req, "temperature", 0.2)), 0.2),
+        max_tokens=sub_max_tokens,
+        reasoning_effort="low" if getattr(parent_req, "reasoning_effort", "") else "",
+    )
+
+    chunks: list[str] = []
+    try:
+        for delta in provider.stream_chat(sub_req):
+            chunks.append(str(delta))
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"Repo Explorer subagent failed: {exc}"}, f"> **Subagent error:** {exc}"
+
+    raw_text = "".join(chunks)
+    # Strip subagent <think> blocks and transient "> **Read:**" status notes from the returned report
+    cleaned = re.sub(r"<think>[\s\S]*?(?:</think>|$)", "", raw_text)
+    report_lines = [
+        ln for ln in cleaned.splitlines()
+        if not ln.startswith("> **Read:**")
+        and not ln.startswith("> **Searched:**")
+        and not ln.startswith("> **Found:**")
+        and not ln.startswith("> **Listed:**")
+    ]
+    report = "\n".join(report_lines).strip()[:16000]
+    short_q = (question[:72] + "…") if len(question) > 72 else question
+    return (
+        {
+            "ok": True,
+            "subagent": "repo_explorer",
+            "question": question,
+            "report": report or "(No findings reported)",
+        },
+        f"> **Subagent (Repo Explorer):** *{short_q}*",
+    )
+
+
+def build_workspace_system_instructions(
+    workspace_dir: str,
+    active_file_path: str = "",
+    *,
+    allow_write: bool = False,
+    include_subagent: bool = True,
+) -> str:
+    """Return system prompt instructions for repository inspection (and optional direct editing)."""
     ws = Path(workspace_dir).resolve()
     active_hint = ""
     if active_file_path:
@@ -243,11 +715,45 @@ def build_agent_system_instructions(workspace_dir: str, active_file_path: str = 
             rel = str(Path(active_file_path).resolve().relative_to(ws))
         except ValueError:
             rel = active_file_path
-        active_hint = f"\n- Current active file: `{rel}` (use this path when calling `edit_file` or `read_file`)."
-    return (
-        "AGENT MODE ACTIVE (direct file editing):\n"
-        f"- Workspace directory: `{ws}`.{active_hint}\n"
-        "- You have real tools to modify files (`edit_file`, `write_file`, `read_file`, `list_files`).\n"
-        "- When the user asks you to change, fix, or create code in a file, USE `edit_file` or `write_file` "
-        "directly on the file (do not say you lack tools). After applying the change, briefly confirm what you modified."
+        active_hint = f"\n- Current active file: `{rel}`."
+
+    snapshot = _compact_repo_snapshot(ws, active_file_path)
+    snapshot_block = f"\n{snapshot}" if snapshot else ""
+    subagent_hint = (
+        "\n- For broad or multi-file questions (architecture, tracing data flow across several files), "
+        "call `explore_repo` to delegate investigation to an isolated read-only subagent."
+        if include_subagent
+        else ""
     )
+
+    if allow_write:
+        tools_list = "`read_file`, `search_code`, `find_files`, `list_files`" + (
+            ", `explore_repo`" if include_subagent else ""
+        ) + ", `edit_file`, `write_file`"
+        return (
+            "AGENT MODE ACTIVE (repository inspection + direct file editing):\n"
+            f"- Workspace root: `{ws}`.{active_hint}{snapshot_block}\n"
+            f"- Available tools: {tools_list}.\n"
+            "- Whenever you need context from another file, imported module, config, or symbol in the repository, "
+            "CALL `read_file`, `search_code`, or `find_files` directly — never say you lack access to repository files."
+            f"{subagent_hint}\n"
+            "- When the user asks you to change, fix, or create code in a file, USE `edit_file` or `write_file` "
+            "directly on the file. After applying the change, briefly confirm what you modified."
+        )
+
+    tools_list = "`read_file`, `search_code`, `find_files`, `list_files`" + (
+        ", `explore_repo`" if include_subagent else ""
+    )
+    return (
+        "REPOSITORY CONTEXT TOOLS ACTIVE (read-only):\n"
+        f"- Workspace root: `{ws}`.{active_hint}{snapshot_block}\n"
+        f"- Available read-only tools: {tools_list}.\n"
+        "- Whenever you need to inspect another file in the repository (e.g., an imported module like `prompts.py`, "
+        "a config file, or a symbol definition), CALL `read_file`, `search_code`, or `find_files` directly instead of "
+        f"saying you don't have access or asking the user to paste the file.{subagent_hint}"
+    )
+
+
+def build_agent_system_instructions(workspace_dir: str, active_file_path: str = "") -> str:
+    """Backward-compatible wrapper for Agent write mode instructions."""
+    return build_workspace_system_instructions(workspace_dir, active_file_path, allow_write=True)

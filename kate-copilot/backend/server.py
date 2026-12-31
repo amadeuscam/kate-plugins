@@ -40,7 +40,7 @@ from providers.base import (  # noqa: E402
 from providers.github_copilot import get_copilot_lsp_bridge  # noqa: E402
 
 LOG = logging.getLogger("kate-copilot-backend")
-BACKEND_VERSION = "0.3.2"
+BACKEND_VERSION = "0.3.3"
 
 
 class UsageTracker:

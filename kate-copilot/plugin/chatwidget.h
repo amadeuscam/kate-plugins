@@ -161,6 +161,7 @@ private:
     QWidget *m_contextBar = nullptr;
     bool m_includeActiveFile = true;
     bool m_includeSelection = true;
+    bool m_repoAccess = true;
     QStringList m_attachedFilePaths;
     bool m_selectionPinned = false;
     SelectionSnapshot m_pinnedSelection;

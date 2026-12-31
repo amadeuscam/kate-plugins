@@ -695,9 +695,11 @@ void ChatWidget::refreshContextChips()
     }
 
     const SelectionSnapshot sel = effectiveSelection();
+    const QString wsDir = currentWorkspaceDir();
+    const bool hasRepoDir = !wsDir.isEmpty() && wsDir != QDir::homePath();
     const auto ep = KateCopilotUI::EditorPalette::fromEditor(QApplication::palette());
 
-    const QString sig = QStringLiteral("%1|%2|%3|%4|%5|%6|%7|%8")
+    const QString sig = QStringLiteral("%1|%2|%3|%4|%5|%6|%7|%8|%9|%10")
                             .arg(activeName,
                                  activePath,
                                  m_includeActiveFile ? QStringLiteral("1") : QStringLiteral("0"),
@@ -705,7 +707,9 @@ void ChatWidget::refreshContextChips()
                                  m_includeSelection ? QStringLiteral("1") : QStringLiteral("0"),
                                  m_selectionPinned ? QStringLiteral("1") : QStringLiteral("0"),
                                  m_attachedFilePaths.join(QLatin1Char(';')),
-                                 ep.themeName);
+                                 ep.themeName,
+                                 hasRepoDir ? wsDir : QString(),
+                                 m_repoAccess ? QStringLiteral("1") : QStringLiteral("0"));
     if (sig == m_lastContextSignature) {
         return;
     }
@@ -750,9 +754,37 @@ void ChatWidget::refreshContextChips()
     addCtxBtn->setText(QStringLiteral("Context"));
     addCtxBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     addCtxBtn->setStyleSheet(addBtnCss);
-    addCtxBtn->setToolTip(QStringLiteral("Add or remove files from chat context"));
+    addCtxBtn->setToolTip(QStringLiteral("Add or remove files and repository access from chat context"));
     connect(addCtxBtn, &QToolButton::clicked, this, &ChatWidget::onAddContextMenu);
     layout->addWidget(addCtxBtn);
+
+    // 1b. Repository access chip (read-only repo tools + Repo Explorer subagent)
+    if (hasRepoDir) {
+        const QString repoName = QFileInfo(wsDir).fileName();
+        auto *repoChip = new QToolButton(m_contextBar);
+        repoChip->setIcon(QIcon::fromTheme(QStringLiteral("folder-git"), QIcon::fromTheme(QStringLiteral("folder"))));
+        repoChip->setIconSize(QSize(13, 13));
+        repoChip->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        if (m_repoAccess) {
+            repoChip->setText(QStringLiteral("Repo: %1  ×").arg(repoName));
+            repoChip->setStyleSheet(extraChipCss);
+            repoChip->setToolTip(
+                QStringLiteral("Repository context ENABLED (%1).\nCopilot can read/search files and run the Repo Explorer subagent on demand.\nClick to disable.")
+                    .arg(wsDir));
+        } else {
+            repoChip->setText(QStringLiteral("Repo: %1  +").arg(repoName));
+            repoChip->setStyleSheet(excludedChipCss);
+            repoChip->setToolTip(
+                QStringLiteral("Repository context DISABLED (%1).\nClick to allow Copilot to read/search files in this repo.")
+                    .arg(wsDir));
+        }
+        connect(repoChip, &QToolButton::clicked, this, [this]() {
+            m_repoAccess = !m_repoAccess;
+            m_lastContextSignature.clear();
+            refreshContextChips();
+        });
+        layout->addWidget(repoChip);
+    }
 
     // 2. Active document interactive chip (clear ON/OFF visual state)
     if (!activeName.isEmpty()) {
@@ -1034,6 +1066,21 @@ void ChatWidget::onAddContextMenu()
         toggleActive->setChecked(m_includeActiveFile);
         connect(toggleActive, &QAction::toggled, this, [this](bool on) {
             m_includeActiveFile = on;
+            m_lastContextSignature.clear();
+            refreshContextChips();
+        });
+    }
+
+    const QString wsDir = currentWorkspaceDir();
+    if (!wsDir.isEmpty() && wsDir != QDir::homePath()) {
+        QAction *toggleRepo = menu.addAction(
+            QIcon::fromTheme(QStringLiteral("folder-git"), QIcon::fromTheme(QStringLiteral("folder"))),
+            QStringLiteral("Repository tools + subagent (%1)").arg(QFileInfo(wsDir).fileName()));
+        toggleRepo->setCheckable(true);
+        toggleRepo->setChecked(m_repoAccess);
+        toggleRepo->setToolTip(wsDir);
+        connect(toggleRepo, &QAction::toggled, this, [this](bool on) {
+            m_repoAccess = on;
             m_lastContextSignature.clear();
             refreshContextChips();
         });
@@ -1334,7 +1381,9 @@ QString ChatWidget::currentWorkspaceDir() const
         QString ws = dir.absolutePath();
         for (int depth = 0; depth < 8; ++depth) {
             if (dir.exists(QStringLiteral(".git")) || dir.exists(QStringLiteral("CMakeLists.txt"))
-                || dir.exists(QStringLiteral("package.json")) || dir.exists(QStringLiteral("pyproject.toml"))) {
+                || dir.exists(QStringLiteral("package.json")) || dir.exists(QStringLiteral("pyproject.toml"))
+                || dir.exists(QStringLiteral("Cargo.toml")) || dir.exists(QStringLiteral("go.mod"))
+                || dir.exists(QStringLiteral("setup.py"))) {
                 ws = dir.absolutePath();
                 break;
             }
@@ -1343,6 +1392,20 @@ QString ChatWidget::currentWorkspaceDir() const
             }
         }
         return ws;
+    }
+
+    // Fallback to open File Explorer or Kate Project folder when no local file is active
+    if (QObject *expView = m_mainWindow->pluginView(QStringLiteral("katefileexplorerplugin"))) {
+        const QString root = expView->property("rootPath").toString();
+        if (!root.isEmpty() && QFileInfo(root).isDir()) {
+            return QDir::cleanPath(root);
+        }
+    }
+    if (QObject *projView = m_mainWindow->pluginView(QStringLiteral("kateprojectplugin"))) {
+        const QString base = projView->property("projectBaseDir").toString();
+        if (!base.isEmpty() && QFileInfo(base).isDir()) {
+            return QDir::cleanPath(base);
+        }
     }
     return QDir::homePath();
 }
@@ -1359,9 +1422,12 @@ QJsonObject ChatWidget::buildEditorContext(QVector<ContextBadgeItem> *contextIte
     KTextEditor::View *activeView = m_mainWindow->activeView();
     KTextEditor::Document *activeDoc = activeView ? activeView->document() : nullptr;
 
-    if (activeDoc && !activeDoc->url().toLocalFile().isEmpty()) {
-        ctx.insert(QStringLiteral("workspace_dir"), currentWorkspaceDir());
+    const QString wsDir = currentWorkspaceDir();
+    const bool hasRepoDir = !wsDir.isEmpty() && wsDir != QDir::homePath();
+    if (hasRepoDir || (activeDoc && !activeDoc->url().toLocalFile().isEmpty())) {
+        ctx.insert(QStringLiteral("workspace_dir"), wsDir);
     }
+    ctx.insert(QStringLiteral("repo_access"), m_repoAccess);
 
     if (m_includeSelection) {
         const SelectionSnapshot sel = effectiveSelection();

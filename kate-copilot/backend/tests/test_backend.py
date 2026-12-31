@@ -376,6 +376,98 @@ class TestProviders(unittest.TestCase):
             self.assertIn("Done, URL updated.", out)
             self.assertEqual(nested.read_text(encoding="utf-8"), 'url = "https://example.com"\n')
 
+    def test_readonly_repo_tools_and_explore_subagent(self) -> None:
+        from providers.agent_tools import execute_agent_tool
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp) / "lang" / "tema3"
+            pkg.mkdir(parents=True, exist_ok=True)
+            rag = pkg / "rag_system.py"
+            prompts = pkg / "prompts.py"
+            rag.write_text("from prompts import MULTI_QUERY_PROMPT\n", encoding="utf-8")
+            prompts.write_text('MULTI_QUERY_PROMPT = "Generate 3 variants"\n', encoding="utf-8")
+
+            # 1. Read-only mode must block write tools
+            blocked, _ = execute_agent_tool(
+                "edit_file",
+                {"path": "prompts.py", "old_text": "3", "new_text": "5"},
+                tmp,
+                str(rag),
+                allow_write=False,
+            )
+            self.assertFalse(blocked["ok"])
+
+            # 2. Sibling-relative resolution: rag_system.py -> read_file("prompts.py")
+            read_res, _ = execute_agent_tool("read_file", {"path": "prompts.py"}, tmp, str(rag), allow_write=False)
+            self.assertTrue(read_res["ok"])
+            self.assertIn("MULTI_QUERY_PROMPT", read_res["content"])
+
+            # 3. search_code and find_files across repo
+            search_res, _ = execute_agent_tool("search_code", {"query": "MULTI_QUERY_PROMPT"}, tmp, str(rag), allow_write=False)
+            self.assertTrue(search_res["ok"])
+            self.assertGreaterEqual(search_res["count"], 2)
+
+            find_res, _ = execute_agent_tool("find_files", {"pattern": "*prompt*"}, tmp, str(rag), allow_write=False)
+            self.assertTrue(find_res["ok"])
+            self.assertIn("lang/tema3/prompts.py", find_res["files"])
+
+            # 4. Normal Chat mode (agent_write=False, repo_access=True) delegates to explore_repo subagent
+            parent_round1 = [
+                'data: {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_sub", "type": "function", "function": {"name": "explore_repo", "arguments": "{\\"question\\": \\"How many variants does MULTI_QUERY_PROMPT generate?\\"}"}}]}}]}',
+                'data: {"choices": [{"finish_reason": "tool_calls", "delta": {}}]}',
+                "data: [DONE]",
+            ]
+            subagent_round1 = [
+                'data: {"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "sub_read", "type": "function", "function": {"name": "read_file", "arguments": "{\\"path\\": \\"prompts.py\\"}"}}]}}]}',
+                'data: {"choices": [{"finish_reason": "tool_calls", "delta": {}}]}',
+                "data: [DONE]",
+            ]
+            subagent_round2 = [
+                'data: {"choices": [{"delta": {"content": "lang/tema3/prompts.py line 1 defines MULTI_QUERY_PROMPT generating 3 variants."}}]}',
+                "data: [DONE]",
+            ]
+            parent_round2 = [
+                'data: {"choices": [{"delta": {"content": "MULTI_QUERY_PROMPT generates 3 variants (defined in prompts.py)."}}]}',
+                "data: [DONE]",
+            ]
+
+            provider = OpenAICompatProvider("http://127.0.0.1:9931/v1")
+            calls: list[dict] = []
+            seq = [parent_round1, subagent_round1, subagent_round2, parent_round2]
+
+            def fake_stream(url, payload, headers):
+                calls.append(payload)
+                return iter(seq[len(calls) - 1])
+
+            with mock.patch("providers.openai_compat.http_stream_lines", side_effect=fake_stream):
+                out = "".join(
+                    provider.stream_chat(
+                        ChatRequest(
+                            messages=[ChatMessage("user", "si")],
+                            model="qwen3",
+                            context={
+                                "agent_write": False,
+                                "repo_access": True,
+                                "workspace_dir": tmp,
+                                "active_file": {"filename": "rag_system.py", "path": str(rag)},
+                            },
+                        )
+                    )
+                )
+
+            self.assertEqual(len(calls), 4)
+            # Parent gets read-only tools + explore_repo (NO edit_file/write_file)
+            parent_tool_names = {t["function"]["name"] for t in calls[0]["tools"]}
+            self.assertIn("explore_repo", parent_tool_names)
+            self.assertIn("read_file", parent_tool_names)
+            self.assertNotIn("edit_file", parent_tool_names)
+            # Subagent must NOT get explore_repo (prevents recursion) or write tools
+            sub_tool_names = {t["function"]["name"] for t in calls[1]["tools"]}
+            self.assertNotIn("explore_repo", sub_tool_names)
+            self.assertNotIn("edit_file", sub_tool_names)
+            self.assertIn("Subagent (Repo Explorer)", out)
+            self.assertIn("3 variants", out)
+
     def test_gemini_fim_and_stream(self) -> None:
         provider = GeminiProvider("https://generativelanguage.googleapis.com/v1beta", api_key="gm-test")
         with mock.patch(

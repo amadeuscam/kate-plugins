@@ -9,9 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from .agent_tools import (
-    AGENT_TOOLS_OPENAI,
-    build_agent_system_instructions,
+    SUBAGENT_TOOL_NAME,
+    build_workspace_system_instructions,
     execute_agent_tool,
+    run_repo_subagent,
+    tools_for_openai,
 )
 from .base import (
     BaseProvider,
@@ -138,26 +140,36 @@ class OpenAICompatProvider(BaseProvider):
     def stream_chat(self, req: ChatRequest) -> Iterator[str]:
         ctx = req.context or {}
         inline_edit_mode = bool(ctx.get("inline_edit_mode"))
-        agent_write = bool(ctx.get("agent_write")) and not inline_edit_mode
+        is_subagent = bool(ctx.get("is_subagent"))
+        agent_write = bool(ctx.get("agent_write")) and not inline_edit_mode and not is_subagent
+        repo_access = bool(ctx.get("repo_access", True)) and not inline_edit_mode
 
         active_file_obj = ctx.get("active_file") if isinstance(ctx.get("active_file"), dict) else {}
         active_file_path = str(active_file_obj.get("path") or "")
         workspace_dir = str(ctx.get("workspace_dir") or "")
         if not workspace_dir and active_file_path:
             workspace_dir = str(Path(active_file_path).parent)
-        use_tools = agent_write and bool(workspace_dir) and Path(workspace_dir).is_dir()
+        use_tools = (agent_write or repo_access) and bool(workspace_dir) and Path(workspace_dir).is_dir()
 
         messages: list[dict[str, Any]] = []
         system_parts = [p for p in [req.system_prompt, format_context_block(req.context, include_selection=False)] if p]
         if use_tools:
-            system_parts.append(build_agent_system_instructions(workspace_dir, active_file_path))
+            system_parts.append(
+                build_workspace_system_instructions(
+                    workspace_dir,
+                    active_file_path,
+                    allow_write=agent_write,
+                    include_subagent=not is_subagent,
+                )
+            )
         if system_parts:
             messages.append({"role": "system", "content": "\n\n".join(system_parts)})
         for msg in augment_messages_with_selection(req.messages, req.context):
             messages.append({"role": msg.role, "content": msg.content})
 
-        max_rounds = 8 if use_tools else 1
+        max_rounds = int(ctx.get("max_tool_rounds") or 10) if use_tools else 1
         tools_enabled = use_tools
+        tool_schemas = tools_for_openai(allow_write=agent_write, include_subagent=not is_subagent) if use_tools else []
 
         for _round in range(max_rounds):
             payload: dict[str, Any] = {
@@ -171,7 +183,7 @@ class OpenAICompatProvider(BaseProvider):
             if req.reasoning_effort and not inline_edit_mode:
                 payload["reasoning_effort"] = req.reasoning_effort
             if tools_enabled:
-                payload["tools"] = AGENT_TOOLS_OPENAI
+                payload["tools"] = tool_schemas
                 payload["tool_choice"] = "auto"
 
             in_thinking = False
@@ -255,9 +267,10 @@ class OpenAICompatProvider(BaseProvider):
                 # If the server does not support OpenAI `tools` (e.g. llama-server without --jinja), fall back gracefully.
                 if tools_enabled and exc.status_code in (400, 404, 422):
                     tools_enabled = False
-                    yield (
-                        "> *This server/model does not support tool calling (`tools`); replying in normal chat mode.*\n\n"
-                    )
+                    if agent_write:
+                        yield (
+                            "> *This server/model does not support tool calling (`tools`); replying in normal chat mode.*\n\n"
+                        )
                     continue
                 raise
 
@@ -293,7 +306,22 @@ class OpenAICompatProvider(BaseProvider):
                     result_obj: dict[str, Any] = {"ok": False, "error": f"Invalid JSON arguments: {exc}"}
                     note = f"> **Argument error ({fn_name}):** invalid JSON"
                 else:
-                    result_obj, note = execute_agent_tool(fn_name, parsed_args, workspace_dir, active_file_path)
+                    if fn_name == SUBAGENT_TOOL_NAME and not is_subagent:
+                        result_obj, note = run_repo_subagent(
+                            self,
+                            req,
+                            parsed_args,
+                            workspace_dir,
+                            active_file_path,
+                        )
+                    else:
+                        result_obj, note = execute_agent_tool(
+                            fn_name,
+                            parsed_args,
+                            workspace_dir,
+                            active_file_path,
+                            allow_write=agent_write,
+                        )
 
                 if note:
                     yield f"\n{note}\n\n"
