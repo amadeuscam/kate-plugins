@@ -2587,11 +2587,9 @@ void ChatWidget::refreshAgentReviewStrip()
         return;
     }
 
-    // Clear previous strip rows cleanly
+    // Clear previous strip rows cleanly (note: QLayout inherits QLayoutItem, so delete l once!)
     while (QLayoutItem *item = m_agentReviewLayout->takeAt(0)) {
-        if (QWidget *w = item->widget()) {
-            w->deleteLater();
-        } else if (QLayout *l = item->layout()) {
+        if (QLayout *l = item->layout()) {
             while (QLayoutItem *sub = l->takeAt(0)) {
                 if (QWidget *sw = sub->widget()) {
                     sw->deleteLater();
@@ -2599,8 +2597,12 @@ void ChatWidget::refreshAgentReviewStrip()
                 delete sub;
             }
             delete l;
+        } else {
+            if (QWidget *w = item->widget()) {
+                w->deleteLater();
+            }
+            delete item;
         }
-        delete item;
     }
 
     const auto pending = m_agentReview->pendingSummaries();
