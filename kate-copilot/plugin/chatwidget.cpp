@@ -447,12 +447,6 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     }
     headerRow->addWidget(m_modelCombo, 1);
 
-    auto *newChatBtn = new QToolButton(this);
-    newChatBtn->setIcon(QIcon::fromTheme(QStringLiteral("list-add"), QIcon::fromTheme(QStringLiteral("document-new"))));
-    newChatBtn->setToolTip(QStringLiteral("New chat session"));
-    connect(newChatBtn, &QToolButton::clicked, this, &ChatWidget::onNewSession);
-    headerRow->addWidget(newChatBtn);
-
     m_fullPageBtn = new QToolButton(this);
     m_fullPageBtn->setIcon(QIcon::fromTheme(QStringLiteral("view-fullscreen")));
     m_fullPageBtn->setToolTip(QStringLiteral("Open Kate Copilot in a full-page tab (Ctrl+Alt+Shift+K)"));
@@ -601,6 +595,16 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     m_sessionTitleLabel->setObjectName(QStringLiteral("copilotSessionTitleBadge"));
     m_sessionTitleLabel->setVisible(false);
     quickRow->addWidget(m_sessionTitleLabel);
+
+    auto *newChatBtn = new QPushButton(
+        QIcon::fromTheme(QStringLiteral("list-add"), QIcon::fromTheme(QStringLiteral("document-new"))),
+        QStringLiteral("New Chat"),
+        m_chatPane);
+    newChatBtn->setObjectName(QStringLiteral("copilotNewChatChip"));
+    newChatBtn->setIconSize(QSize(13, 13));
+    newChatBtn->setToolTip(QStringLiteral("Start a fresh chat session (saves current conversation)"));
+    connect(newChatBtn, &QPushButton::clicked, this, &ChatWidget::onNewSession);
+    quickRow->addWidget(newChatBtn);
     m_chatPaneLayout->addLayout(quickRow);
 
     // Chat transcript
@@ -965,6 +969,12 @@ void ChatWidget::applyThemePolish()
                       "#kateCopilotChatWidget QPushButton#copilotQuickChip:hover {"
                       "  background-color: %7; border-color: %6; color: %8;"
                       "}"
+                      "#kateCopilotChatWidget QPushButton#copilotNewChatChip {"
+                      "  background-color: %7; color: %8; border: 1px solid %6; border-radius: 6px; padding: 4px 10px; font-size: 11px; font-weight: 600;"
+                      "}"
+                      "#kateCopilotChatWidget QPushButton#copilotNewChatChip:hover {"
+                      "  background-color: %6; color: %13;"
+                      "}"
                       "QScrollBar:vertical { background: transparent; width: 7px; margin: 2px 1px; }"
                       "QScrollBar::handle:vertical { background: %11; border-radius: 3px; min-height: 24px; }"
                       "QScrollBar::handle:vertical:hover { background: %12; }"
@@ -984,7 +994,8 @@ void ChatWidget::applyThemePolish()
                            mutedCol,
                            cardBg,
                            sbHandle,
-                           sbHover));
+                           sbHover,
+                           buttonFg));
 
     if (m_composerFrame) {
         m_composerFrame->setStyleSheet(
