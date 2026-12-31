@@ -528,12 +528,13 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     connect(m_sessionsList, &QWidget::customContextMenuRequested, this, &ChatWidget::onSessionContextMenu);
     sessLayout->addWidget(m_sessionsList, 1);
 
-    m_sessionsEmptyLabel = new QLabel(QStringLiteral("No saved sessions yet.\nSend a message to create one."), m_sessionsPanel);
+    m_sessionsEmptyLabel = new QLabel(QStringLiteral("Open a repository or folder to see its sessions."), m_sessionsPanel);
     m_sessionsEmptyLabel->setObjectName(QStringLiteral("copilotSessionsHint"));
     m_sessionsEmptyLabel->setAlignment(Qt::AlignCenter);
     m_sessionsEmptyLabel->setWordWrap(true);
+    m_sessionsEmptyLabel->setContentsMargins(12, 24, 12, 24);
     m_sessionsEmptyLabel->setVisible(false);
-    sessLayout->addWidget(m_sessionsEmptyLabel);
+    sessLayout->addWidget(m_sessionsEmptyLabel, 1);
 
     auto *sessFooter = new QHBoxLayout();
     sessFooter->setSpacing(4);
@@ -1988,24 +1989,30 @@ void ChatWidget::refreshSessionsList()
         return;
     }
     const QString latestWs = KateCopilotSessions::SessionStore::normalizeWorkspaceKey(currentWorkspaceDir());
-    if (!latestWs.isEmpty() && latestWs != m_activeWorkspaceKey) {
+    if (latestWs != m_activeWorkspaceKey) {
         m_activeWorkspaceKey = latestWs;
     }
+    const bool noRepoSelected = !m_showAllReposSessions && m_activeWorkspaceKey.isEmpty();
     const QString wsFilter = m_showAllReposSessions ? QString() : m_activeWorkspaceKey;
     const QString repoName = m_activeWorkspaceKey.isEmpty() ? QString() : QFileInfo(m_activeWorkspaceKey).fileName();
 
     if (m_sessionsHeadingLabel) {
-        if (!m_showAllReposSessions && !repoName.isEmpty()) {
+        if (m_showAllReposSessions) {
+            m_sessionsHeadingLabel->setText(QStringLiteral("ALL SESSIONS"));
+            m_sessionsHeadingLabel->setToolTip(QStringLiteral("Showing sessions across all repositories"));
+        } else if (!repoName.isEmpty()) {
             const QString elided = (repoName.size() > 16) ? repoName.left(15) + QStringLiteral("…") : repoName;
             m_sessionsHeadingLabel->setText(QStringLiteral("SESSIONS · %1").arg(elided.toUpper()));
             m_sessionsHeadingLabel->setToolTip(QStringLiteral("Showing sessions for repository: %1").arg(m_activeWorkspaceKey));
         } else {
-            m_sessionsHeadingLabel->setText(QStringLiteral("ALL SESSIONS"));
-            m_sessionsHeadingLabel->setToolTip(QStringLiteral("Showing sessions across all repositories"));
+            m_sessionsHeadingLabel->setText(QStringLiteral("SESSIONS"));
+            m_sessionsHeadingLabel->setToolTip(QStringLiteral("Open a repository or folder to view its saved sessions"));
         }
     }
 
-    const QVector<KateCopilotSessions::SessionSummary> sessions = m_sessionStore.listSessions(wsFilter);
+    const QVector<KateCopilotSessions::SessionSummary> sessions = noRepoSelected
+        ? QVector<KateCopilotSessions::SessionSummary>()
+        : m_sessionStore.listSessions(wsFilter);
     const QString filter = m_sessionFilterEdit ? m_sessionFilterEdit->text().trimmed().toLower() : QString();
 
     const QSignalBlocker sb(m_sessionsList);
@@ -2070,9 +2077,14 @@ void ChatWidget::refreshSessionsList()
         m_sessionsList->viewport()->update();
     }
 
+    m_sessionsList->setVisible(shown > 0);
     if (m_sessionsEmptyLabel) {
         m_sessionsEmptyLabel->setVisible(shown == 0);
-        if (!filter.isEmpty()) {
+        if (noRepoSelected) {
+            m_sessionsEmptyLabel->setText(
+                QStringLiteral("Select a repository or open a project file to see its saved sessions.\n\n"
+                               "Or click \"All\" above to view sessions from every repository."));
+        } else if (!filter.isEmpty()) {
             m_sessionsEmptyLabel->setText(QStringLiteral("No sessions match \"%1\".").arg(filter));
         } else if (!m_showAllReposSessions && !repoName.isEmpty()) {
             m_sessionsEmptyLabel->setText(QStringLiteral("No sessions in %1 yet.\nSend a message to start one.").arg(repoName));
@@ -2085,12 +2097,16 @@ void ChatWidget::refreshSessionsList()
             ? QStringLiteral("Sessions")
             : QStringLiteral("Sessions (%1)").arg(sessions.size());
         m_sessionsBtn->setText(label);
-        m_sessionsBtn->setToolTip(
-            sessions.isEmpty()
-                ? QStringLiteral("Show or hide saved chat sessions")
-                : QStringLiteral("Show or hide saved chat sessions (%1 in %2)")
-                      .arg(sessions.size())
-                      .arg((!m_showAllReposSessions && !repoName.isEmpty()) ? repoName : QStringLiteral("all repos")));
+        if (noRepoSelected) {
+            m_sessionsBtn->setToolTip(QStringLiteral("Select a repository or open a file to view its chat sessions"));
+        } else {
+            m_sessionsBtn->setToolTip(
+                sessions.isEmpty()
+                    ? QStringLiteral("Show or hide saved chat sessions")
+                    : QStringLiteral("Show or hide saved chat sessions (%1 in %2)")
+                          .arg(sessions.size())
+                          .arg((!m_showAllReposSessions && !repoName.isEmpty()) ? repoName : QStringLiteral("all repos")));
+        }
     }
 }
 
