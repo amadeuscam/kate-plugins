@@ -19,6 +19,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QBoxLayout>
+#include <QCloseEvent>
 #include <QCursor>
 #include <QDir>
 #include <QEvent>
@@ -28,8 +29,10 @@
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QKeySequence>
+#include <QLabel>
 #include <QMainWindow>
 #include <QMenu>
+#include <QPushButton>
 #include <QScreen>
 #include <QStatusBar>
 #include <QTabBar>
@@ -40,6 +43,54 @@
 #include <QUrl>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <functional>
+
+namespace
+{
+
+class FullPageChatHost : public QWidget
+{
+public:
+    explicit FullPageChatHost(std::function<void()> onCloseCallback, QWidget *parent = nullptr)
+        : QWidget(parent)
+        , m_onClose(std::move(onCloseCallback))
+    {
+        setObjectName(QStringLiteral("kateCopilotFullPageHost"));
+        setWindowTitle(QStringLiteral("Kate Copilot"));
+        setWindowIcon(QIcon(QStringLiteral(":/icons/kate-copilot.svg")));
+        auto *lay = new QVBoxLayout(this);
+        lay->setContentsMargins(0, 0, 0, 0);
+        lay->setSpacing(0);
+    }
+
+    ~FullPageChatHost() override
+    {
+        triggerCloseCallback();
+    }
+
+    void disarmCallback() { m_onClose = nullptr; }
+
+protected:
+    void closeEvent(QCloseEvent *event) override
+    {
+        triggerCloseCallback();
+        QWidget::closeEvent(event);
+    }
+
+private:
+    void triggerCloseCallback()
+    {
+        if (m_onClose) {
+            auto cb = std::move(m_onClose);
+            m_onClose = nullptr;
+            cb();
+        }
+    }
+
+    std::function<void()> m_onClose;
+};
+
+} // namespace
 
 K_PLUGIN_FACTORY_WITH_JSON(KateCopilotPluginFactory, "katecopilotplugin.json", registerPlugin<KateCopilotPlugin>();)
 
@@ -114,6 +165,8 @@ KateCopilotView::KateCopilotView(KateCopilotPlugin *plugin, KTextEditor::MainWin
     if (m_toolView) {
         m_chatWidget = new ChatWidget(m_plugin, m_mainWindow, m_plugin->client(), m_toolView);
         connect(m_chatWidget, &ChatWidget::inlineEditRequested, this, &KateCopilotView::openInlineEdit);
+        connect(m_chatWidget, &ChatWidget::fullPageToggleRequested, this, &KateCopilotView::toggleFullPageChat);
+        connect(m_chatWidget, &ChatWidget::sessionTitleChanged, this, &KateCopilotView::updateFullPageTabTitle);
         if (m_toolView->layout()) {
             m_toolView->layout()->addWidget(m_chatWidget);
         } else {
@@ -121,6 +174,31 @@ KateCopilotView::KateCopilotView(KateCopilotPlugin *plugin, KTextEditor::MainWin
             layout->setContentsMargins(0, 0, 0, 0);
             layout->addWidget(m_chatWidget);
         }
+
+        // Placeholder shown inside the sidebar only while ChatWidget is expanded into a full-page tab
+        auto *ph = new QWidget(m_toolView);
+        auto *phLay = new QVBoxLayout(ph);
+        phLay->setContentsMargins(18, 24, 18, 24);
+        phLay->setSpacing(10);
+        phLay->addStretch();
+        auto *phIcon = new QLabel(ph);
+        phIcon->setPixmap(QIcon(QStringLiteral(":/icons/kate-copilot.svg")).pixmap(36, 36));
+        phIcon->setAlignment(Qt::AlignCenter);
+        phLay->addWidget(phIcon);
+        auto *phTitle = new QLabel(QStringLiteral("<b>Kate Copilot is open in full page</b>"), ph);
+        phTitle->setAlignment(Qt::AlignCenter);
+        phTitle->setWordWrap(true);
+        phLay->addWidget(phTitle);
+        auto *phFocusBtn = new QPushButton(QStringLiteral("Focus Full-Page Tab"), ph);
+        connect(phFocusBtn, &QPushButton::clicked, this, &KateCopilotView::openChatInFullPage);
+        phLay->addWidget(phFocusBtn);
+        auto *phDockBtn = new QPushButton(QStringLiteral("Dock Back to Sidebar"), ph);
+        connect(phDockBtn, &QPushButton::clicked, this, [this]() { dockChatToSidebar(true); });
+        phLay->addWidget(phDockBtn);
+        phLay->addStretch();
+        ph->setVisible(false);
+        m_toolView->layout()->addWidget(ph);
+        m_sidebarPlaceholder = ph;
     }
 
     // Register Kate actions / keyboard shortcuts
@@ -168,6 +246,11 @@ KateCopilotView::KateCopilotView(KateCopilotPlugin *plugin, KTextEditor::MainWin
     openChatAction->setText(QStringLiteral("Kate Copilot: Open Chat Panel"));
     actionCollection()->setDefaultShortcut(openChatAction, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_K));
     connect(openChatAction, &QAction::triggered, this, &KateCopilotView::openChatPanel);
+
+    auto *fullPageAction = actionCollection()->addAction(QStringLiteral("copilot_toggle_full_page"));
+    fullPageAction->setText(QStringLiteral("Kate Copilot: Toggle Full-Page Chat Tab"));
+    actionCollection()->setDefaultShortcut(fullPageAction, QKeySequence(Qt::CTRL | Qt::ALT | Qt::SHIFT | Qt::Key_K));
+    connect(fullPageAction, &QAction::triggered, this, &KateCopilotView::toggleFullPageChat);
 
     if (m_mainWindow->guiFactory()) {
         m_mainWindow->guiFactory()->addClient(this);
@@ -228,8 +311,19 @@ KateCopilotView::KateCopilotView(KateCopilotPlugin *plugin, KTextEditor::MainWin
 
 KateCopilotView::~KateCopilotView()
 {
+    m_destroying = true;
     m_debounceTimer.stop();
     m_usageRefreshTimer.stop();
+    if (m_fullPageHost) {
+        if (auto *host = static_cast<FullPageChatHost *>(m_fullPageHost.data())) {
+            host->disarmCallback();
+        }
+        reattachChatToSidebar(false);
+        if (m_mainWindow) {
+            m_mainWindow->removeWidget(m_fullPageHost);
+        }
+        delete m_fullPageHost.data();
+    }
     if (m_diagMenuFilter && qApp) {
         qApp->removeEventFilter(m_diagMenuFilter);
         delete m_diagMenuFilter.data();
@@ -486,6 +580,12 @@ void KateCopilotView::showStatusMenu()
 
     QAction *chatAct = menu.addAction(QIcon(QStringLiteral(":/icons/kate-copilot-chat.svg")), QStringLiteral("Open Chat Panel"));
     connect(chatAct, &QAction::triggered, this, &KateCopilotView::openChatPanel);
+
+    QAction *fullPageAct = menu.addAction(
+        QIcon::fromTheme(m_fullPageHost ? QStringLiteral("view-restore") : QStringLiteral("view-fullscreen")),
+        m_fullPageHost ? QStringLiteral("Dock Chat Back to Sidebar (Ctrl+Alt+Shift+K)")
+                       : QStringLiteral("Open Chat in Full Page (Ctrl+Alt+Shift+K)"));
+    connect(fullPageAct, &QAction::triggered, this, &KateCopilotView::toggleFullPageChat);
 
     QAction *cfgAct = menu.addAction(QIcon::fromTheme(QStringLiteral("configure")), QStringLiteral("Configure Kate Copilot…"));
     connect(cfgAct, &QAction::triggered, this, [this]() {
@@ -875,8 +975,118 @@ void KateCopilotView::openChatPanel()
     if (m_plugin && m_plugin->client()) {
         m_plugin->client()->ensureStarted();
     }
+    if (m_fullPageHost && m_mainWindow) {
+        m_mainWindow->activateWidget(m_fullPageHost);
+        return;
+    }
     if (m_toolView) {
         m_mainWindow->showToolView(m_toolView);
+    }
+}
+
+void KateCopilotView::toggleFullPageChat()
+{
+    if (m_fullPageHost) {
+        dockChatToSidebar(true);
+    } else {
+        openChatInFullPage();
+    }
+}
+
+void KateCopilotView::openChatInFullPage()
+{
+    if (!m_mainWindow || !m_chatWidget) {
+        return;
+    }
+    if (m_plugin && m_plugin->client()) {
+        m_plugin->client()->ensureStarted();
+    }
+    if (m_fullPageHost) {
+        m_mainWindow->activateWidget(m_fullPageHost);
+        return;
+    }
+
+    auto *host = new FullPageChatHost([this]() {
+        if (!m_destroying) {
+            reattachChatToSidebar(false);
+        }
+    });
+    m_fullPageHost = host;
+    updateFullPageTabTitle(m_chatWidget->currentSessionTitle());
+
+    if (m_toolView && m_toolView->layout()) {
+        m_toolView->layout()->removeWidget(m_chatWidget);
+    }
+    m_chatWidget->setParent(host);
+    host->layout()->addWidget(m_chatWidget);
+    m_chatWidget->show();
+
+    if (m_sidebarPlaceholder) {
+        m_sidebarPlaceholder->setVisible(true);
+    }
+
+    if (m_mainWindow->addWidget(host)) {
+        m_mainWindow->activateWidget(host);
+        if (m_toolView) {
+            m_mainWindow->hideToolView(m_toolView);
+        }
+        m_chatWidget->setFullPageMode(true);
+    } else {
+        host->disarmCallback();
+        reattachChatToSidebar(true);
+        host->deleteLater();
+        m_fullPageHost = nullptr;
+    }
+}
+
+void KateCopilotView::dockChatToSidebar(bool showSidebar)
+{
+    reattachChatToSidebar(showSidebar);
+    if (m_fullPageHost) {
+        QPointer<QWidget> host = m_fullPageHost;
+        m_fullPageHost = nullptr;
+        if (auto *fp = static_cast<FullPageChatHost *>(host.data())) {
+            fp->disarmCallback();
+        }
+        if (m_mainWindow) {
+            m_mainWindow->removeWidget(host);
+        }
+        host->deleteLater();
+    }
+}
+
+void KateCopilotView::reattachChatToSidebar(bool showSidebar)
+{
+    if (m_chatWidget && m_toolView && m_toolView->layout()) {
+        if (m_chatWidget->parentWidget() != m_toolView) {
+            if (QWidget *oldParent = m_chatWidget->parentWidget(); oldParent && oldParent->layout()) {
+                oldParent->layout()->removeWidget(m_chatWidget);
+            }
+            m_chatWidget->setParent(m_toolView);
+            m_toolView->layout()->addWidget(m_chatWidget);
+        }
+        m_chatWidget->setFullPageMode(false);
+        m_chatWidget->show();
+    }
+    if (m_sidebarPlaceholder) {
+        m_sidebarPlaceholder->setVisible(false);
+    }
+    if (showSidebar && m_mainWindow && m_toolView) {
+        m_mainWindow->showToolView(m_toolView);
+    }
+}
+
+void KateCopilotView::updateFullPageTabTitle(const QString &sessionTitle)
+{
+    if (!m_fullPageHost) {
+        return;
+    }
+    const QString clean = sessionTitle.trimmed();
+    if (clean.isEmpty()) {
+        m_fullPageHost->setWindowTitle(QStringLiteral("Kate Copilot"));
+    } else {
+        const QString shortTitle = (clean.size() > 30) ? clean.left(29).trimmed() + QStringLiteral("…") : clean;
+        m_fullPageHost->setWindowTitle(QStringLiteral("Copilot — %1").arg(shortTitle));
     }
 }
 

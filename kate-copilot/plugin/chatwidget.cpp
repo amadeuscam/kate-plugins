@@ -25,18 +25,23 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QInputDialog>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QLocale>
 #include <QMenu>
+#include <QPainter>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollBar>
 #include <QShowEvent>
 #include <QSignalBlocker>
+#include <QSplitter>
+#include <QStyledItemDelegate>
 #include <QTextBlock>
 #include <QTextBrowser>
 #include <QTextCursor>
@@ -47,6 +52,104 @@
 
 namespace
 {
+
+enum SessionRoles {
+    RoleSessionId = Qt::UserRole + 1,
+    RoleSessionTitle,
+    RoleSessionSubtitle,
+    RoleSessionWorkspace,
+    RoleSessionActive,
+};
+
+class SessionItemDelegate : public QStyledItemDelegate
+{
+public:
+    explicit SessionItemDelegate(QObject *parent = nullptr)
+        : QStyledItemDelegate(parent)
+    {
+    }
+
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        Q_UNUSED(option);
+        Q_UNUSED(index);
+        return QSize(180, 52);
+    }
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+
+        const auto ep = KateCopilotUI::EditorPalette::fromEditor(option.palette);
+        const QRect r = option.rect.adjusted(4, 2, -4, -2);
+        const bool isActive = index.data(RoleSessionActive).toBool();
+        const bool isHovered = option.state.testFlag(QStyle::State_MouseOver);
+
+        if (isActive) {
+            painter->setPen(QPen(ep.accentBorder, 1.0));
+            painter->setBrush(ep.accentSoftBg);
+            painter->drawRoundedRect(r, 7, 7);
+
+            // Crisp left accent bar
+            const QRect bar(r.left() + 1, r.top() + 8, 3, r.height() - 16);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(ep.accent);
+            painter->drawRoundedRect(bar, 1.5, 1.5);
+        } else if (isHovered) {
+            painter->setPen(QPen(ep.border, 1.0));
+            painter->setBrush(ep.cardBg);
+            painter->drawRoundedRect(r, 7, 7);
+        }
+
+        const QString title = index.data(RoleSessionTitle).toString();
+        const QString subtitle = index.data(RoleSessionSubtitle).toString();
+        const QString wsTag = index.data(RoleSessionWorkspace).toString();
+
+        const int padLeft = r.left() + 11;
+        const int padRight = r.right() - 8;
+
+        // Title line
+        QFont titleFont = option.font;
+        titleFont.setPixelSize(12);
+        titleFont.setWeight(isActive ? QFont::DemiBold : QFont::Medium);
+        painter->setFont(titleFont);
+        painter->setPen(isActive ? ep.accentText : ep.editorFg);
+        const QFontMetrics titleFm(titleFont);
+        const QRect titleRect(padLeft, r.top() + 6, qMax(20, padRight - padLeft), 18);
+        painter->drawText(titleRect, Qt::AlignLeft | Qt::AlignVCenter,
+                          titleFm.elidedText(title, Qt::ElideRight, titleRect.width()));
+
+        // Bottom metadata row: relative time + msg count on left, optional repo pill on right
+        QFont subFont = option.font;
+        subFont.setPixelSize(10);
+        painter->setFont(subFont);
+        const QFontMetrics subFm(subFont);
+
+        int subRight = padRight;
+        if (!wsTag.isEmpty()) {
+            const QString elidedWs = subFm.elidedText(wsTag, Qt::ElideRight, 76);
+            const int pillW = subFm.horizontalAdvance(elidedWs) + 10;
+            if (padRight - pillW - 8 > padLeft + 44) {
+                const QRect pillRect(padRight - pillW, r.bottom() - 20, pillW, 15);
+                painter->setPen(Qt::NoPen);
+                painter->setBrush(ep.inlineCodeBg);
+                painter->drawRoundedRect(pillRect, 4, 4);
+                painter->setPen(ep.inlineCodeFg);
+                painter->drawText(pillRect, Qt::AlignCenter, elidedWs);
+                subRight = pillRect.left() - 6;
+            }
+        }
+
+        painter->setPen(ep.mutedFg);
+        const QRect subRect(padLeft, r.bottom() - 21, qMax(20, subRight - padLeft), 16);
+        painter->drawText(subRect, Qt::AlignLeft | Qt::AlignVCenter,
+                          subFm.elidedText(subtitle, Qt::ElideRight, subRect.width()));
+
+        painter->restore();
+    }
+};
+
 QPair<int, int> effectiveOneBasedLines(const KTextEditor::Range &range)
 {
     const int startLine = range.start().line() + 1;
@@ -208,9 +311,17 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     rootLayout->setContentsMargins(8, 8, 8, 8);
     rootLayout->setSpacing(6);
 
-    // Header row: status + model + actions
+    // Header row: sessions toggle + status + provider/model + new/full-page/settings
     auto *headerRow = new QHBoxLayout();
     headerRow->setSpacing(4);
+
+    m_sessionsBtn = new QToolButton(this);
+    m_sessionsBtn->setIcon(QIcon::fromTheme(QStringLiteral("view-history"), QIcon::fromTheme(QStringLiteral("sidebar-expand-left"))));
+    m_sessionsBtn->setCheckable(true);
+    m_sessionsBtn->setChecked(false);
+    m_sessionsBtn->setToolTip(QStringLiteral("Toggle chat sessions history"));
+    connect(m_sessionsBtn, &QToolButton::toggled, this, &ChatWidget::onToggleSessionsPanel);
+    headerRow->addWidget(m_sessionsBtn);
 
     m_statusLabel = new QLabel(QStringLiteral("●"), this);
     m_statusLabel->setToolTip(QStringLiteral("Local backend status"));
@@ -239,11 +350,17 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     }
     headerRow->addWidget(m_modelCombo, 1);
 
-    auto *clearBtn = new QToolButton(this);
-    clearBtn->setIcon(QIcon::fromTheme(QStringLiteral("edit-clear-all")));
-    clearBtn->setToolTip(QStringLiteral("New conversation"));
-    connect(clearBtn, &QToolButton::clicked, this, &ChatWidget::onClearChat);
-    headerRow->addWidget(clearBtn);
+    auto *newChatBtn = new QToolButton(this);
+    newChatBtn->setIcon(QIcon::fromTheme(QStringLiteral("list-add"), QIcon::fromTheme(QStringLiteral("document-new"))));
+    newChatBtn->setToolTip(QStringLiteral("New chat session"));
+    connect(newChatBtn, &QToolButton::clicked, this, &ChatWidget::onNewSession);
+    headerRow->addWidget(newChatBtn);
+
+    m_fullPageBtn = new QToolButton(this);
+    m_fullPageBtn->setIcon(QIcon::fromTheme(QStringLiteral("view-fullscreen")));
+    m_fullPageBtn->setToolTip(QStringLiteral("Open Kate Copilot in a full-page tab (Ctrl+Alt+Shift+K)"));
+    connect(m_fullPageBtn, &QToolButton::clicked, this, &ChatWidget::fullPageToggleRequested);
+    headerRow->addWidget(m_fullPageBtn);
 
     auto *settingsBtn = new QToolButton(this);
     settingsBtn->setIcon(QIcon::fromTheme(QStringLiteral("configure")));
@@ -253,20 +370,115 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
 
     rootLayout->addLayout(headerRow);
 
-    // Quick actions
+    // Body splitter: Left = collapsible Sessions sidebar, Right = active chat pane
+    m_bodySplitter = new QSplitter(Qt::Horizontal, this);
+    m_bodySplitter->setObjectName(QStringLiteral("copilotBodySplitter"));
+    m_bodySplitter->setChildrenCollapsible(false);
+    m_bodySplitter->setHandleWidth(5);
+
+    // --- Left Pane: Local Chat Sessions ---
+    m_sessionsPanel = new QFrame(m_bodySplitter);
+    m_sessionsPanel->setObjectName(QStringLiteral("copilotSessionsPanel"));
+    m_sessionsPanel->setMinimumWidth(185);
+    m_sessionsPanel->setMaximumWidth(340);
+    auto *sessLayout = new QVBoxLayout(m_sessionsPanel);
+    sessLayout->setContentsMargins(7, 8, 7, 7);
+    sessLayout->setSpacing(6);
+
+    auto *sessHeader = new QHBoxLayout();
+    sessHeader->setSpacing(4);
+    auto *sessHeading = new QLabel(QStringLiteral("SESSIONS"), m_sessionsPanel);
+    sessHeading->setObjectName(QStringLiteral("copilotSessionsHeading"));
+    sessHeader->addWidget(sessHeading, 1);
+
+    auto *sessNewBtn = new QPushButton(QStringLiteral("+ New"), m_sessionsPanel);
+    sessNewBtn->setObjectName(QStringLiteral("copilotQuickChip"));
+    sessNewBtn->setToolTip(QStringLiteral("Start a new chat session"));
+    connect(sessNewBtn, &QPushButton::clicked, this, &ChatWidget::onNewSession);
+    sessHeader->addWidget(sessNewBtn);
+    sessLayout->addLayout(sessHeader);
+
+    m_sessionFilterEdit = new QLineEdit(m_sessionsPanel);
+    m_sessionFilterEdit->setObjectName(QStringLiteral("copilotSessionFilter"));
+    m_sessionFilterEdit->setPlaceholderText(QStringLiteral("Filter sessions…"));
+    m_sessionFilterEdit->setClearButtonEnabled(true);
+    connect(m_sessionFilterEdit, &QLineEdit::textChanged, this, &ChatWidget::refreshSessionsList);
+    sessLayout->addWidget(m_sessionFilterEdit);
+
+    m_sessionsList = new QListWidget(m_sessionsPanel);
+    m_sessionsList->setObjectName(QStringLiteral("copilotSessionsList"));
+    m_sessionsList->setFrameShape(QFrame::NoFrame);
+    m_sessionsList->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_sessionsList->setMouseTracking(true);
+    m_sessionsList->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_sessionsList->setItemDelegate(new SessionItemDelegate(m_sessionsList));
+    connect(m_sessionsList, &QListWidget::itemClicked, this, &ChatWidget::onSessionItemClicked);
+    connect(m_sessionsList, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *item) {
+        if (item) {
+            onRenameSession(item->data(RoleSessionId).toString());
+        }
+    });
+    connect(m_sessionsList, &QWidget::customContextMenuRequested, this, &ChatWidget::onSessionContextMenu);
+    sessLayout->addWidget(m_sessionsList, 1);
+
+    m_sessionsEmptyLabel = new QLabel(QStringLiteral("No saved sessions yet.\nSend a message to create one."), m_sessionsPanel);
+    m_sessionsEmptyLabel->setObjectName(QStringLiteral("copilotSessionsHint"));
+    m_sessionsEmptyLabel->setAlignment(Qt::AlignCenter);
+    m_sessionsEmptyLabel->setWordWrap(true);
+    m_sessionsEmptyLabel->setVisible(false);
+    sessLayout->addWidget(m_sessionsEmptyLabel);
+
+    auto *sessFooter = new QHBoxLayout();
+    sessFooter->setSpacing(4);
+    auto *localHint = new QLabel(QStringLiteral("Saved locally"), m_sessionsPanel);
+    localHint->setObjectName(QStringLiteral("copilotSessionsHint"));
+    sessFooter->addWidget(localHint, 1);
+
+    auto *renameCurBtn = new QToolButton(m_sessionsPanel);
+    renameCurBtn->setIcon(QIcon::fromTheme(QStringLiteral("edit-rename")));
+    renameCurBtn->setIconSize(QSize(13, 13));
+    renameCurBtn->setToolTip(QStringLiteral("Rename current session"));
+    connect(renameCurBtn, &QToolButton::clicked, this, [this]() {
+        if (!m_currentSessionId.isEmpty()) {
+            onRenameSession(m_currentSessionId);
+        }
+    });
+    sessFooter->addWidget(renameCurBtn);
+
+    auto *delCurBtn = new QToolButton(m_sessionsPanel);
+    delCurBtn->setIcon(QIcon::fromTheme(QStringLiteral("edit-delete")));
+    delCurBtn->setIconSize(QSize(13, 13));
+    delCurBtn->setToolTip(QStringLiteral("Delete current session"));
+    connect(delCurBtn, &QToolButton::clicked, this, [this]() {
+        if (!m_currentSessionId.isEmpty()) {
+            onDeleteSession(m_currentSessionId);
+        }
+    });
+    sessFooter->addWidget(delCurBtn);
+    sessLayout->addLayout(sessFooter);
+
+    m_sessionsPanel->setVisible(false);
+
+    // --- Right Pane: Active Chat ---
+    m_chatPane = new QWidget(m_bodySplitter);
+    m_chatPaneLayout = new QVBoxLayout(m_chatPane);
+    m_chatPaneLayout->setContentsMargins(0, 0, 0, 0);
+    m_chatPaneLayout->setSpacing(6);
+
+    // Quick actions + current session title badge
     auto *quickRow = new QHBoxLayout();
     quickRow->setSpacing(5);
-    auto *explainBtn = new QPushButton(QStringLiteral("Explain"), this);
+    auto *explainBtn = new QPushButton(QStringLiteral("Explain"), m_chatPane);
     explainBtn->setObjectName(QStringLiteral("copilotQuickChip"));
     explainBtn->setToolTip(QStringLiteral("Explain the current selection or file"));
     connect(explainBtn, &QPushButton::clicked, this, &ChatWidget::onExplainSelection);
 
-    auto *fixBtn = new QPushButton(QStringLiteral("Improve / Fix"), this);
+    auto *fixBtn = new QPushButton(QStringLiteral("Improve / Fix"), m_chatPane);
     fixBtn->setObjectName(QStringLiteral("copilotQuickChip"));
     fixBtn->setToolTip(QStringLiteral("Find bugs or improve the current selection"));
     connect(fixBtn, &QPushButton::clicked, this, &ChatWidget::onRefactorSelection);
 
-    auto *inlineBtn = new QPushButton(QIcon(QStringLiteral(":/icons/kate-copilot-inline.svg")), QStringLiteral("Inline Edit"), this);
+    auto *inlineBtn = new QPushButton(QIcon(QStringLiteral(":/icons/kate-copilot-inline.svg")), QStringLiteral("Inline Edit"), m_chatPane);
     inlineBtn->setObjectName(QStringLiteral("copilotQuickChip"));
     inlineBtn->setToolTip(QStringLiteral("Edit the selection or generate code in the editor (Ctrl+Alt+I)"));
     connect(inlineBtn, &QPushButton::clicked, this, &ChatWidget::inlineEditRequested);
@@ -275,10 +487,15 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     quickRow->addWidget(fixBtn);
     quickRow->addWidget(inlineBtn);
     quickRow->addStretch();
-    rootLayout->addLayout(quickRow);
+
+    m_sessionTitleLabel = new QLabel(m_chatPane);
+    m_sessionTitleLabel->setObjectName(QStringLiteral("copilotSessionTitleBadge"));
+    m_sessionTitleLabel->setVisible(false);
+    quickRow->addWidget(m_sessionTitleLabel);
+    m_chatPaneLayout->addLayout(quickRow);
 
     // Chat transcript
-    m_transcript = new QTextBrowser(this);
+    m_transcript = new QTextBrowser(m_chatPane);
     m_transcript->setObjectName(QStringLiteral("copilotTranscript"));
     m_transcript->setOpenLinks(false);
     m_transcript->setOpenExternalLinks(false);
@@ -287,10 +504,10 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     m_transcript->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOn);
     connect(m_transcript, &QTextBrowser::anchorClicked, this, &ChatWidget::onAnchorClicked);
     registerTranscriptIcons();
-    rootLayout->addWidget(m_transcript, 1);
+    m_chatPaneLayout->addWidget(m_transcript, 1);
 
     // VS Code-style unified composer (context chips + input + agent/send bar)
-    m_composerFrame = new QFrame(this);
+    m_composerFrame = new QFrame(m_chatPane);
     m_composerFrame->setObjectName(QStringLiteral("copilotComposer"));
     auto *composerLayout = new QVBoxLayout(m_composerFrame);
     composerLayout->setContentsMargins(7, 6, 7, 6);
@@ -336,18 +553,18 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     bottomRow->addWidget(m_sendBtn);
     composerLayout->addLayout(bottomRow);
 
-    rootLayout->addWidget(m_composerFrame);
+    m_chatPaneLayout->addWidget(m_composerFrame);
 
     // Slim footer: live free context window bar + counter
     auto *footerRow = new QHBoxLayout();
     footerRow->setContentsMargins(3, 0, 3, 0);
     footerRow->setSpacing(6);
 
-    m_contextFooterLabel = new QLabel(QStringLiteral("Context: calculating…"), this);
+    m_contextFooterLabel = new QLabel(QStringLiteral("Context: calculating…"), m_chatPane);
     m_contextFooterLabel->setObjectName(QStringLiteral("copilotContextFooterLabel"));
     footerRow->addWidget(m_contextFooterLabel, 1);
 
-    m_contextProgress = new QProgressBar(this);
+    m_contextProgress = new QProgressBar(m_chatPane);
     m_contextProgress->setObjectName(QStringLiteral("copilotContextProgress"));
     m_contextProgress->setRange(0, 1000);
     m_contextProgress->setValue(0);
@@ -355,7 +572,13 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     m_contextProgress->setFixedSize(76, 5);
     footerRow->addWidget(m_contextProgress);
 
-    rootLayout->addLayout(footerRow);
+    m_chatPaneLayout->addLayout(footerRow);
+
+    m_bodySplitter->addWidget(m_sessionsPanel);
+    m_bodySplitter->addWidget(m_chatPane);
+    m_bodySplitter->setStretchFactor(0, 0);
+    m_bodySplitter->setStretchFactor(1, 1);
+    rootLayout->addWidget(m_bodySplitter, 1);
 
     connect(m_client, &CopilotClient::backendStatusChanged, this, &ChatWidget::onBackendStatusChanged);
     connect(m_client, &CopilotClient::modelsReceived, this, &ChatWidget::onModelsReceived);
@@ -455,7 +678,15 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     refreshSelectionStatus();
     onBackendStatusChanged(m_client->isBackendOnline(),
                            m_client->isBackendOnline() ? QStringLiteral("Connected") : QStringLiteral("Connecting..."));
-    renderConversation(true);
+
+    // Restore the last active session if present, otherwise start fresh
+    const QString lastId = m_sessionStore.lastActiveSessionId();
+    if (!lastId.isEmpty()) {
+        loadSessionById(lastId);
+    } else {
+        refreshSessionsList();
+        renderConversation(true);
+    }
 }
 
 bool ChatWidget::isDarkTheme() const
@@ -494,12 +725,19 @@ void ChatWidget::registerTranscriptIcons()
     reg(QStringLiteral("copilot-icon://bot"), QStringLiteral(":/icons/kate-copilot.svg"), 28);
 }
 
+KTextEditor::View *ChatWidget::contextEditorView() const
+{
+    if (m_mainWindow) {
+        if (KTextEditor::View *av = m_mainWindow->activeView()) {
+            return av;
+        }
+    }
+    return m_trackedView.data();
+}
+
 QString ChatWidget::activeEditorLanguage() const
 {
-    if (!m_mainWindow) {
-        return QString();
-    }
-    if (KTextEditor::View *v = m_mainWindow->activeView()) {
+    if (KTextEditor::View *v = contextEditorView()) {
         if (KTextEditor::Document *d = v->document()) {
             return d->highlightingMode();
         }
@@ -627,6 +865,31 @@ void ChatWidget::applyThemePolish()
                                      "QPushButton:hover { background-color: %3; }")
                                      .arg(focusCol, buttonFg, accentHover));
     }
+    if (m_sessionsPanel) {
+        m_sessionsPanel->setStyleSheet(
+            QStringLiteral(
+                "QFrame#copilotSessionsPanel { background-color: %1; border: 1px solid %2; border-radius: 8px; }"
+                "QLabel#copilotSessionsHeading { color: %3; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; }"
+                "QLabel#copilotSessionsHint { color: %3; font-size: 10px; }"
+                "QLineEdit#copilotSessionFilter { background-color: %4; color: %5; border: 1px solid %2; border-radius: 6px; padding: 4px 7px; font-size: 11px; }"
+                "QLineEdit#copilotSessionFilter:focus { border-color: %6; }"
+                "QListWidget#copilotSessionsList { background: transparent; border: none; outline: none; }")
+                .arg(transcriptBg, borderCol, mutedCol, inputBg, textCol, focusCol));
+    }
+    if (m_bodySplitter) {
+        m_bodySplitter->setStyleSheet(
+            QStringLiteral("QSplitter#copilotBodySplitter::handle { background: transparent; }"
+                           "QSplitter#copilotBodySplitter::handle:hover { background: %1; border-radius: 2px; }")
+                .arg(borderCol));
+    }
+    if (m_sessionTitleLabel) {
+        m_sessionTitleLabel->setStyleSheet(
+            QStringLiteral("QLabel#copilotSessionTitleBadge { color: %1; font-size: 11px; font-weight: 600; padding: 2px 6px; }")
+                .arg(mutedCol));
+    }
+    if (m_sessionsList && m_sessionsList->viewport()) {
+        m_sessionsList->viewport()->update();
+    }
 
     m_lastWindowBg = QApplication::palette().color(QPalette::Window);
     m_applyingTheme = false;
@@ -634,6 +897,11 @@ void ChatWidget::applyThemePolish()
 
 void ChatWidget::onActiveViewChanged(KTextEditor::View *view)
 {
+    if (!view && m_fullPageMode && m_trackedView) {
+        // Keep the last open editor view attached while the user works in Full-Page Copilot mode
+        refreshSelectionStatus();
+        return;
+    }
     if (m_trackedView == view) {
         refreshSelectionStatus();
         return;
@@ -670,10 +938,7 @@ void ChatWidget::onActiveViewChanged(KTextEditor::View *view)
 ChatWidget::SelectionSnapshot ChatWidget::captureLiveSelection() const
 {
     SelectionSnapshot snap;
-    if (!m_mainWindow) {
-        return snap;
-    }
-    KTextEditor::View *activeView = m_mainWindow->activeView();
+    KTextEditor::View *activeView = contextEditorView();
     if (!activeView || !activeView->selection()) {
         return snap;
     }
@@ -730,7 +995,7 @@ void ChatWidget::refreshContextChips()
         return;
     }
 
-    KTextEditor::View *activeView = m_mainWindow ? m_mainWindow->activeView() : nullptr;
+    KTextEditor::View *activeView = contextEditorView();
     KTextEditor::Document *activeDoc = activeView ? activeView->document() : nullptr;
     const QString activeName = activeDoc ? activeDoc->documentName() : QString();
     const QString activePath = activeDoc ? activeDoc->url().toLocalFile() : QString();
@@ -921,7 +1186,7 @@ int ChatWidget::estimateUsedTokens() const
         }
     }
 
-    KTextEditor::View *activeView = m_mainWindow ? m_mainWindow->activeView() : nullptr;
+    KTextEditor::View *activeView = contextEditorView();
     KTextEditor::Document *activeDoc = activeView ? activeView->document() : nullptr;
 
     if (m_includeActiveFile && activeDoc) {
@@ -1358,18 +1623,375 @@ void ChatWidget::onOpenSettings()
 
 void ChatWidget::onClearChat()
 {
+    onNewSession();
+}
+
+void ChatWidget::setFullPageMode(bool fullPage)
+{
+    if (m_fullPageMode == fullPage) {
+        return;
+    }
+    m_fullPageMode = fullPage;
+
+    if (m_fullPageBtn) {
+        if (fullPage) {
+            m_fullPageBtn->setIcon(QIcon::fromTheme(QStringLiteral("view-restore"), QIcon::fromTheme(QStringLiteral("window-restore"))));
+            m_fullPageBtn->setToolTip(QStringLiteral("Dock Kate Copilot back to sidebar (Ctrl+Alt+Shift+K)"));
+        } else {
+            m_fullPageBtn->setIcon(QIcon::fromTheme(QStringLiteral("view-fullscreen")));
+            m_fullPageBtn->setToolTip(QStringLiteral("Open Kate Copilot in a full-page tab (Ctrl+Alt+Shift+K)"));
+        }
+    }
+
+    if (m_chatPaneLayout) {
+        if (fullPage) {
+            m_chatPaneLayout->setContentsMargins(10, 2, 10, 2);
+        } else {
+            m_chatPaneLayout->setContentsMargins(0, 0, 0, 0);
+        }
+    }
+
+    // Automatically show Sessions sidebar in Full-Page mode, collapse cleanly in narrow sidebar
+    if (m_sessionsBtn) {
+        m_sessionsBtn->setChecked(fullPage);
+    } else {
+        onToggleSessionsPanel(fullPage);
+    }
+
+    updateSessionTitleDisplay();
+    renderConversation(false);
+}
+
+void ChatWidget::onToggleSessionsPanel(bool visible)
+{
+    if (!m_sessionsPanel) {
+        return;
+    }
+    m_sessionsPanel->setVisible(visible);
+    if (visible) {
+        refreshSessionsList();
+        if (m_bodySplitter) {
+            const int totalW = qMax(width(), 420);
+            const int sideW = m_fullPageMode ? qBound(220, totalW / 4, 280) : qBound(190, totalW / 2, 230);
+            m_bodySplitter->setSizes({sideW, qMax(200, totalW - sideW)});
+        }
+    }
+}
+
+void ChatWidget::onNewSession()
+{
     if (m_streaming) {
         m_client->cancelChatStream();
         setStreamingUi(false);
+        saveCurrentSession();
+    } else if (!m_history.isEmpty()) {
+        saveCurrentSession();
     }
+
     m_renderTimer.stop();
     resetStreamingState();
     m_copyFeedbackTimer.stop();
     m_copiedBlockIndex = -1;
     m_history.clear();
     m_codeBlocks.clear();
+    m_currentSessionId.clear();
+    m_currentSessionTitle.clear();
+    m_currentSessionCreatedAt = 0;
+    m_sessionStore.setLastActiveSessionId(QString());
+
+    updateSessionTitleDisplay();
+    refreshSessionsList();
     updateContextFooter();
     renderConversation(true);
+    if (m_input) {
+        m_input->setFocus();
+    }
+}
+
+void ChatWidget::saveCurrentSession()
+{
+    if (m_history.isEmpty()) {
+        return;
+    }
+    // Check that we have at least one non-empty user or assistant turn
+    bool hasSubstantiveTurn = false;
+    for (const ChatTurn &t : std::as_const(m_history)) {
+        if ((t.role == QStringLiteral("user") || t.role == QStringLiteral("assistant")) && !t.content.trimmed().isEmpty()) {
+            hasSubstantiveTurn = true;
+            break;
+        }
+    }
+    if (!hasSubstantiveTurn) {
+        return;
+    }
+
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    if (m_currentSessionId.isEmpty()) {
+        m_currentSessionId = KateCopilotSessions::SessionStore::generateSessionId();
+        m_currentSessionCreatedAt = now;
+    }
+    if (m_currentSessionTitle.trimmed().isEmpty()) {
+        for (const ChatTurn &t : std::as_const(m_history)) {
+            if (t.role == QStringLiteral("user") && !t.content.trimmed().isEmpty()) {
+                m_currentSessionTitle = KateCopilotSessions::SessionStore::deriveTitleFromPrompt(t.content);
+                break;
+            }
+        }
+        if (m_currentSessionTitle.isEmpty()) {
+            m_currentSessionTitle = QStringLiteral("New chat");
+        }
+    }
+
+    KateCopilotSessions::SessionData data;
+    data.meta.id = m_currentSessionId;
+    data.meta.title = m_currentSessionTitle;
+    const QString wsDir = currentWorkspaceDir();
+    data.meta.workspace = (wsDir != QDir::homePath()) ? wsDir : QString();
+    data.meta.provider = m_providerCombo ? m_providerCombo->currentData().toString() : QString();
+    data.meta.model = m_modelCombo ? m_modelCombo->currentText().trimmed() : QString();
+    data.meta.createdAt = (m_currentSessionCreatedAt > 0) ? m_currentSessionCreatedAt : now;
+    data.meta.updatedAt = now;
+
+    data.turns.reserve(m_history.size());
+    for (const ChatTurn &t : std::as_const(m_history)) {
+        if (t.role == QStringLiteral("assistant") && t.content.isEmpty()) {
+            continue;
+        }
+        KateCopilotSessions::StoredTurn st;
+        st.role = t.role;
+        st.content = t.content;
+        st.modelLabel = t.modelLabel;
+        for (const ContextBadgeItem &ci : t.contextItems) {
+            st.contextItems.append({ci.kind, ci.label});
+        }
+        data.turns.append(st);
+    }
+
+    m_sessionStore.saveSession(data);
+    m_sessionStore.setLastActiveSessionId(m_currentSessionId);
+    updateSessionTitleDisplay();
+    refreshSessionsList();
+}
+
+void ChatWidget::loadSessionById(const QString &sessionId)
+{
+    if (sessionId.isEmpty()) {
+        return;
+    }
+    if (m_streaming) {
+        m_client->cancelChatStream();
+        setStreamingUi(false);
+        saveCurrentSession();
+    } else if (!m_history.isEmpty() && m_currentSessionId != sessionId) {
+        saveCurrentSession();
+    }
+
+    KateCopilotSessions::SessionData data;
+    if (!m_sessionStore.loadSession(sessionId, data)) {
+        refreshSessionsList();
+        renderConversation(true);
+        return;
+    }
+
+    m_renderTimer.stop();
+    resetStreamingState();
+    m_copyFeedbackTimer.stop();
+    m_copiedBlockIndex = -1;
+    m_history.clear();
+    m_codeBlocks.clear();
+
+    m_currentSessionId = data.meta.id;
+    m_currentSessionTitle = data.meta.title;
+    m_currentSessionCreatedAt = data.meta.createdAt;
+
+    m_history.reserve(data.turns.size());
+    for (const KateCopilotSessions::StoredTurn &st : std::as_const(data.turns)) {
+        ChatTurn turn;
+        turn.role = st.role;
+        turn.content = st.content;
+        turn.modelLabel = st.modelLabel;
+        for (const auto &ci : st.contextItems) {
+            turn.contextItems.append({ci.kind, ci.label});
+        }
+        m_history.append(turn);
+    }
+
+    m_sessionStore.setLastActiveSessionId(m_currentSessionId);
+    updateSessionTitleDisplay();
+    refreshSessionsList();
+    updateContextFooter();
+    renderConversation(true);
+}
+
+void ChatWidget::refreshSessionsList()
+{
+    if (!m_sessionsList) {
+        return;
+    }
+    const QVector<KateCopilotSessions::SessionSummary> sessions = m_sessionStore.listSessions();
+    const QString filter = m_sessionFilterEdit ? m_sessionFilterEdit->text().trimmed().toLower() : QString();
+
+    m_sessionsList->setUpdatesEnabled(false);
+    m_sessionsList->clear();
+
+    int shown = 0;
+    for (const auto &s : sessions) {
+        const QString wsName = s.workspace.isEmpty() ? QString() : QFileInfo(s.workspace).fileName();
+        if (!filter.isEmpty()) {
+            const bool match = s.title.toLower().contains(filter)
+                || wsName.toLower().contains(filter)
+                || s.model.toLower().contains(filter);
+            if (!match) {
+                continue;
+            }
+        }
+
+        auto *item = new QListWidgetItem(m_sessionsList);
+        item->setData(RoleSessionId, s.id);
+        item->setData(RoleSessionTitle, s.title);
+        const QString rel = KateCopilotSessions::SessionStore::formatRelativeTime(s.updatedAt);
+        const QString msgTxt = (s.messageCount == 1) ? QStringLiteral("1 msg") : QStringLiteral("%1 msgs").arg(s.messageCount);
+        const QString sub = rel.isEmpty() ? msgTxt : QStringLiteral("%1 · %2").arg(rel, msgTxt);
+        item->setData(RoleSessionSubtitle, sub);
+        item->setData(RoleSessionWorkspace, wsName);
+        item->setData(RoleSessionActive, s.id == m_currentSessionId);
+
+        QString tip = s.title;
+        if (!s.model.isEmpty()) {
+            tip.append(QStringLiteral("\nModel: %1").arg(s.model));
+        }
+        if (!s.workspace.isEmpty()) {
+            tip.append(QStringLiteral("\nWorkspace: %1").arg(s.workspace));
+        }
+        item->setToolTip(tip);
+        ++shown;
+    }
+
+    m_sessionsList->setUpdatesEnabled(true);
+    if (m_sessionsEmptyLabel) {
+        m_sessionsEmptyLabel->setVisible(shown == 0);
+        m_sessionsEmptyLabel->setText(
+            filter.isEmpty()
+                ? QStringLiteral("No saved sessions yet.\nSend a message to create one.")
+                : QStringLiteral("No sessions match \"%1\".").arg(filter));
+    }
+    if (m_sessionsBtn) {
+        m_sessionsBtn->setToolTip(
+            sessions.isEmpty()
+                ? QStringLiteral("Toggle chat sessions history")
+                : QStringLiteral("Toggle chat sessions history (%1 saved)").arg(sessions.size()));
+    }
+}
+
+void ChatWidget::onSessionItemClicked(QListWidgetItem *item)
+{
+    if (!item) {
+        return;
+    }
+    const QString id = item->data(RoleSessionId).toString();
+    if (id.isEmpty() || id == m_currentSessionId) {
+        return;
+    }
+    loadSessionById(id);
+    // In narrow sidebar mode, auto-collapse the sessions drawer after picking a chat
+    if (!m_fullPageMode && width() < 560 && m_sessionsBtn && m_sessionsBtn->isChecked()) {
+        m_sessionsBtn->setChecked(false);
+    }
+}
+
+void ChatWidget::onSessionContextMenu(const QPoint &pos)
+{
+    if (!m_sessionsList) {
+        return;
+    }
+    QListWidgetItem *item = m_sessionsList->itemAt(pos);
+    if (!item) {
+        return;
+    }
+    const QString id = item->data(RoleSessionId).toString();
+    if (id.isEmpty()) {
+        return;
+    }
+
+    QMenu menu(this);
+    QAction *openAct = menu.addAction(QIcon::fromTheme(QStringLiteral("document-open")), QStringLiteral("Open session"));
+    QAction *renameAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-rename")), QStringLiteral("Rename…"));
+    menu.addSeparator();
+    QAction *deleteAct = menu.addAction(QIcon::fromTheme(QStringLiteral("edit-delete")), QStringLiteral("Delete session"));
+
+    connect(openAct, &QAction::triggered, this, [this, id]() { loadSessionById(id); });
+    connect(renameAct, &QAction::triggered, this, [this, id]() { onRenameSession(id); });
+    connect(deleteAct, &QAction::triggered, this, [this, id]() { onDeleteSession(id); });
+    menu.exec(m_sessionsList->viewport()->mapToGlobal(pos));
+}
+
+void ChatWidget::onRenameSession(const QString &sessionId)
+{
+    if (sessionId.isEmpty()) {
+        return;
+    }
+    QString currentTitle = (sessionId == m_currentSessionId) ? m_currentSessionTitle : QString();
+    if (currentTitle.isEmpty()) {
+        KateCopilotSessions::SessionData data;
+        if (m_sessionStore.loadSession(sessionId, data)) {
+            currentTitle = data.meta.title;
+        }
+    }
+    bool ok = false;
+    const QString next = QInputDialog::getText(
+        this, QStringLiteral("Rename Chat Session"), QStringLiteral("Session title:"), QLineEdit::Normal, currentTitle, &ok);
+    if (!ok || next.trimmed().isEmpty()) {
+        return;
+    }
+    if (m_sessionStore.renameSession(sessionId, next.trimmed())) {
+        if (sessionId == m_currentSessionId) {
+            m_currentSessionTitle = next.trimmed().left(90);
+            updateSessionTitleDisplay();
+        }
+        refreshSessionsList();
+    }
+}
+
+void ChatWidget::onDeleteSession(const QString &sessionId)
+{
+    if (sessionId.isEmpty()) {
+        return;
+    }
+    m_sessionStore.deleteSession(sessionId);
+    if (sessionId == m_currentSessionId) {
+        m_currentSessionId.clear();
+        m_currentSessionTitle.clear();
+        m_currentSessionCreatedAt = 0;
+        m_history.clear();
+        m_codeBlocks.clear();
+        const auto remaining = m_sessionStore.listSessions();
+        if (!remaining.isEmpty()) {
+            loadSessionById(remaining.first().id);
+            return;
+        }
+        m_sessionStore.setLastActiveSessionId(QString());
+        updateSessionTitleDisplay();
+        updateContextFooter();
+        renderConversation(true);
+    }
+    refreshSessionsList();
+}
+
+void ChatWidget::updateSessionTitleDisplay()
+{
+    if (m_sessionTitleLabel) {
+        if (!m_currentSessionTitle.isEmpty() && m_fullPageMode) {
+            const QString shown = (m_currentSessionTitle.size() > 48)
+                ? m_currentSessionTitle.left(47) + QStringLiteral("…")
+                : m_currentSessionTitle;
+            m_sessionTitleLabel->setText(shown);
+            m_sessionTitleLabel->setToolTip(m_currentSessionTitle);
+            m_sessionTitleLabel->setVisible(true);
+        } else {
+            m_sessionTitleLabel->setVisible(false);
+        }
+    }
+    Q_EMIT sessionTitleChanged(m_currentSessionTitle);
 }
 
 void ChatWidget::setStreamingUi(bool streaming)
@@ -1397,7 +2019,7 @@ QString ChatWidget::currentWorkspaceDir() const
     if (!m_mainWindow) {
         return QDir::homePath();
     }
-    KTextEditor::View *activeView = m_mainWindow->activeView();
+    KTextEditor::View *activeView = contextEditorView();
     KTextEditor::Document *activeDoc = activeView ? activeView->document() : nullptr;
     if (activeDoc && !activeDoc->url().toLocalFile().isEmpty()) {
         QDir dir = QFileInfo(activeDoc->url().toLocalFile()).absoluteDir();
@@ -1442,7 +2064,7 @@ QJsonObject ChatWidget::buildEditorContext(QVector<ContextBadgeItem> *contextIte
         return ctx;
     }
 
-    KTextEditor::View *activeView = m_mainWindow->activeView();
+    KTextEditor::View *activeView = contextEditorView();
     KTextEditor::Document *activeDoc = activeView ? activeView->document() : nullptr;
 
     const QString wsDir = currentWorkspaceDir();
@@ -1551,6 +2173,7 @@ void ChatWidget::onSendOrStop()
         m_client->cancelChatStream();
         resetStreamingState();
         setStreamingUi(false);
+        saveCurrentSession();
         updateContextFooter();
         renderConversation(false);
         return;
@@ -1570,6 +2193,7 @@ void ChatWidget::onSendOrStop()
 
     m_input->clear();
     m_history.append({QStringLiteral("user"), userText, contextItems, QString()});
+    saveCurrentSession();
 
     static const QRegularExpression stripThinkRe(QStringLiteral("<think>[\\s\\S]*?(?:</think>|$)"));
     QJsonArray messages;
@@ -1863,6 +2487,7 @@ void ChatWidget::onChatFinished()
     m_renderTimer.stop();
     resetStreamingState();
     setStreamingUi(false);
+    saveCurrentSession();
     updateContextFooter();
     renderConversation(false);
     // If Agent mode edited files on disk, reload open unmodified documents so Kate reflects changes immediately
@@ -1892,6 +2517,7 @@ void ChatWidget::onChatError(const QString &error)
         m_history.removeLast();
     }
     m_history.append({QStringLiteral("error"), error, {}, QString()});
+    saveCurrentSession();
     renderConversation(true);
 }
 
@@ -2146,7 +2772,7 @@ void ChatWidget::applyCodeBlockWithDiffApproval(int index)
     if (!m_mainWindow || index < 0 || index >= m_codeBlocks.size()) {
         return;
     }
-    KTextEditor::View *view = m_mainWindow->activeView();
+    KTextEditor::View *view = contextEditorView();
     if (!view || !view->document()) {
         return;
     }
@@ -2233,7 +2859,7 @@ void ChatWidget::insertCodeBlock(int index, bool replaceSelection)
     if (!m_mainWindow || index < 0 || index >= m_codeBlocks.size()) {
         return;
     }
-    KTextEditor::View *view = m_mainWindow->activeView();
+    KTextEditor::View *view = contextEditorView();
     if (!view || !view->document()) {
         return;
     }

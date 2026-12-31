@@ -87,6 +87,7 @@ private Q_SLOTS:
     void toggleGhostCompletion(bool enabled);
     void askCopilotAboutSelection();
     void openChatPanel();
+    void toggleFullPageChat();
     void openInlineEdit();
     void fixCurrentDiagnosticWithAI();
     void onContextMenuAboutToShow(KTextEditor::View *view, QMenu *menu);
@@ -111,6 +112,10 @@ private:
     void applyModernSidebarIcons();
     void enhanceTerminalPanel();
     void updateStatusBarDisplay(bool busy = false);
+    void openChatInFullPage();
+    void dockChatToSidebar(bool showSidebar);
+    void reattachChatToSidebar(bool showSidebar);
+    void updateFullPageTabTitle(const QString &sessionTitle);
     void scheduleCompletionFor(KTextEditor::View *view);
     void sendCompletionRequest(bool manual);
     void clearGhostAndPending();
@@ -119,7 +124,10 @@ private:
     KateCopilotPlugin *m_plugin = nullptr;
     KTextEditor::MainWindow *m_mainWindow = nullptr;
     QPointer<QWidget> m_toolView;
-    ChatWidget *m_chatWidget = nullptr;
+    QPointer<QWidget> m_sidebarPlaceholder;
+    QPointer<QWidget> m_fullPageHost;
+    QPointer<ChatWidget> m_chatWidget;
+    bool m_destroying = false;
     GhostTextProvider *m_ghostProvider = nullptr;
     QPointer<InlineEditWidget> m_inlineEdit;
 

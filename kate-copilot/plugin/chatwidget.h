@@ -1,5 +1,7 @@
 #pragma once
 
+#include "chatsessions.h"
+
 #include <KTextEditor/Range>
 #include <QColor>
 #include <QJsonArray>
@@ -16,10 +18,15 @@ class QCheckBox;
 class QComboBox;
 class QFrame;
 class QLabel;
+class QLineEdit;
+class QListWidget;
+class QListWidgetItem;
 class QProgressBar;
 class QPushButton;
+class QSplitter;
 class QTextBrowser;
 class QToolButton;
+class QVBoxLayout;
 
 class CopilotClient;
 class KateCopilotPlugin;
@@ -59,9 +66,14 @@ public:
     void focusInputWithSelection();
     void refreshHeaderFromConfig();
     void refreshSelectionStatus();
+    void setFullPageMode(bool fullPage);
+    bool isFullPageMode() const { return m_fullPageMode; }
+    QString currentSessionTitle() const { return m_currentSessionTitle; }
 
 Q_SIGNALS:
     void inlineEditRequested();
+    void fullPageToggleRequested();
+    void sessionTitleChanged(const QString &title);
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -88,6 +100,13 @@ private Q_SLOTS:
     void onChatFinished();
     void onChatError(const QString &error);
     void onAnchorClicked(const QUrl &url);
+    void onToggleSessionsPanel(bool visible);
+    void onNewSession();
+    void onSessionItemClicked(QListWidgetItem *item);
+    void onSessionContextMenu(const QPoint &pos);
+    void onRenameSession(const QString &sessionId);
+    void onDeleteSession(const QString &sessionId);
+    void refreshSessionsList();
 
 private:
     struct SelectionSnapshot {
@@ -138,7 +157,11 @@ private:
     void startSmoothScrollToBottom();
     void scheduleStreamingRender();
     void onEditorThemeChanged();
+    KTextEditor::View *contextEditorView() const;
     QString activeEditorLanguage() const;
+    void saveCurrentSession();
+    void loadSessionById(const QString &sessionId);
+    void updateSessionTitleDisplay();
     void applyCodeBlockWithDiffApproval(int index);
     void insertCodeBlock(int index, bool replaceSelection);
     void copyCodeBlock(int index);
@@ -188,6 +211,23 @@ private:
     QTimer m_contextFooterTimer;
     int m_modelContextWindow = 0;
     QString m_lastModelInfoKey;
+
+    QToolButton *m_sessionsBtn = nullptr;
+    QToolButton *m_fullPageBtn = nullptr;
+    QSplitter *m_bodySplitter = nullptr;
+    QFrame *m_sessionsPanel = nullptr;
+    QLineEdit *m_sessionFilterEdit = nullptr;
+    QListWidget *m_sessionsList = nullptr;
+    QLabel *m_sessionsEmptyLabel = nullptr;
+    QWidget *m_chatPane = nullptr;
+    QVBoxLayout *m_chatPaneLayout = nullptr;
+    QLabel *m_sessionTitleLabel = nullptr;
+
+    KateCopilotSessions::SessionStore m_sessionStore;
+    QString m_currentSessionId;
+    QString m_currentSessionTitle;
+    qint64 m_currentSessionCreatedAt = 0;
+    bool m_fullPageMode = false;
 
     QVector<ChatTurn> m_history;
     QStringList m_codeBlocks;
