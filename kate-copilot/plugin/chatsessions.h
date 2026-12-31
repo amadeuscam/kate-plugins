@@ -42,15 +42,16 @@ public:
 
     QString sessionsDir() const;
 
-    QVector<SessionSummary> listSessions() const;
+    QVector<SessionSummary> listSessions(const QString &workspaceFilter = QString()) const;
     bool loadSession(const QString &id, SessionData &out) const;
     bool saveSession(const SessionData &session) const;
     bool renameSession(const QString &id, const QString &newTitle) const;
     bool deleteSession(const QString &id) const;
 
-    QString lastActiveSessionId() const;
-    void setLastActiveSessionId(const QString &id) const;
+    QString lastActiveSessionId(const QString &workspace = QString()) const;
+    void setLastActiveSessionId(const QString &id, const QString &workspace = QString()) const;
 
+    static QString normalizeWorkspaceKey(const QString &workspace);
     static QString generateSessionId();
     static QString deriveTitleFromPrompt(const QString &prompt);
     static QString formatRelativeTime(qint64 epochSecs);

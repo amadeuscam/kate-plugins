@@ -387,9 +387,20 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
 
     auto *sessHeader = new QHBoxLayout();
     sessHeader->setSpacing(4);
-    auto *sessHeading = new QLabel(QStringLiteral("SESSIONS"), m_sessionsPanel);
-    sessHeading->setObjectName(QStringLiteral("copilotSessionsHeading"));
-    sessHeader->addWidget(sessHeading, 1);
+    m_sessionsHeadingLabel = new QLabel(QStringLiteral("SESSIONS"), m_sessionsPanel);
+    m_sessionsHeadingLabel->setObjectName(QStringLiteral("copilotSessionsHeading"));
+    sessHeader->addWidget(m_sessionsHeadingLabel, 1);
+
+    m_allReposBtn = new QToolButton(m_sessionsPanel);
+    m_allReposBtn->setText(QStringLiteral("All"));
+    m_allReposBtn->setCheckable(true);
+    m_allReposBtn->setChecked(false);
+    m_allReposBtn->setToolTip(QStringLiteral("Show sessions from all repositories (off = current repository only)"));
+    connect(m_allReposBtn, &QToolButton::toggled, this, [this](bool checked) {
+        m_showAllReposSessions = checked;
+        refreshSessionsList();
+    });
+    sessHeader->addWidget(m_allReposBtn);
 
     auto *sessNewBtn = new QPushButton(QStringLiteral("+ New"), m_sessionsPanel);
     sessNewBtn->setObjectName(QStringLiteral("copilotQuickChip"));
@@ -679,8 +690,9 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     onBackendStatusChanged(m_client->isBackendOnline(),
                            m_client->isBackendOnline() ? QStringLiteral("Connected") : QStringLiteral("Connecting..."));
 
-    // Restore the last active session if present, otherwise start fresh
-    const QString lastId = m_sessionStore.lastActiveSessionId();
+    // Restore the last active session for the current repository, otherwise start fresh
+    m_activeWorkspaceKey = KateCopilotSessions::SessionStore::normalizeWorkspaceKey(currentWorkspaceDir());
+    const QString lastId = m_sessionStore.lastActiveSessionId(m_activeWorkspaceKey);
     if (!lastId.isEmpty()) {
         loadSessionById(lastId);
     } else {
@@ -751,6 +763,7 @@ void ChatWidget::showEvent(QShowEvent *event)
     if (m_client) {
         m_client->ensureStarted();
     }
+    syncWorkspaceSessions(true);
 }
 
 void ChatWidget::changeEvent(QEvent *event)
@@ -930,9 +943,11 @@ void ChatWidget::onActiveViewChanged(KTextEditor::View *view)
         });
         connect(m_trackedDoc, &KTextEditor::Document::documentUrlChanged, this, [this](KTextEditor::Document *) {
             m_selectionRefreshTimer.start();
+            syncWorkspaceSessions(true);
         });
     }
     refreshSelectionStatus();
+    syncWorkspaceSessions(true);
 }
 
 ChatWidget::SelectionSnapshot ChatWidget::captureLiveSelection() const
@@ -1669,6 +1684,7 @@ void ChatWidget::onToggleSessionsPanel(bool visible)
     }
     m_sessionsPanel->setVisible(visible);
     if (visible) {
+        syncWorkspaceSessions(true);
         refreshSessionsList();
         if (m_bodySplitter) {
             const int totalW = qMax(width(), 420);
@@ -1678,13 +1694,54 @@ void ChatWidget::onToggleSessionsPanel(bool visible)
     }
 }
 
+void ChatWidget::syncWorkspaceSessions(bool allowAutoSwitch)
+{
+    const QString newWs = KateCopilotSessions::SessionStore::normalizeWorkspaceKey(currentWorkspaceDir());
+    if (newWs == m_activeWorkspaceKey) {
+        return;
+    }
+    m_activeWorkspaceKey = newWs;
+
+    if (allowAutoSwitch && !m_streaming && !m_showAllReposSessions && !newWs.isEmpty()) {
+        const bool curBelongsToNewWs = !m_currentSessionId.isEmpty()
+            && KateCopilotSessions::SessionStore::normalizeWorkspaceKey(m_currentSessionWorkspace) == newWs;
+        if (!curBelongsToNewWs) {
+            const QString wsLastId = m_sessionStore.lastActiveSessionId(newWs);
+            if (!wsLastId.isEmpty()) {
+                loadSessionById(wsLastId);
+                return;
+            }
+            const auto wsSessions = m_sessionStore.listSessions(newWs);
+            if (!wsSessions.isEmpty()) {
+                loadSessionById(wsSessions.first().id);
+                return;
+            }
+            // Brand-new repository with no saved sessions yet: open a clean chat for this repo
+            if (!m_history.isEmpty() || !m_currentSessionId.isEmpty()) {
+                m_renderTimer.stop();
+                resetStreamingState();
+                m_copyFeedbackTimer.stop();
+                m_copiedBlockIndex = -1;
+                m_history.clear();
+                m_codeBlocks.clear();
+                m_currentSessionId.clear();
+                m_currentSessionTitle.clear();
+                m_currentSessionWorkspace = newWs;
+                m_currentSessionCreatedAt = 0;
+                updateSessionTitleDisplay();
+                updateContextFooter();
+                renderConversation(true);
+            }
+        }
+    }
+    refreshSessionsList();
+}
+
 void ChatWidget::onNewSession()
 {
     if (m_streaming) {
         m_client->cancelChatStream();
         setStreamingUi(false);
-        saveCurrentSession();
-    } else if (!m_history.isEmpty()) {
         saveCurrentSession();
     }
 
@@ -1696,8 +1753,9 @@ void ChatWidget::onNewSession()
     m_codeBlocks.clear();
     m_currentSessionId.clear();
     m_currentSessionTitle.clear();
+    m_currentSessionWorkspace = KateCopilotSessions::SessionStore::normalizeWorkspaceKey(currentWorkspaceDir());
     m_currentSessionCreatedAt = 0;
-    m_sessionStore.setLastActiveSessionId(QString());
+    m_sessionStore.setLastActiveSessionId(QString(), m_activeWorkspaceKey);
 
     updateSessionTitleDisplay();
     refreshSessionsList();
@@ -1730,6 +1788,9 @@ void ChatWidget::saveCurrentSession()
         m_currentSessionId = KateCopilotSessions::SessionStore::generateSessionId();
         m_currentSessionCreatedAt = now;
     }
+    if (m_currentSessionWorkspace.isEmpty()) {
+        m_currentSessionWorkspace = KateCopilotSessions::SessionStore::normalizeWorkspaceKey(currentWorkspaceDir());
+    }
     if (m_currentSessionTitle.trimmed().isEmpty()) {
         for (const ChatTurn &t : std::as_const(m_history)) {
             if (t.role == QStringLiteral("user") && !t.content.trimmed().isEmpty()) {
@@ -1745,8 +1806,7 @@ void ChatWidget::saveCurrentSession()
     KateCopilotSessions::SessionData data;
     data.meta.id = m_currentSessionId;
     data.meta.title = m_currentSessionTitle;
-    const QString wsDir = currentWorkspaceDir();
-    data.meta.workspace = (wsDir != QDir::homePath()) ? wsDir : QString();
+    data.meta.workspace = m_currentSessionWorkspace;
     data.meta.provider = m_providerCombo ? m_providerCombo->currentData().toString() : QString();
     data.meta.model = m_modelCombo ? m_modelCombo->currentText().trimmed() : QString();
     data.meta.createdAt = (m_currentSessionCreatedAt > 0) ? m_currentSessionCreatedAt : now;
@@ -1768,7 +1828,7 @@ void ChatWidget::saveCurrentSession()
     }
 
     m_sessionStore.saveSession(data);
-    m_sessionStore.setLastActiveSessionId(m_currentSessionId);
+    m_sessionStore.setLastActiveSessionId(m_currentSessionId, m_currentSessionWorkspace);
     updateSessionTitleDisplay();
     refreshSessionsList();
 }
@@ -1778,11 +1838,10 @@ void ChatWidget::loadSessionById(const QString &sessionId)
     if (sessionId.isEmpty()) {
         return;
     }
+    // Only persist on switch if a live stream was interrupted (never touch timestamps of unchanged sessions!)
     if (m_streaming) {
         m_client->cancelChatStream();
         setStreamingUi(false);
-        saveCurrentSession();
-    } else if (!m_history.isEmpty() && m_currentSessionId != sessionId) {
         saveCurrentSession();
     }
 
@@ -1802,6 +1861,7 @@ void ChatWidget::loadSessionById(const QString &sessionId)
 
     m_currentSessionId = data.meta.id;
     m_currentSessionTitle = data.meta.title;
+    m_currentSessionWorkspace = KateCopilotSessions::SessionStore::normalizeWorkspaceKey(data.meta.workspace);
     m_currentSessionCreatedAt = data.meta.createdAt;
 
     m_history.reserve(data.turns.size());
@@ -1816,7 +1876,9 @@ void ChatWidget::loadSessionById(const QString &sessionId)
         m_history.append(turn);
     }
 
-    m_sessionStore.setLastActiveSessionId(m_currentSessionId);
+    m_sessionStore.setLastActiveSessionId(
+        m_currentSessionId,
+        m_currentSessionWorkspace.isEmpty() ? m_activeWorkspaceKey : m_currentSessionWorkspace);
     updateSessionTitleDisplay();
     refreshSessionsList();
     updateContextFooter();
@@ -1828,12 +1890,27 @@ void ChatWidget::refreshSessionsList()
     if (!m_sessionsList) {
         return;
     }
-    const QVector<KateCopilotSessions::SessionSummary> sessions = m_sessionStore.listSessions();
+    const QString wsFilter = m_showAllReposSessions ? QString() : m_activeWorkspaceKey;
+    const QString repoName = m_activeWorkspaceKey.isEmpty() ? QString() : QFileInfo(m_activeWorkspaceKey).fileName();
+
+    if (m_sessionsHeadingLabel) {
+        if (!m_showAllReposSessions && !repoName.isEmpty()) {
+            const QString elided = (repoName.size() > 16) ? repoName.left(15) + QStringLiteral("…") : repoName;
+            m_sessionsHeadingLabel->setText(QStringLiteral("SESSIONS · %1").arg(elided.toUpper()));
+            m_sessionsHeadingLabel->setToolTip(QStringLiteral("Showing sessions for repository: %1").arg(m_activeWorkspaceKey));
+        } else {
+            m_sessionsHeadingLabel->setText(QStringLiteral("ALL SESSIONS"));
+            m_sessionsHeadingLabel->setToolTip(QStringLiteral("Showing sessions across all repositories"));
+        }
+    }
+
+    const QVector<KateCopilotSessions::SessionSummary> sessions = m_sessionStore.listSessions(wsFilter);
     const QString filter = m_sessionFilterEdit ? m_sessionFilterEdit->text().trimmed().toLower() : QString();
 
-    m_sessionsList->setUpdatesEnabled(false);
+    const QSignalBlocker sb(m_sessionsList);
     m_sessionsList->clear();
 
+    QListWidgetItem *activeItem = nullptr;
     int shown = 0;
     for (const auto &s : sessions) {
         const QString wsName = s.workspace.isEmpty() ? QString() : QFileInfo(s.workspace).fileName();
@@ -1846,6 +1923,7 @@ void ChatWidget::refreshSessionsList()
             }
         }
 
+        const bool isActive = (!m_currentSessionId.isEmpty() && s.id == m_currentSessionId);
         auto *item = new QListWidgetItem(m_sessionsList);
         item->setData(RoleSessionId, s.id);
         item->setData(RoleSessionTitle, s.title);
@@ -1853,33 +1931,51 @@ void ChatWidget::refreshSessionsList()
         const QString msgTxt = (s.messageCount == 1) ? QStringLiteral("1 msg") : QStringLiteral("%1 msgs").arg(s.messageCount);
         const QString sub = rel.isEmpty() ? msgTxt : QStringLiteral("%1 · %2").arg(rel, msgTxt);
         item->setData(RoleSessionSubtitle, sub);
-        item->setData(RoleSessionWorkspace, wsName);
-        item->setData(RoleSessionActive, s.id == m_currentSessionId);
+        // Only show repo badge when viewing All repos (in single-repo view the header already shows it)
+        item->setData(RoleSessionWorkspace, m_showAllReposSessions ? wsName : QString());
+        item->setData(RoleSessionActive, isActive);
 
         QString tip = s.title;
         if (!s.model.isEmpty()) {
             tip.append(QStringLiteral("\nModel: %1").arg(s.model));
         }
         if (!s.workspace.isEmpty()) {
-            tip.append(QStringLiteral("\nWorkspace: %1").arg(s.workspace));
+            tip.append(QStringLiteral("\nRepository: %1").arg(s.workspace));
         }
         item->setToolTip(tip);
+        if (isActive) {
+            activeItem = item;
+        }
         ++shown;
     }
 
-    m_sessionsList->setUpdatesEnabled(true);
+    if (activeItem) {
+        m_sessionsList->setCurrentItem(activeItem);
+    } else {
+        m_sessionsList->setCurrentRow(-1);
+        m_sessionsList->clearSelection();
+    }
+    if (m_sessionsList->viewport()) {
+        m_sessionsList->viewport()->update();
+    }
+
     if (m_sessionsEmptyLabel) {
         m_sessionsEmptyLabel->setVisible(shown == 0);
-        m_sessionsEmptyLabel->setText(
-            filter.isEmpty()
-                ? QStringLiteral("No saved sessions yet.\nSend a message to create one.")
-                : QStringLiteral("No sessions match \"%1\".").arg(filter));
+        if (!filter.isEmpty()) {
+            m_sessionsEmptyLabel->setText(QStringLiteral("No sessions match \"%1\".").arg(filter));
+        } else if (!m_showAllReposSessions && !repoName.isEmpty()) {
+            m_sessionsEmptyLabel->setText(QStringLiteral("No sessions in %1 yet.\nSend a message to start one.").arg(repoName));
+        } else {
+            m_sessionsEmptyLabel->setText(QStringLiteral("No saved sessions yet.\nSend a message to create one."));
+        }
     }
     if (m_sessionsBtn) {
         m_sessionsBtn->setToolTip(
             sessions.isEmpty()
                 ? QStringLiteral("Toggle chat sessions history")
-                : QStringLiteral("Toggle chat sessions history (%1 saved)").arg(sessions.size()));
+                : QStringLiteral("Toggle chat sessions history (%1 in %2)")
+                      .arg(sessions.size())
+                      .arg((!m_showAllReposSessions && !repoName.isEmpty()) ? repoName : QStringLiteral("all repos")));
     }
 }
 
@@ -1892,11 +1988,28 @@ void ChatWidget::onSessionItemClicked(QListWidgetItem *item)
     if (id.isEmpty() || id == m_currentSessionId) {
         return;
     }
-    loadSessionById(id);
-    // In narrow sidebar mode, auto-collapse the sessions drawer after picking a chat
-    if (!m_fullPageMode && width() < 560 && m_sessionsBtn && m_sessionsBtn->isChecked()) {
-        m_sessionsBtn->setChecked(false);
+
+    // Update visual active highlight immediately before mouseRelease finishes
+    if (m_sessionsList) {
+        const QSignalBlocker sb(m_sessionsList);
+        for (int row = 0; row < m_sessionsList->count(); ++row) {
+            if (QListWidgetItem *it = m_sessionsList->item(row)) {
+                it->setData(RoleSessionActive, it->data(RoleSessionId).toString() == id);
+            }
+        }
+        m_sessionsList->setCurrentItem(item);
+        if (m_sessionsList->viewport()) {
+            m_sessionsList->viewport()->update();
+        }
     }
+
+    // Load on next event loop tick so QListWidget completes click handling before any list refresh
+    QTimer::singleShot(0, this, [this, id]() {
+        loadSessionById(id);
+        if (!m_fullPageMode && width() < 560 && m_sessionsBtn && m_sessionsBtn->isChecked()) {
+            m_sessionsBtn->setChecked(false);
+        }
+    });
 }
 
 void ChatWidget::onSessionContextMenu(const QPoint &pos)
@@ -1961,15 +2074,17 @@ void ChatWidget::onDeleteSession(const QString &sessionId)
     if (sessionId == m_currentSessionId) {
         m_currentSessionId.clear();
         m_currentSessionTitle.clear();
+        m_currentSessionWorkspace.clear();
         m_currentSessionCreatedAt = 0;
         m_history.clear();
         m_codeBlocks.clear();
-        const auto remaining = m_sessionStore.listSessions();
+        const QString wsFilter = m_showAllReposSessions ? QString() : m_activeWorkspaceKey;
+        const auto remaining = m_sessionStore.listSessions(wsFilter);
         if (!remaining.isEmpty()) {
             loadSessionById(remaining.first().id);
             return;
         }
-        m_sessionStore.setLastActiveSessionId(QString());
+        m_sessionStore.setLastActiveSessionId(QString(), m_activeWorkspaceKey);
         updateSessionTitleDisplay();
         updateContextFooter();
         renderConversation(true);

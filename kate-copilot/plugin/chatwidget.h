@@ -161,6 +161,7 @@ private:
     QString activeEditorLanguage() const;
     void saveCurrentSession();
     void loadSessionById(const QString &sessionId);
+    void syncWorkspaceSessions(bool allowAutoSwitch);
     void updateSessionTitleDisplay();
     void applyCodeBlockWithDiffApproval(int index);
     void insertCodeBlock(int index, bool replaceSelection);
@@ -216,6 +217,8 @@ private:
     QToolButton *m_fullPageBtn = nullptr;
     QSplitter *m_bodySplitter = nullptr;
     QFrame *m_sessionsPanel = nullptr;
+    QLabel *m_sessionsHeadingLabel = nullptr;
+    QToolButton *m_allReposBtn = nullptr;
     QLineEdit *m_sessionFilterEdit = nullptr;
     QListWidget *m_sessionsList = nullptr;
     QLabel *m_sessionsEmptyLabel = nullptr;
@@ -226,7 +229,10 @@ private:
     KateCopilotSessions::SessionStore m_sessionStore;
     QString m_currentSessionId;
     QString m_currentSessionTitle;
+    QString m_currentSessionWorkspace;
+    QString m_activeWorkspaceKey;
     qint64 m_currentSessionCreatedAt = 0;
+    bool m_showAllReposSessions = false;
     bool m_fullPageMode = false;
 
     QVector<ChatTurn> m_history;

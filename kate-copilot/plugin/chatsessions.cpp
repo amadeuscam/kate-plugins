@@ -167,7 +167,21 @@ QString SessionStore::stateFilePath() const
     return m_dir + QStringLiteral("/_state.json");
 }
 
-QVector<SessionSummary> SessionStore::listSessions() const
+QString SessionStore::normalizeWorkspaceKey(const QString &workspace)
+{
+    const QString trimmed = workspace.trimmed();
+    if (trimmed.isEmpty()) {
+        return QString();
+    }
+    const QString cleaned = QDir::cleanPath(trimmed);
+    if (cleaned == QDir::cleanPath(QDir::homePath())) {
+        return QString();
+    }
+    const QString canon = QFileInfo(cleaned).canonicalFilePath();
+    return canon.isEmpty() ? cleaned : canon;
+}
+
+QVector<SessionSummary> SessionStore::listSessions(const QString &workspaceFilter) const
 {
     QVector<SessionSummary> result;
     QDir dir(m_dir);
@@ -175,6 +189,7 @@ QVector<SessionSummary> SessionStore::listSessions() const
         return result;
     }
 
+    const QString normFilter = normalizeWorkspaceKey(workspaceFilter);
     const QFileInfoList files = dir.entryInfoList({QStringLiteral("*.json")}, QDir::Files, QDir::Time);
     for (const QFileInfo &fi : files) {
         if (fi.fileName().startsWith(QLatin1Char('_'))) {
@@ -194,6 +209,9 @@ QVector<SessionSummary> SessionStore::listSessions() const
         }
         if (parsed.meta.createdAt <= 0) {
             parsed.meta.createdAt = parsed.meta.updatedAt;
+        }
+        if (!normFilter.isEmpty() && normalizeWorkspaceKey(parsed.meta.workspace) != normFilter) {
+            continue;
         }
         result.append(parsed.meta);
     }
@@ -268,7 +286,7 @@ bool SessionStore::deleteSession(const QString &id) const
     return QFile::remove(path);
 }
 
-QString SessionStore::lastActiveSessionId() const
+QString SessionStore::lastActiveSessionId(const QString &workspace) const
 {
     QFile f(stateFilePath());
     if (!f.open(QIODevice::ReadOnly)) {
@@ -278,20 +296,53 @@ QString SessionStore::lastActiveSessionId() const
     if (!doc.isObject()) {
         return QString();
     }
-    return sanitizeId(doc.object().value(QStringLiteral("last_session_id")).toString());
+    const QJsonObject obj = doc.object();
+    const QString normWs = normalizeWorkspaceKey(workspace);
+    if (!normWs.isEmpty()) {
+        const QJsonObject byWs = obj.value(QStringLiteral("last_by_workspace")).toObject();
+        const QString wsId = sanitizeId(byWs.value(normWs).toString());
+        if (!wsId.isEmpty() && QFile::exists(sessionFilePath(wsId))) {
+            return wsId;
+        }
+        return QString();
+    }
+    const QString globalId = sanitizeId(obj.value(QStringLiteral("last_session_id")).toString());
+    return (!globalId.isEmpty() && QFile::exists(sessionFilePath(globalId))) ? globalId : QString();
 }
 
-void SessionStore::setLastActiveSessionId(const QString &id) const
+void SessionStore::setLastActiveSessionId(const QString &id, const QString &workspace) const
 {
     QDir().mkpath(m_dir);
-    QSaveFile f(stateFilePath());
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    QJsonObject obj;
+    {
+        QFile rf(stateFilePath());
+        if (rf.open(QIODevice::ReadOnly)) {
+            const QJsonDocument doc = QJsonDocument::fromJson(rf.readAll());
+            if (doc.isObject()) {
+                obj = doc.object();
+            }
+        }
+    }
+
+    const QString safeId = sanitizeId(id);
+    const QString normWs = normalizeWorkspaceKey(workspace);
+    if (!normWs.isEmpty()) {
+        QJsonObject byWs = obj.value(QStringLiteral("last_by_workspace")).toObject();
+        if (safeId.isEmpty()) {
+            byWs.remove(normWs);
+        } else {
+            byWs.insert(normWs, safeId);
+        }
+        obj.insert(QStringLiteral("last_by_workspace"), byWs);
+    }
+    obj.insert(QStringLiteral("last_session_id"), safeId);
+
+    QSaveFile wf(stateFilePath());
+    if (!wf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         return;
     }
-    QJsonObject obj;
-    obj.insert(QStringLiteral("last_session_id"), sanitizeId(id));
-    f.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
-    f.commit();
+    wf.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    wf.commit();
 }
 
 QString SessionStore::generateSessionId()
