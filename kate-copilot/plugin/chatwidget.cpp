@@ -376,7 +376,7 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
     connect(&m_selectionRefreshTimer, &QTimer::timeout, this, &ChatWidget::refreshSelectionStatus);
 
     m_renderTimer.setSingleShot(true);
-    m_renderTimer.setInterval(45);
+    m_renderTimer.setInterval(105);
     connect(&m_renderTimer, &QTimer::timeout, this, [this]() {
         if (m_streaming && m_streamDocReady) {
             flushStreamingDelta();
@@ -384,6 +384,46 @@ ChatWidget::ChatWidget(KateCopilotPlugin *plugin,
             renderConversation(false);
         }
     });
+
+    // Smooth 60 FPS ease-out scroll glide while following live streaming output
+    m_smoothScrollTimer.setInterval(16);
+    connect(&m_smoothScrollTimer, &QTimer::timeout, this, [this]() {
+        auto *bar = m_transcript ? m_transcript->verticalScrollBar() : nullptr;
+        if (!bar || !m_smoothScrollActive) {
+            m_smoothScrollTimer.stop();
+            return;
+        }
+        const int target = bar->maximum();
+        const int cur = bar->value();
+        const int diff = target - cur;
+        if (diff <= 2) {
+            m_programmaticScroll = true;
+            bar->setValue(target);
+            m_programmaticScroll = false;
+            m_smoothScrollActive = false;
+            m_smoothScrollTimer.stop();
+            return;
+        }
+        const int step = qMax(2, static_cast<int>(diff * 0.28 + 0.5));
+        m_programmaticScroll = true;
+        bar->setValue(qMin(target, cur + step));
+        m_programmaticScroll = false;
+    });
+
+    if (auto *bar = m_transcript->verticalScrollBar()) {
+        connect(bar, &QScrollBar::valueChanged, this, [this](int val) {
+            if (!m_programmaticScroll && m_smoothScrollActive) {
+                if (auto *b = m_transcript->verticalScrollBar(); b && val < b->maximum() - 8) {
+                    m_smoothScrollActive = false;
+                    m_smoothScrollTimer.stop();
+                }
+            }
+        });
+        connect(bar, &QScrollBar::sliderPressed, this, [this]() {
+            m_smoothScrollActive = false;
+            m_smoothScrollTimer.stop();
+        });
+    }
 
     m_copyFeedbackTimer.setSingleShot(true);
     m_copyFeedbackTimer.setInterval(1500);
@@ -1323,10 +1363,7 @@ void ChatWidget::onClearChat()
         setStreamingUi(false);
     }
     m_renderTimer.stop();
-    m_streamDocReady = false;
-    m_streamVisibleInserted = 0;
-    m_streamLastStatusText.clear();
-    m_streamStatusBlockNumber = -1;
+    resetStreamingState();
     m_copyFeedbackTimer.stop();
     m_copiedBlockIndex = -1;
     m_history.clear();
@@ -1512,10 +1549,7 @@ void ChatWidget::onSendOrStop()
     if (m_streaming) {
         m_renderTimer.stop();
         m_client->cancelChatStream();
-        m_streamDocReady = false;
-        m_streamVisibleInserted = 0;
-        m_streamLastStatusText.clear();
-        m_streamStatusBlockNumber = -1;
+        resetStreamingState();
         setStreamingUi(false);
         updateContextFooter();
         renderConversation(false);
@@ -1558,22 +1592,99 @@ void ChatWidget::onSendOrStop()
 
     const QString modelTag = m_modelCombo ? m_modelCombo->currentText().trimmed() : QString();
     m_history.append({QStringLiteral("assistant"), QString(), {}, modelTag});
-    m_streamDocReady = false;
-    m_streamVisibleInserted = 0;
-    m_streamLastStatusText.clear();
-    m_streamStatusBlockNumber = -1;
+    resetStreamingState();
     setStreamingUi(true);
     renderConversation(true);
 
     m_client->startChatStream(messages, ctx);
 }
 
+void ChatWidget::resetStreamingState()
+{
+    m_streamDocReady = false;
+    m_streamCommittedChars = 0;
+    m_streamLiveRow = -1;
+    m_streamLastTailHtml.clear();
+    m_smoothScrollActive = false;
+    m_smoothScrollTimer.stop();
+}
+
+void ChatWidget::startSmoothScrollToBottom()
+{
+    auto *bar = m_transcript ? m_transcript->verticalScrollBar() : nullptr;
+    if (!bar) {
+        return;
+    }
+    const int diff = bar->maximum() - bar->value();
+    if (diff <= 4) {
+        m_programmaticScroll = true;
+        bar->setValue(bar->maximum());
+        m_programmaticScroll = false;
+        m_smoothScrollActive = false;
+        m_smoothScrollTimer.stop();
+        return;
+    }
+    m_smoothScrollActive = true;
+    if (!m_smoothScrollTimer.isActive()) {
+        m_smoothScrollTimer.start();
+    }
+}
+
+namespace {
+
+void populateStreamCell(QTextTableCell cell,
+                        const QString &innerHtml,
+                        const KateCopilotUI::EditorPalette &ep,
+                        bool isTailRow)
+{
+    if (!cell.isValid()) {
+        return;
+    }
+    QTextTableCellFormat cellFmt = cell.format().toTableCellFormat();
+    cellFmt.setBorder(0.0);
+    cellFmt.setBorderStyle(QTextFrameFormat::BorderStyle_None);
+    cellFmt.setLeftPadding(11.0);
+    cellFmt.setRightPadding(11.0);
+    cellFmt.setTopPadding(0.0);
+    cellFmt.setBottomPadding(isTailRow ? 9.0 : 2.0);
+    cellFmt.setBackground(ep.cardBg);
+    cell.setFormat(cellFmt);
+
+    const QString wrapped = QStringLiteral("<div style=\"font-size:13px; color:%1;\">%2</div>")
+                                .arg(ep.editorFg.name(), innerHtml);
+    QTextCursor cur = cell.firstCursorPosition();
+    cur.insertHtml(wrapped);
+
+    // Collapse empty spacer blocks Qt inserts around nested <table> elements inside a cell
+    const QTextBlock firstBlk = cell.firstCursorPosition().block();
+    const QTextBlock lastBlk = cell.lastCursorPosition().block();
+    auto shrinkEmptyBlock = [](const QTextBlock &blk) {
+        if (blk.isValid() && blk.text().isEmpty() && blk.length() <= 1) {
+            QTextCursor c(blk);
+            QTextBlockFormat bf = blk.blockFormat();
+            bf.setTopMargin(0.0);
+            bf.setBottomMargin(0.0);
+            bf.setLineHeight(1.0, QTextBlockFormat::FixedHeight);
+            c.setBlockFormat(bf);
+            QTextCharFormat cf;
+            cf.setFontPointSize(1.0);
+            c.setCharFormat(cf);
+        }
+    };
+    if (firstBlk != lastBlk) {
+        shrinkEmptyBlock(firstBlk);
+        shrinkEmptyBlock(lastBlk);
+    }
+}
+
+} // namespace
+
 void ChatWidget::initStreamingInDocument()
 {
     m_streamDocReady = false;
-    m_streamVisibleInserted = 0;
-    m_streamLastStatusText = QStringLiteral("Thinking…");
-    m_streamStatusBlockNumber = -1;
+    m_streamCommittedChars = 0;
+    m_streamLiveRow = -1;
+    m_streamLastTailHtml.clear();
 
     QTextDocument *doc = m_transcript ? m_transcript->document() : nullptr;
     if (!doc || !doc->rootFrame()) {
@@ -1587,20 +1698,11 @@ void ChatWidget::initStreamingInDocument()
             lastTable = tbl;
         }
     }
-    if (!lastTable || lastTable->rows() <= 0 || lastTable->columns() <= 0) {
+    if (!lastTable || lastTable->rows() < 2 || lastTable->columns() != 1) {
         return;
     }
 
-    const QTextTableCell cell = lastTable->cellAt(lastTable->rows() - 1, lastTable->columns() - 1);
-    if (!cell.isValid()) {
-        return;
-    }
-
-    const QTextBlock lastBlk = cell.lastCursorPosition().block();
-    if (!lastBlk.isValid()) {
-        return;
-    }
-    m_streamStatusBlockNumber = lastBlk.blockNumber();
+    m_streamLiveRow = lastTable->rows() - 1;
     m_streamDocReady = true;
 }
 
@@ -1622,130 +1724,119 @@ void ChatWidget::flushStreamingDelta()
             lastTable = tbl;
         }
     }
-    if (!lastTable || lastTable->rows() <= 0 || lastTable->columns() <= 0) {
-        return;
-    }
-    const QTextTableCell cell = lastTable->cellAt(lastTable->rows() - 1, lastTable->columns() - 1);
-    if (!cell.isValid()) {
+    if (!lastTable || m_streamLiveRow < 1 || m_streamLiveRow >= lastTable->rows()) {
         return;
     }
 
-    // Separate <think>...</think> reasoning from visible streaming text in O(N) without regex churn
-    const QString &raw = m_history.last().content;
-    QString visible;
-    visible.reserve(raw.size());
-    int thinkWords = 0;
-    bool inThink = false;
+    const int turnIdx = m_history.size() - 1;
+    const ChatTurn &turn = m_history.last();
+    const QString &raw = turn.content;
+    const auto ep = KateCopilotUI::EditorPalette::fromEditor(palette());
+    const QString fallbackLang = activeEditorLanguage();
 
-    int pos = 0;
-    const int n = raw.size();
-    while (pos < n) {
-        if (!inThink) {
-            const int openIdx = raw.indexOf(QLatin1String("<think>"), pos);
-            if (openIdx < 0) {
-                visible.append(QStringView(raw).mid(pos));
-                break;
-            }
-            visible.append(QStringView(raw).mid(pos, openIdx - pos));
-            pos = openIdx + 7;
-            inThink = true;
+    // 1. Find any newly completed top-level Markdown blocks that can be locked permanently
+    const int newCommittedEnd = KateCopilotUI::findCommittedMarkdownEnd(raw, m_streamCommittedChars);
+    const bool hasNewCommit = newCommittedEnd > m_streamCommittedChars;
+    const QString tailRaw = raw.mid(newCommittedEnd);
+
+    // 2. Render ONLY the live trailing incomplete block with streaming stabilization
+    QString tailHtml;
+    if (tailRaw.trimmed().isEmpty()) {
+        if (newCommittedEnd == 0) {
+            tailHtml = QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">Thinking…</p>")
+                           .arg(ep.mutedFg.name());
         } else {
-            const int closeIdx = raw.indexOf(QLatin1String("</think>"), pos);
-            const QStringView seg = (closeIdx < 0) ? QStringView(raw).mid(pos) : QStringView(raw).mid(pos, closeIdx - pos);
-            bool inWord = false;
-            for (QChar ch : seg) {
-                if (!ch.isSpace()) {
-                    if (!inWord) {
-                        ++thinkWords;
-                        inWord = true;
-                    }
-                } else {
-                    inWord = false;
-                }
-            }
-            if (closeIdx < 0) {
-                break;
-            }
-            pos = closeIdx + 8;
-            inThink = false;
+            tailHtml = QStringLiteral("<p style=\"margin:2px 0;\"><span style=\"color:%1;\">▍</span></p>")
+                           .arg(ep.accent.name());
+        }
+    } else {
+        const QString stabilized = KateCopilotUI::stabilizeStreamingTail(tailRaw);
+        if (stabilized.trimmed().isEmpty()) {
+            tailHtml = (newCommittedEnd == 0)
+                ? QStringLiteral("<p style=\"margin:2px 0; color:%1; font-style:italic;\">Thinking…</p>").arg(ep.mutedFg.name())
+                : QStringLiteral("<p style=\"margin:2px 0;\"><span style=\"color:%1;\">▍</span></p>").arg(ep.accent.name());
+        } else {
+            QStringList dummyBlocks;
+            tailHtml = KateCopilotUI::renderMarkdownToHtml(
+                stabilized, ep, dummyBlocks, -1, fallbackLang, turnIdx, turn.expandThinking, /*isStreaming=*/true);
         }
     }
 
-    // Trim leading blank lines emitted right after </think> so the card starts cleanly
-    int lead = 0;
-    while (lead < visible.size() && (visible.at(lead) == QLatin1Char('\n') || visible.at(lead) == QLatin1Char('\r'))) {
-        ++lead;
-    }
-    if (lead > 0) {
-        visible = visible.mid(lead);
+    if (!hasNewCommit && tailHtml == m_streamLastTailHtml) {
+        return;
     }
 
     auto *bar = m_transcript->verticalScrollBar();
-    const bool wasAtBottom = !bar || (bar->maximum() - bar->value() <= 40);
-    const auto ep = KateCopilotUI::EditorPalette::fromEditor(palette());
+    const int prevScroll = bar ? bar->value() : 0;
+    const bool wasAtBottom = !bar || m_smoothScrollActive || (bar->maximum() - bar->value() <= 48);
 
-    // 1. Update single-line reasoning/thinking status in place (zero layout jump!)
-    QString desiredStatus;
-    if (thinkWords > 0) {
-        desiredStatus = inThink
-            ? QStringLiteral("▸ Reasoning… (%1 words)").arg(thinkWords)
-            : QStringLiteral("▸ Reasoning (%1 words)").arg(thinkWords);
-    } else if (visible.isEmpty()) {
-        desiredStatus = QStringLiteral("Thinking…");
+    QWidget *vp = m_transcript->viewport();
+    if (vp) {
+        vp->setUpdatesEnabled(false);
     }
 
-    if (desiredStatus != m_streamLastStatusText && m_streamStatusBlockNumber >= 0) {
-        const QTextBlock statusBlk = doc->findBlockByNumber(m_streamStatusBlockNumber);
-        if (statusBlk.isValid()) {
-            QTextCursor sc(statusBlk);
-            sc.movePosition(QTextCursor::StartOfBlock);
-            sc.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
-            QFont sFont = m_transcript->font();
-            sFont.setPixelSize(12);
-            sFont.setItalic(true);
-            QTextCharFormat sfmt;
-            sfmt.setFont(sFont);
-            sfmt.setForeground(ep.mutedFg);
-            sc.insertText(desiredStatus, sfmt);
-            m_streamLastStatusText = desiredStatus;
+    // 3. Atomic in-place row update: NEVER touches earlier messages or previously committed blocks!
+    m_programmaticScroll = true;
+    QTextCursor editCur(doc);
+    editCur.beginEditBlock();
+    if (hasNewCommit) {
+        const QString committedSlice = raw.mid(m_streamCommittedChars, newCommittedEnd - m_streamCommittedChars);
+        const QString committedHtml = KateCopilotUI::renderMarkdownToHtml(
+            committedSlice, ep, m_codeBlocks, m_copiedBlockIndex, fallbackLang, turnIdx, turn.expandThinking, /*isStreaming=*/false);
+
+        if (!committedHtml.trimmed().isEmpty()) {
+            lastTable->removeRows(m_streamLiveRow, 1);
+            lastTable->appendRows(1);
+            populateStreamCell(lastTable->cellAt(m_streamLiveRow, 0), committedHtml, ep, /*isTailRow=*/false);
+            ++m_streamLiveRow;
+
+            lastTable->appendRows(1);
+            populateStreamCell(lastTable->cellAt(m_streamLiveRow, 0), tailHtml, ep, /*isTailRow=*/true);
+        } else {
+            lastTable->removeRows(m_streamLiveRow, 1);
+            lastTable->appendRows(1);
+            populateStreamCell(lastTable->cellAt(m_streamLiveRow, 0), tailHtml, ep, /*isTailRow=*/true);
         }
+        m_streamCommittedChars = newCommittedEnd;
+    } else {
+        lastTable->removeRows(m_streamLiveRow, 1);
+        lastTable->appendRows(1);
+        populateStreamCell(lastTable->cellAt(m_streamLiveRow, 0), tailHtml, ep, /*isTailRow=*/true);
     }
+    editCur.endEditBlock();
+    m_streamLastTailHtml = tailHtml;
 
-    // 2. Append ONLY newly arrived visible characters directly at the end of the assistant card cell (no setHtml!)
-    if (visible.size() > m_streamVisibleInserted) {
-        const QString chunk = visible.mid(m_streamVisibleInserted);
-        QTextCursor cur = cell.lastCursorPosition();
-        QFont bFont = m_transcript->font();
-        bFont.setPixelSize(13);
-        bFont.setItalic(false);
-        bFont.setWeight(QFont::Normal);
-        QTextCharFormat bodyFmt;
-        bodyFmt.setFont(bFont);
-        bodyFmt.setForeground(ep.editorFg);
-
-        if (m_streamVisibleInserted == 0) {
-            if (!m_streamLastStatusText.isEmpty()) {
-                QTextBlockFormat bf;
-                bf.setTopMargin(6.0);
-                cur.insertBlock(bf, bodyFmt);
-            } else {
-                // Status block was cleared ("Thinking…" -> ""), reuse it for body text and detach status tracking
-                m_streamStatusBlockNumber = -1;
-                cur.setCharFormat(bodyFmt);
-            }
-        }
-        cur.insertText(chunk, bodyFmt);
-        m_streamVisibleInserted = visible.size();
+    if (QAbstractTextDocumentLayout *docLayout = doc->documentLayout()) {
+        (void)docLayout->documentSize();
+    }
+    if (bar) {
+        bar->setValue(qMin(prevScroll, bar->maximum()));
+    }
+    m_programmaticScroll = false;
+    if (vp) {
+        vp->setUpdatesEnabled(true);
+        vp->update();
     }
 
     if (wasAtBottom && bar) {
-        bar->setValue(bar->maximum());
+        startSmoothScrollToBottom();
     }
 }
 
 void ChatWidget::scheduleStreamingRender()
 {
     if (!m_renderTimer.isActive()) {
+        // Calm cadence: 180ms while inside <think>, 105ms for live rich Markdown
+        int intervalMs = 105;
+        if (!m_history.isEmpty() && m_history.last().role == QStringLiteral("assistant")) {
+            const QString &raw = m_history.last().content;
+            const int lastOpen = raw.lastIndexOf(QLatin1String("<think>"));
+            const int lastClose = raw.lastIndexOf(QLatin1String("</think>"));
+            if (lastOpen >= 0 && lastOpen > lastClose) {
+                intervalMs = 180;
+            }
+        }
+        m_renderTimer.setInterval(intervalMs);
         m_renderTimer.start();
     }
 }
@@ -1770,10 +1861,7 @@ void ChatWidget::onChatFinished()
         return;
     }
     m_renderTimer.stop();
-    m_streamDocReady = false;
-    m_streamVisibleInserted = 0;
-    m_streamLastStatusText.clear();
-    m_streamStatusBlockNumber = -1;
+    resetStreamingState();
     setStreamingUi(false);
     updateContextFooter();
     renderConversation(false);
@@ -1798,10 +1886,7 @@ void ChatWidget::onChatError(const QString &error)
         return;
     }
     m_renderTimer.stop();
-    m_streamDocReady = false;
-    m_streamVisibleInserted = 0;
-    m_streamLastStatusText.clear();
-    m_streamStatusBlockNumber = -1;
+    resetStreamingState();
     setStreamingUi(false);
     if (!m_history.isEmpty() && m_history.last().role == QStringLiteral("assistant") && m_history.last().content.isEmpty()) {
         m_history.removeLast();
@@ -1812,12 +1897,12 @@ void ChatWidget::onChatError(const QString &error)
 
 void ChatWidget::renderConversation(bool forceScrollBottom)
 {
-    m_streamDocReady = false;
-    m_streamStatusBlockNumber = -1;
+    const bool wasGlidingBottom = m_smoothScrollActive;
+    resetStreamingState();
 
     auto *bar = m_transcript->verticalScrollBar();
     const int prevScroll = bar ? bar->value() : 0;
-    const bool wasAtBottom = !bar || (bar->maximum() - bar->value() <= 40);
+    const bool wasAtBottom = !bar || wasGlidingBottom || (bar->maximum() - bar->value() <= 48);
 
     m_codeBlocks.clear();
     const auto ep = KateCopilotUI::EditorPalette::fromEditor(palette());
@@ -1942,15 +2027,29 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
                     modelPill = QStringLiteral("&nbsp;&nbsp;<span style=\"font-weight:400; color:%1;\">%2</span>")
                                     .arg(mutedCol, turn.modelLabel.toHtmlEscaped());
                 }
-                html.append(QStringLiteral(
-                                "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
-                                "style=\"margin-top:6px; margin-bottom:8px; border:1px solid %1; background-color:%2;\">"
-                                "<tr><td style=\"padding:9px 11px;\">"
-                                "<div style=\"margin-bottom:5px; font-size:11px; font-weight:700; color:%3;\">"
-                                "<img src=\"copilot-icon://bot\" width=\"13\" height=\"13\" style=\"vertical-align:middle;\"/>&nbsp; COPILOT%4</div>"
-                                "<div style=\"color:%5;\">%6</div>"
-                                "</td></tr></table>")
-                                .arg(asstBorder, asstBg, badgeCol, modelPill, ep.editorFg.name(), body));
+                if (isActiveStreamingTurn) {
+                    // 2-row streaming card: Row 0 = immutable header, Row 1+ = committed blocks & live tail
+                    html.append(QStringLiteral(
+                                    "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
+                                    "style=\"margin-top:6px; margin-bottom:8px; border:1px solid %1; background-color:%2;\">"
+                                    "<tr><td style=\"padding:9px 11px 4px 11px; border:0;\">"
+                                    "<div style=\"font-size:11px; font-weight:700; color:%3;\">"
+                                    "<img src=\"copilot-icon://bot\" width=\"13\" height=\"13\" style=\"vertical-align:middle;\"/>&nbsp; COPILOT%4</div>"
+                                    "</td></tr>"
+                                    "<tr><td style=\"padding:0px 11px 9px 11px; border:0; color:%5;\">%6</td></tr>"
+                                    "</table>")
+                                    .arg(asstBorder, asstBg, badgeCol, modelPill, ep.editorFg.name(), body));
+                } else {
+                    html.append(QStringLiteral(
+                                    "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
+                                    "style=\"margin-top:6px; margin-bottom:8px; border:1px solid %1; background-color:%2;\">"
+                                    "<tr><td style=\"padding:9px 11px;\">"
+                                    "<div style=\"margin-bottom:5px; font-size:11px; font-weight:700; color:%3;\">"
+                                    "<img src=\"copilot-icon://bot\" width=\"13\" height=\"13\" style=\"vertical-align:middle;\"/>&nbsp; COPILOT%4</div>"
+                                    "<div style=\"color:%5;\">%6</div>"
+                                    "</td></tr></table>")
+                                    .arg(asstBorder, asstBg, badgeCol, modelPill, ep.editorFg.name(), body));
+                }
             } else {
                 html.append(QStringLiteral(
                                 "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" "
@@ -1983,11 +2082,13 @@ void ChatWidget::renderConversation(bool forceScrollBottom)
         }
     }
     if (bar) {
+        m_programmaticScroll = true;
         if (forceScrollBottom || wasAtBottom) {
             bar->setValue(bar->maximum());
         } else {
             bar->setValue(qMin(prevScroll, bar->maximum()));
         }
+        m_programmaticScroll = false;
     }
     if (vp) {
         vp->setUpdatesEnabled(true);

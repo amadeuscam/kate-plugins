@@ -437,14 +437,17 @@ QString renderCodeBlockCard(const QString &code,
         ? QStringLiteral("1 line")
         : QStringLiteral("%1 lines").arg(lineCount);
 
-    const QString highlighted = highlightCodeToHtml(code, cleanedLang, pal, fallbackCodeLanguage);
+    QString highlighted = highlightCodeToHtml(code, cleanedLang, pal, fallbackCodeLanguage);
+    if (isStreamingUnclosed) {
+        highlighted.append(QStringLiteral("<span style=\"color:%1;\">▍</span>").arg(cssHex(pal.accent)));
+    }
     const QString monoCss = monoFontFamilyCss(pal.monoFont);
     const int codePt = qBound(9, pal.monoFont.pointSize() > 0 ? pal.monoFont.pointSize() - 1 : 10, 13);
 
     QString actionsHtml;
     if (isStreamingUnclosed) {
-        actionsHtml = QStringLiteral("<span style=\"color:%1; font-style:italic;\">writing…</span>")
-                          .arg(cssHex(pal.mutedFg));
+        actionsHtml = QStringLiteral("<span style=\"color:%1;\">●</span>&nbsp;<span style=\"color:%2; font-style:italic;\">streaming…</span>")
+                          .arg(cssHex(pal.accent), cssHex(pal.mutedFg));
     } else {
         const QString copyText = isCopied ? QStringLiteral("✓ Copied") : QStringLiteral("Copy");
         const QString copyColor = isCopied ? cssHex(pal.successFg) : cssHex(pal.mutedFg);
@@ -658,13 +661,348 @@ QString highlightCodeToHtml(const QString &code,
     return plain.toHtmlEscaped();
 }
 
+int findCommittedMarkdownEnd(const QString &markdown, int startOffset)
+{
+    const int len = markdown.size();
+    if (startOffset < 0) {
+        startOffset = 0;
+    }
+    if (startOffset >= len) {
+        return len;
+    }
+
+    static const QRegularExpression fenceOpenRe(QStringLiteral("^\\s{0,3}(`{3,}|~{3,})\\s*([^`]*)$"));
+    static const QRegularExpression headingRe(QStringLiteral("^\\s{0,3}(#{1,6})\\s+(.+?)\\s*#*$"));
+    static const QRegularExpression hrRe(QStringLiteral("^\\s{0,3}([-*_])(?:\\s*\\1){2,}\\s*$"));
+    static const QRegularExpression ulRe(QStringLiteral("^(\\s*)[-*+•]\\s+(.*)$"));
+    static const QRegularExpression olRe(QStringLiteral("^(\\s*)\\d+[.)]\\s+(.*)$"));
+    static const QRegularExpression quoteRe(QStringLiteral("^\\s{0,3}>\\s?(.*)$"));
+
+    struct LineSpan {
+        int start = 0;
+        int nextStart = 0;
+        bool hasNewline = false;
+        QString text;
+    };
+
+    QVector<LineSpan> lines;
+    int p = startOffset;
+    while (p < len) {
+        const int nl = markdown.indexOf(QLatin1Char('\n'), p);
+        LineSpan sp;
+        sp.start = p;
+        if (nl < 0) {
+            sp.nextStart = len;
+            sp.hasNewline = false;
+            sp.text = markdown.mid(p);
+            if (sp.text.endsWith(QLatin1Char('\r'))) {
+                sp.text.chop(1);
+            }
+            lines.append(sp);
+            break;
+        }
+        int contentEnd = nl;
+        if (contentEnd > p && markdown.at(contentEnd - 1) == QLatin1Char('\r')) {
+            --contentEnd;
+        }
+        sp.nextStart = nl + 1;
+        sp.hasNewline = true;
+        sp.text = markdown.mid(p, contentEnd - p);
+        lines.append(sp);
+        p = nl + 1;
+    }
+
+    // Only lines terminated by '\n' can be safely committed (except a closed </think> block)
+    int completeCount = lines.size();
+    while (completeCount > 0 && !lines.at(completeCount - 1).hasNewline) {
+        --completeCount;
+    }
+
+    int committed = startOffset;
+    int i = 0;
+    while (i < lines.size()) {
+        const LineSpan &cur = lines.at(i);
+        const QString trimmed = cur.text.trimmed();
+
+        // 0. Blank lines
+        if (trimmed.isEmpty()) {
+            if (!cur.hasNewline) {
+                break;
+            }
+            committed = cur.nextStart;
+            ++i;
+            continue;
+        }
+
+        // 1. <think> ... </think> block (commit as soon as </think> arrives!)
+        if (trimmed.startsWith(QStringLiteral("<think>"))) {
+            const int closePos = markdown.indexOf(QStringLiteral("</think>"), cur.start);
+            if (closePos < 0) {
+                break; // Still streaming reasoning
+            }
+            int afterClose = closePos + 8;
+            while (afterClose < len && (markdown.at(afterClose) == QLatin1Char(' ') || markdown.at(afterClose) == QLatin1Char('\t'))) {
+                ++afterClose;
+            }
+            if (afterClose < len && markdown.at(afterClose) == QLatin1Char('\r')) {
+                ++afterClose;
+            }
+            if (afterClose < len && markdown.at(afterClose) == QLatin1Char('\n')) {
+                ++afterClose;
+            }
+            committed = afterClose;
+            // Advance line index past afterClose
+            while (i < lines.size() && lines.at(i).nextStart <= afterClose) {
+                ++i;
+            }
+            if (i < lines.size() && lines.at(i).start < afterClose) {
+                // Remaining text on the same line after </think> — re-anchor via recursion on remainder
+                return findCommittedMarkdownEnd(markdown, afterClose);
+            }
+            continue;
+        }
+
+        if (i >= completeCount) {
+            break;
+        }
+
+        // 2. Fenced code block
+        if (const auto fm = fenceOpenRe.match(cur.text); fm.hasMatch()) {
+            const QString fenceChars = fm.captured(1);
+            const QChar fenceChar = fenceChars.at(0);
+            const int fenceLen = fenceChars.size();
+            int j = i + 1;
+            bool closed = false;
+            while (j < completeCount) {
+                const QString jt = lines.at(j).text.trimmed();
+                if (jt.size() >= fenceLen
+                    && std::all_of(jt.cbegin(), jt.cend(), [fenceChar](QChar ch) { return ch == fenceChar; })) {
+                    closed = true;
+                    break;
+                }
+                ++j;
+            }
+            if (!closed) {
+                break;
+            }
+            committed = lines.at(j).nextStart;
+            i = j + 1;
+            continue;
+        }
+
+        // 3. Heading or Horizontal Rule (single complete line)
+        if (headingRe.match(cur.text).hasMatch() || hrRe.match(cur.text).hasMatch()) {
+            committed = cur.nextStart;
+            ++i;
+            continue;
+        }
+
+        // 4. Markdown Table (commit only once terminated by a blank or non-table complete line)
+        if (cur.text.contains(QLatin1Char('|'))) {
+            if (i + 1 >= completeCount) {
+                break; // Wait to see if next line is a |---| table separator
+            }
+            if (isTableSeparatorLine(lines.at(i + 1).text)) {
+                int j = i + 2;
+                while (j < completeCount
+                       && !lines.at(j).text.trimmed().isEmpty()
+                       && lines.at(j).text.contains(QLatin1Char('|'))) {
+                    ++j;
+                }
+                if (j >= completeCount) {
+                    break; // Table still receiving rows
+                }
+                committed = lines.at(j - 1).nextStart;
+                i = j;
+                continue;
+            }
+        }
+
+        // 5. Blockquote (commit once terminated by a blank or non-quote line)
+        if (quoteRe.match(cur.text).hasMatch()) {
+            int j = i + 1;
+            while (j < completeCount && quoteRe.match(lines.at(j).text).hasMatch()) {
+                ++j;
+            }
+            if (j >= completeCount) {
+                break;
+            }
+            committed = lines.at(j - 1).nextStart;
+            i = j;
+            continue;
+        }
+
+        // 6. Unordered / Ordered List (commit once terminated by blank line or different block)
+        if (ulRe.match(cur.text).hasMatch() || olRe.match(cur.text).hasMatch()) {
+            const bool isUl = ulRe.match(cur.text).hasMatch();
+            int j = i + 1;
+            while (j < completeCount) {
+                const QString &lt = lines.at(j).text;
+                if (lt.trimmed().isEmpty()) {
+                    break;
+                }
+                const bool matchesSameList = isUl ? ulRe.match(lt).hasMatch() : olRe.match(lt).hasMatch();
+                const bool isContinuation = lt.startsWith(QStringLiteral("  "))
+                    && !fenceOpenRe.match(lt).hasMatch()
+                    && !headingRe.match(lt).hasMatch()
+                    && !ulRe.match(lt).hasMatch()
+                    && !olRe.match(lt).hasMatch();
+                if (!matchesSameList && !isContinuation) {
+                    break;
+                }
+                ++j;
+            }
+            if (j >= completeCount) {
+                break;
+            }
+            committed = lines.at(j - 1).nextStart;
+            i = j;
+            continue;
+        }
+
+        // 7. Normal paragraph (commit once terminated by blank line or start of a new block)
+        int j = i + 1;
+        while (j < completeCount) {
+            const QString &lt = lines.at(j).text;
+            if (lt.trimmed().isEmpty()
+                || lt.trimmed().startsWith(QStringLiteral("<think>"))
+                || fenceOpenRe.match(lt).hasMatch()
+                || headingRe.match(lt).hasMatch()
+                || hrRe.match(lt).hasMatch()
+                || quoteRe.match(lt).hasMatch()
+                || ulRe.match(lt).hasMatch()
+                || olRe.match(lt).hasMatch()
+                || (j + 1 < completeCount && lt.contains(QLatin1Char('|')) && isTableSeparatorLine(lines.at(j + 1).text))) {
+                break;
+            }
+            ++j;
+        }
+        if (j >= completeCount) {
+            break; // Current paragraph still streaming
+        }
+        committed = lines.at(j - 1).nextStart;
+        i = j;
+    }
+
+    return committed;
+}
+
+QString stabilizeStreamingTail(const QString &tailMarkdown)
+{
+    if (tailMarkdown.isEmpty()) {
+        return QString();
+    }
+
+    QString norm = tailMarkdown;
+    norm.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    norm.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+
+    const QString trimmedAll = norm.trimmed();
+    // Active <think> block already uses a constant-height 3-line rolling card
+    if (trimmedAll.startsWith(QStringLiteral("<think>")) && !trimmedAll.contains(QStringLiteral("</think>"))) {
+        return norm;
+    }
+
+    static const QRegularExpression fenceOpenRe(QStringLiteral("^\\s{0,3}(`{3,}|~{3,})\\s*([^`]*)$"));
+    QStringList lines = norm.split(QLatin1Char('\n'));
+
+    // Find first non-empty line
+    int firstNonEmpty = 0;
+    while (firstNonEmpty < lines.size() && lines.at(firstNonEmpty).trimmed().isEmpty()) {
+        ++firstNonEmpty;
+    }
+    if (firstNonEmpty >= lines.size()) {
+        return QString();
+    }
+
+    // Active unclosed fenced code block: strip a partial closing fence line like "``" or "~~" at the very bottom
+    if (const auto fm = fenceOpenRe.match(lines.at(firstNonEmpty)); fm.hasMatch()) {
+        const QChar fc = fm.captured(1).at(0);
+        if (lines.size() > firstNonEmpty + 1) {
+            const QString lastTrim = lines.last().trimmed();
+            if (!lastTrim.isEmpty() && lastTrim.size() < fm.captured(1).size()
+                && std::all_of(lastTrim.cbegin(), lastTrim.cend(), [fc](QChar ch) { return ch == fc; })) {
+                lines.removeLast();
+            }
+        }
+        return lines.join(QLatin1Char('\n'));
+    }
+
+    // Drop half-typed structural prefixes on the very last line so they don't flash raw before resolving
+    const QString lastTrim = lines.last().trimmed();
+    static const QRegularExpression bareHeadingOrFenceRe(QStringLiteral("^(#{1,6}|`{1,3}|~{1,3}|>|[-*+])$"));
+    static const QRegularExpression partialTableSepRe(QStringLiteral("^\\|?[\\s:\\-|]+$"));
+    if (bareHeadingOrFenceRe.match(lastTrim).hasMatch()) {
+        lines.removeLast();
+        if (lines.isEmpty()) {
+            return QString();
+        }
+    } else if (lines.size() >= 2
+               && lines.at(lines.size() - 2).contains(QLatin1Char('|'))
+               && !isTableSeparatorLine(lines.last())
+               && partialTableSepRe.match(lastTrim).hasMatch()
+               && (lastTrim.contains(QLatin1Char('-')) || lastTrim == QStringLiteral("|"))) {
+        // Hold partial "|---" separator line until complete
+        lines.removeLast();
+    }
+
+    // Stabilize unclosed inline formatting on the last non-empty line so **bold** and `code` never snap
+    int lastIdx = lines.size() - 1;
+    while (lastIdx >= 0 && lines.at(lastIdx).trimmed().isEmpty()) {
+        --lastIdx;
+    }
+    if (lastIdx >= 0) {
+        QString line = lines.at(lastIdx);
+        // Strip bare trailing unclosed openers (e.g. "word **" or "word `" or "word ~~")
+        static const QRegularExpression danglingOpenerRe(QStringLiteral("(^|\\s)(\\*\\*\\*|\\*\\*|\\*|~~|`)$"));
+        line.remove(danglingOpenerRe);
+
+        // Count backticks to see if we're inside an open inline code span
+        int backticks = 0;
+        for (QChar ch : std::as_const(line)) {
+            if (ch == QLatin1Char('`')) {
+                ++backticks;
+            }
+        }
+        if (backticks % 2 == 1) {
+            line.append(QLatin1Char('`'));
+        } else {
+            // Outside backticks, auto-close unclosed **bold** or ~~strike~~
+            bool inCode = false;
+            int boldCount = 0;
+            int strikeCount = 0;
+            for (int k = 0; k < line.size(); ++k) {
+                if (line.at(k) == QLatin1Char('`')) {
+                    inCode = !inCode;
+                } else if (!inCode && k + 1 < line.size() && line.at(k) == QLatin1Char('*') && line.at(k + 1) == QLatin1Char('*')) {
+                    ++boldCount;
+                    ++k;
+                } else if (!inCode && k + 1 < line.size() && line.at(k) == QLatin1Char('~') && line.at(k + 1) == QLatin1Char('~')) {
+                    ++strikeCount;
+                    ++k;
+                }
+            }
+            if (boldCount % 2 == 1) {
+                line.append(QStringLiteral("**"));
+            }
+            if (strikeCount % 2 == 1) {
+                line.append(QStringLiteral("~~"));
+            }
+        }
+        lines[lastIdx] = line;
+    }
+
+    return lines.join(QLatin1Char('\n'));
+}
+
 QString renderMarkdownToHtml(const QString &markdown,
                              const EditorPalette &pal,
                              QStringList &extractedCodeBlocks,
                              int copiedBlockIndex,
                              const QString &fallbackCodeLanguage,
                              int turnIndex,
-                             bool expandThinking)
+                             bool expandThinking,
+                             bool isStreaming)
 {
     QString normalized = markdown;
     normalized.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
@@ -873,9 +1211,20 @@ QString renderMarkdownToHtml(const QString &markdown,
                 col = cssHex(pal.heading3);
                 size = QStringLiteral("13.5px");
             }
+            const bool isLastBlock = isStreaming && [&]() {
+                for (int k = i + 1; k < n; ++k) {
+                    if (!lines.at(k).trimmed().isEmpty()) {
+                        return false;
+                    }
+                }
+                return true;
+            }();
+            const QString caret = isLastBlock
+                ? QStringLiteral("&nbsp;<span style=\"color:%1;\">▍</span>").arg(cssHex(pal.accent))
+                : QString();
             out.append(QStringLiteral(
-                           "<p style=\"margin-top:9px; margin-bottom:4px; font-size:%1; font-weight:700; color:%2; %3\">%4</p>")
-                           .arg(size, col, extra, text));
+                           "<p style=\"margin-top:9px; margin-bottom:4px; font-size:%1; font-weight:700; color:%2; %3\">%4%5</p>")
+                           .arg(size, col, extra, text, caret));
             ++i;
             continue;
         }
@@ -914,11 +1263,14 @@ QString renderMarkdownToHtml(const QString &markdown,
                            "<tr style=\"background-color:%2;\">")
                            .arg(cssHex(pal.border), cssHex(pal.tableHeaderBg)));
 
+            const int colPct = isStreaming ? qMax(10, 100 / qMax(1, headers.size())) : 0;
+            const QString widthAttr = isStreaming ? QStringLiteral(" width=\"%1%\"").arg(colPct) : QString();
+
             for (int c = 0; c < headers.size(); ++c) {
                 const QString align = (c < aligns.size()) ? aligns.at(c) : QStringLiteral("left");
                 out.append(QStringLiteral(
-                               "<th align=\"%1\" style=\"border:1px solid %2; color:%3; font-weight:700; padding:5px 7px;\">%4</th>")
-                               .arg(align, cssHex(pal.border), cssHex(pal.editorFg), formatInlineMarkdown(headers.at(c), pal)));
+                               "<th align=\"%1\"%2 style=\"border:1px solid %3; color:%4; font-weight:700; padding:5px 7px;\">%5</th>")
+                               .arg(align, widthAttr, cssHex(pal.border), cssHex(pal.editorFg), formatInlineMarkdown(headers.at(c), pal)));
             }
             out.append(QStringLiteral("</tr>"));
 
@@ -932,8 +1284,8 @@ QString renderMarkdownToHtml(const QString &markdown,
                     const QString align = (c < aligns.size()) ? aligns.at(c) : QStringLiteral("left");
                     const QString val = (c < cells.size()) ? formatInlineMarkdown(cells.at(c), pal) : QString();
                     out.append(QStringLiteral(
-                                   "<td align=\"%1\" style=\"border:1px solid %2; color:%3; padding:4px 7px;\">%4</td>")
-                                   .arg(align, cssHex(pal.border), cssHex(pal.editorFg), val));
+                                   "<td align=\"%1\"%2 style=\"border:1px solid %3; color:%4; padding:4px 7px;\">%5</td>")
+                                   .arg(align, widthAttr, cssHex(pal.border), cssHex(pal.editorFg), val));
                 }
                 out.append(QStringLiteral("</tr>"));
                 ++rowIdx;
@@ -989,6 +1341,17 @@ QString renderMarkdownToHtml(const QString &markdown,
                     ++i;
                 }
                 const int extraPad = qMin(indentSpaces / 2, 3) * 14;
+                const bool isTailItem = isStreaming && [&]() {
+                    for (int k = i; k < n; ++k) {
+                        if (!lines.at(k).trimmed().isEmpty()) {
+                            return false;
+                        }
+                    }
+                    return true;
+                }();
+                if (isTailItem) {
+                    itemText.append(QStringLiteral("&nbsp;<span style=\"color:%1;\">▍</span>").arg(cssHex(pal.accent)));
+                }
                 out.append(QStringLiteral("<li style=\"margin-top:2px; margin-bottom:2px; margin-left:%1px;\">%2</li>")
                                .arg(extraPad)
                                .arg(itemText));
@@ -1016,6 +1379,17 @@ QString renderMarkdownToHtml(const QString &markdown,
                     itemText.append(QStringLiteral("<br/>") + formatInlineMarkdown(lines.at(i).trimmed(), pal));
                     ++i;
                 }
+                const bool isTailItem = isStreaming && [&]() {
+                    for (int k = i; k < n; ++k) {
+                        if (!lines.at(k).trimmed().isEmpty()) {
+                            return false;
+                        }
+                    }
+                    return true;
+                }();
+                if (isTailItem) {
+                    itemText.append(QStringLiteral("&nbsp;<span style=\"color:%1;\">▍</span>").arg(cssHex(pal.accent)));
+                }
                 out.append(QStringLiteral("<li style=\"margin-top:2px; margin-bottom:2px;\">%1</li>").arg(itemText));
             }
             out.append(QStringLiteral("</ol>"));
@@ -1040,8 +1414,19 @@ QString renderMarkdownToHtml(const QString &markdown,
             ++i;
         }
         if (!pLines.isEmpty()) {
-            out.append(QStringLiteral("<p style=\"margin-top:4px; margin-bottom:6px; line-height:1.45;\">%1</p>")
-                           .arg(pLines.join(QStringLiteral("<br/>"))));
+            const bool isTailPara = isStreaming && [&]() {
+                for (int k = i; k < n; ++k) {
+                    if (!lines.at(k).trimmed().isEmpty()) {
+                        return false;
+                    }
+                }
+                return true;
+            }();
+            const QString caret = isTailPara
+                ? QStringLiteral("&nbsp;<span style=\"color:%1;\">▍</span>").arg(cssHex(pal.accent))
+                : QString();
+            out.append(QStringLiteral("<p style=\"margin-top:4px; margin-bottom:6px; line-height:1.45;\">%1%2</p>")
+                           .arg(pLines.join(QStringLiteral("<br/>")), caret));
         }
     }
 

@@ -63,12 +63,17 @@ QString highlightCodeToHtml(const QString &code,
                             const EditorPalette &pal,
                             const QString &fallbackMode = QString());
 
+int findCommittedMarkdownEnd(const QString &markdown, int startOffset = 0);
+
+QString stabilizeStreamingTail(const QString &tailMarkdown);
+
 QString renderMarkdownToHtml(const QString &markdown,
                              const EditorPalette &pal,
                              QStringList &extractedCodeBlocks,
                              int copiedBlockIndex = -1,
                              const QString &fallbackCodeLanguage = QString(),
                              int turnIndex = -1,
-                             bool expandThinking = false);
+                             bool expandThinking = false,
+                             bool isStreaming = false);
 
 } // namespace KateCopilotUI

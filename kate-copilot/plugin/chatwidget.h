@@ -134,6 +134,8 @@ private:
     void renderConversation(bool forceScrollBottom = false);
     void initStreamingInDocument();
     void flushStreamingDelta();
+    void resetStreamingState();
+    void startSmoothScrollToBottom();
     void scheduleStreamingRender();
     void onEditorThemeChanged();
     QString activeEditorLanguage() const;
@@ -191,7 +193,10 @@ private:
     QStringList m_codeBlocks;
     bool m_streaming = false;
     bool m_streamDocReady = false;
-    int m_streamVisibleInserted = 0;
-    QString m_streamLastStatusText;
-    int m_streamStatusBlockNumber = -1;
+    int m_streamCommittedChars = 0;
+    int m_streamLiveRow = -1;
+    QString m_streamLastTailHtml;
+    QTimer m_smoothScrollTimer;
+    bool m_smoothScrollActive = false;
+    bool m_programmaticScroll = false;
 };
